@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -1499,6 +1500,17 @@ func hookEventOffsets(t *testing.T, s session.Store) {
 			q.After, q.Offset = page.Next, 0
 		}
 		eq(t, fmt.Sprintf("the pages from offset %d", offset), got, want[min(offset, len(want)):])
+	}
+	q := session.HookEventQuery{AccountID: "acc", SessionID: "s1", Limit: 2}
+	q.Offset = -3
+	eq(t, "a negative offset", ok(s.HookEvents(ctx, q)).Events, want[:2])
+	q.Offset = 1
+	next := ok(s.HookEvents(ctx, q)).Next
+	q.After, q.Offset = next, -3
+	eq(t, "a negative offset after a page", ok(s.HookEvents(ctx, q)).Events, want[3:5])
+	for _, after := range []string{"", next} {
+		q.After, q.Offset = after, math.MaxInt
+		eq(t, fmt.Sprintf("the largest offset after %q", after), ok(s.HookEvents(ctx, q)), session.HookEventPage{Events: []session.Doc{}})
 	}
 }
 

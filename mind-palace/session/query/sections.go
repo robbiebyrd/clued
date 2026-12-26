@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -20,7 +21,8 @@ type FullPage struct {
 	svc *Service
 	id  string
 	// whole holds the lists that have to be read whole.
-	whole session.Doc
+	whole     session.Doc
+	subagents []string
 }
 
 // FullPage starts a page of the lists of the session. The lists wanted are
@@ -36,6 +38,15 @@ func (s *Service) FullPage(ctx context.Context, sessionID string, wanted []strin
 		switch list {
 		case session.ListBlobs: // only their names and types, so never much
 			whole = append(whole, list)
+		case session.ListSubagents:
+			if p.subagents, err = s.Store.SubagentIDs(ctx, s.AccountID, sessionID); err != nil {
+				return nil, err
+			}
+			// A server answers no request that names an id it takes from no
+			// client, one that another program stored.
+			if slices.ContainsFunc(p.subagents, func(id string) bool { return !session.SafeID(id) }) {
+				whole = append(whole, list)
+			}
 		case session.ListHookEvents:
 			_, err := s.Store.HookEvents(ctx, session.HookEventQuery{AccountID: s.AccountID, SessionID: sessionID, Limit: 1})
 			if errors.Is(err, session.ErrUnsupported) {
@@ -103,11 +114,7 @@ func (p *FullPage) read(ctx context.Context, list string, offset int, yield func
 			offset += len(lines)
 		}
 	case session.ListSubagents:
-		ids, err := st.SubagentIDs(ctx, account, p.id)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
+		for _, id := range p.subagents {
 			lines, err := st.SubagentLines(ctx, account, p.id, id)
 			if err != nil {
 				return err

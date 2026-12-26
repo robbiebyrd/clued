@@ -155,6 +155,35 @@ func TestAPageOfAFullSessionIsReadInParts(t *testing.T) {
 	})
 }
 
+// TestAPageWithASubagentOfAnotherProgram: the session API answers no request
+// that names its id. The ids are asked for once for a page that can be read
+// without the whole list.
+func TestAPageWithASubagentOfAnotherProgram(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		st := storeUnderTest
+		for id, subagent := range map[string]string{"named": "a", "unsafe": "a/b"} {
+			seedSession(t, st, account, id, "/repo", "")
+			for _, s := range []string{subagent, "c"} {
+				must(t, st.UpsertSubagentLine(context.Background(), session.SubagentLine{SessionID: id, SubagentID: s, AccountID: account, Line: map[string]any{"type": "user"}}))
+			}
+			full, err := st.FullSession(context.Background(), account, id)
+			must(t, err)
+			want := pageOfWhole(t, query.Generic(full).(map[string]any), session.FullLists, 0, "")
+			for _, old := range []bool{false, true} {
+				srv := remotetest.New(t, st, account)
+				srv.Old = old
+				cs := connectClient(t, newTools(srv.Store(0), session.Config{}).Server(), nil)
+				if got := text(t, call(t, cs, "get_full_session", obj{"session_id": id})); got != want {
+					t.Errorf("%s, a server from before the parts %v:\n%.600s\nwant\n%.600s", id, old, got, want)
+				}
+				if n := remotetest.Count(srv.Requests(), "GET /subagents?session="+id); !old && id == "named" && n != 1 {
+					t.Errorf("the ids of the subagents were asked for %d times", n)
+				}
+			}
+		}
+	})
+}
+
 // TestAPageAsksForLittle: the size of what a page asks for is that of the page.
 func TestAPageAsksForLittle(t *testing.T) {
 	eachStore(t, func(t *testing.T) {

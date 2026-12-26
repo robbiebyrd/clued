@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -1213,10 +1214,13 @@ func (s *Store) HookEvents(ctx context.Context, q session.HookEventQuery) (sessi
 			filter = append(filter, bson.E{Key: "created_at", Value: key("$gte", *place.At)})
 		}
 	}
-	place.Offset += max(q.Offset, 0)
-	byOffset := place.Offset > 0
+	if place.Offset > math.MaxInt32 || q.Offset > math.MaxInt32 {
+		return session.HookEventPage{Events: []session.Doc{}}, nil // no session has as many
+	}
+	skip := int64(place.Offset) + int64(max(q.Offset, 0))
+	byOffset := skip > 0
 	// One more than the page holds tells whether there is a next one.
-	opts := options.Find().SetSort(key("created_at", 1)).SetSkip(int64(place.Offset)).SetLimit(int64(q.Events()) + 1).
+	opts := options.Find().SetSort(key("created_at", 1)).SetSkip(skip).SetLimit(int64(q.Events()) + 1).
 		SetProjection(key("session_id", 0, "account_id", 0))
 	cur, err := s.coll(hookEvents).Find(ctx, filter, opts)
 	if err != nil {
@@ -1226,6 +1230,9 @@ func (s *Store) HookEvents(ctx context.Context, q session.HookEventQuery) (sessi
 	page, size := session.HookEventPage{Events: []session.Doc{}}, 0
 	for cur.Next(ctx) {
 		if size += len(cur.Current); len(page.Events) == q.Events() || len(page.Events) > 0 && size > session.MaxHookEventBytes {
+			if byOffset {
+				place.Offset = int(skip) + len(page.Events)
+			}
 			raw, err := json.Marshal(place)
 			page.Next = base64.RawURLEncoding.EncodeToString(raw)
 			return page, err
@@ -1235,9 +1242,7 @@ func (s *Store) HookEvents(ctx context.Context, q session.HookEventQuery) (sessi
 			return session.HookEventPage{}, err
 		}
 		d := session.Doc(normalizeDoc(raw))
-		if byOffset {
-			place.Offset++
-		} else {
+		if !byOffset {
 			if at, ok := d["created_at"].(time.Time); ok && (place.At == nil || !at.Equal(*place.At)) {
 				place = eventPlace{At: &at}
 			}

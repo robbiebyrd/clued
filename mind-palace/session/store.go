@@ -799,9 +799,10 @@ type Store interface {
 	// that would take it over MaxHookEventBytes, but has at least one event
 	// when any is left. The pages that follow a first one without Offset name
 	// each event once, whatever is stored or deleted meanwhile: an event that
-	// comes in before the place they have reached is left out. A session that
-	// the account does not have gives an empty page. A remote store whose
-	// server has no such route returns ErrUnsupported.
+	// comes in before the place they have reached is left out. The session
+	// itself is not looked up: of one that another account has, or nobody, the
+	// page holds the events that this account stored under its id, if any. A
+	// remote store whose server has no such route returns ErrUnsupported.
 	HookEvents(ctx context.Context, q HookEventQuery) (HookEventPage, error)
 	// Unenriched returns documents (including _id) that have none of
 	// enrichments.<enricher>, enrichments.<enricher>_failed and

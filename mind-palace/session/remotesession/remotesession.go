@@ -398,25 +398,60 @@ func (s *Store) inOneAnswer(ctx context.Context, sessionID, query string, lists 
 	return normalizeFull(d), nil
 }
 
-// pageLines is how many lines or hook events one request asks for. Lines can
-// be long and a connection slow, so a page that does not come within the
-// client's time limit is asked for again with half as many.
-const pageLines = 500
-
 // wholeTimeout is the time a request may take whose answer has no parts: the
-// lines of one subagent, the blobs of a session, and all of a session from a
-// server that has no pages of hook events.
+// lines of one subagent, the blobs of a session, a full session, and a page of
+// a single line or hook event.
 const wholeTimeout = 5 * time.Minute
 
-// smaller reports whether err is a request that ran out of its own time, not
-// of ctx's, and halves limit for the next attempt.
-func smaller(ctx context.Context, err error, limit *int) bool {
-	if *limit == 1 || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	*limit /= 2
-	return true
+// pageLines is the most lines or hook events one request asks for.
+const pageLines = 500
+
+// pager says how many lines or hook events the next request asks for. Lines
+// can be long and a connection slow: a page that does not come within the
+// client's time limit is asked for again smaller, and when pages come quickly
+// they grow again.
+type pager struct {
+	s         *Store
+	sessionID string
+	limit     int
 }
+
+// page asks for a page with get. The steps down are few, 500, 22 and 1,
+// because each costs a time limit. The last one has all the time it needs, so
+// first the session alone is asked for: a server that does not send that
+// either has stopped answering.
+func (p *pager) page(ctx context.Context, get func(ctx context.Context, limit int) error) error {
+	timeout := p.s.c.Timeout
+	if timeout <= 0 {
+		timeout = remote.DefaultTimeout
+	}
+	for {
+		start, within := time.Now(), ctx
+		if p.limit == 1 {
+			within = remote.WithTimeout(ctx, wholeTimeout)
+		}
+		err := get(within, p.limit)
+		if err == nil {
+			if time.Since(start) < timeout/4 { // twice as many come in time too
+				p.limit = min(p.limit*2, pageLines)
+			}
+			return nil
+		}
+		if p.limit == 1 || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if p.limit = max(p.limit/22, 1); p.limit == 1 {
+			if _, err := p.s.GetSession(ctx, "", p.sessionID); errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+		}
+	}
+}
+
+// maxStepsBack is how often allTranscriptLines goes back before it asks for
+// all lines in one answer. One change far up in a very long transcript takes
+// four steps.
+const maxStepsBack = 10
 
 // allTranscriptLines reads the lines page by page. An offset counts the lines
 // the store has at that moment, so every page starts with the last line of the
@@ -424,22 +459,24 @@ func smaller(ctx context.Context, err error, limit *int) bool {
 // last ones read are dropped, more each time, and read again.
 func (s *Store) allTranscriptLines(ctx context.Context, sessionID string) ([]session.Doc, error) {
 	lines := []session.Doc{}
-	limit, drop := pageLines, pageLines
-	for {
-		q := session.LineQuery{SessionID: sessionID, Limit: limit}
-		if len(lines) > 0 {
-			q.Offset, q.Limit = len(lines)-1, limit+1
-		}
-		page, err := s.TranscriptLines(ctx, q)
-		if smaller(ctx, err, &limit) {
-			continue
-		}
+	p, drop := pager{s, sessionID, pageLines}, pageLines
+	for steps := 0; steps < maxStepsBack; {
+		q := session.LineQuery{SessionID: sessionID}
+		overlap := min(len(lines), 1)
+		q.Offset = len(lines) - overlap
+		var page []session.Doc
+		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
+			q.Limit = limit + overlap
+			page, err = s.TranscriptLines(ctx, q)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
-		if len(lines) > 0 && (len(page) == 0 || page[0]["seq"] != lines[q.Offset]["seq"]) {
+		if overlap > 0 && (len(page) == 0 || page[0]["seq"] != lines[q.Offset]["seq"]) {
 			lines = lines[:max(len(lines)-drop, 0)]
 			drop *= 8
+			steps++
 			continue
 		}
 		drop = pageLines
@@ -451,6 +488,16 @@ func (s *Store) allTranscriptLines(ctx context.Context, sessionID string) ([]ses
 			return lines, nil
 		}
 	}
+	return s.oneList(ctx, sessionID, session.ListTranscript)
+}
+
+// oneList is a list of the full session, as one answer.
+func (s *Store) oneList(ctx context.Context, sessionID, list string) ([]session.Doc, error) {
+	full, err := s.inOneAnswer(ctx, sessionID, "?lists="+list, []string{list})
+	if err != nil {
+		return nil, err
+	}
+	return full.Docs(list), nil
 }
 
 // allSubagentLines reads the lines of one subagent after the other. A subagent
@@ -462,12 +509,7 @@ func (s *Store) allSubagentLines(ctx context.Context, accountID, sessionID strin
 		return nil, err
 	}
 	if slices.ContainsFunc(ids, func(id string) bool { return !session.SafeID(id) }) {
-		list := []string{session.ListSubagents}
-		full, err := s.inOneAnswer(ctx, sessionID, "?lists="+list[0], list)
-		if err != nil {
-			return nil, err
-		}
-		return full.Docs(list[0]), nil
+		return s.oneList(ctx, sessionID, session.ListSubagents)
 	}
 	all := []session.Doc{}
 	for _, id := range ids {
@@ -484,12 +526,14 @@ func (s *Store) allSubagentLines(ctx context.Context, accountID, sessionID strin
 
 func (s *Store) allHookEvents(ctx context.Context, sessionID string) ([]session.Doc, error) {
 	all := []session.Doc{}
-	q := session.HookEventQuery{SessionID: sessionID, Limit: pageLines}
+	q, p := session.HookEventQuery{SessionID: sessionID}, pager{s, sessionID, pageLines}
 	for {
-		page, err := s.HookEvents(ctx, q)
-		if smaller(ctx, err, &q.Limit) {
-			continue
-		}
+		var page session.HookEventPage
+		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
+			q.Limit = limit
+			page, err = s.HookEvents(ctx, q)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
