@@ -2707,7 +2707,13 @@ are dropped, so `git@github.com:owner/repo.git`,
 `https://github.com/owner/repo.git` and `ssh://git@github.com/owner/repo`
 all give `github.com__owner__repo`. `remote.project` in
 `mind-palace.config.yaml` overrides the derivation; without a git origin the
-directory's base name is used. On the server the slug prefixes each
+directory's base name is used. The repository is the one the folder is in:
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and
+`GIT_CONFIG` in the environment (git sets some of them for its hooks) are
+ignored, here and wherever a client asks git about a folder: a session's
+`git_origin` and `git_branch`, the project key of a memory, code sync, the
+context collector (`gh`, which looks up its pull request, included; its own
+`GH_REPO` still counts) and `hooks/check-setup`. On the server the slug prefixes each
 storage plugin's namespace (a directory for file storage, a table or
 collection prefix otherwise); a multi-tenant deployment may also namespace
 by account. An embedding server maps the principal and slug to the store

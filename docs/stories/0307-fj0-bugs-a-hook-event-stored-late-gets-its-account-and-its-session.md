@@ -3,10 +3,11 @@ id: 0307-fj0
 title: A hook event stored late gets its account and its session
 purpose: Events that hooks/event-relay put into events.wal are stored without account_id, and their session may have no record.
 type: bugs
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:38.887Z"
-updated: "2026-12-26T05:20:59.633Z"
+updated: "2026-12-26T06:08:44.333Z"
+started: "2026-12-26T05:58:08.156Z"
 tags:
   - capture
   - hooks
@@ -59,3 +60,7 @@ Decide whether events without an account are given one by an existing migration,
 ## Work Log
 
 ### 2026-12-26T05:20:59.633Z - 2026-12-26: follows 0306-1w7 on the branch of 0305-kxc.
+
+### 2026-12-26T05:58:11.146Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
+
+### 2026-12-26T06:08:44.333Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.

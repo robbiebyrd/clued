@@ -3,10 +3,11 @@ id: 0311-sgf
 title: The setup check names the project that the tools use
 purpose: The warning about a token that does not cover the project can name another project than the one clued uses.
 type: bugs
-status: ready
+status: in_progress
 priority: "4"
 created: "2026-12-26T05:49:21.762Z"
-updated: "2026-12-26T05:49:25.213Z"
+updated: "2026-12-26T06:17:02.214Z"
+started: "2026-12-26T06:17:00.707Z"
 tags:
   - hooks
   - remote
@@ -17,7 +18,7 @@ planned_end: ""
 order: 0
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
@@ -50,3 +51,5 @@ The entrypoint that the check uses, in the same commit.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T06:17:02.213Z - 2026-12-26: started, on a branch of its own.

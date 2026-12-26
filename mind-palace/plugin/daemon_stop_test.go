@@ -36,6 +36,7 @@ if sys.argv[1:3] != ["session", "daemon"]:
     sys.exit(0)
 with open(os.path.join(os.environ["HOME"], "fake-daemons"), "a") as f:
     f.write("%d\n" % os.getpid())
+os.closerange(3, 4)  # see trackBackground
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 lock = os.environ.get("FAKE_DAEMON_LOCK")
 if lock:

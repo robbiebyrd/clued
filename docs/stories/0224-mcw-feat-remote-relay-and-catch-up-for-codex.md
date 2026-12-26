@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-26T05:56:12.698Z"
+updated: "2026-12-26T06:06:00.851Z"
 started: "2026-12-24T01:29:09.136Z"
 tags:
   - codex
@@ -78,3 +78,5 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-26T05:29:45.907Z - 2026-12-26: the guide docs/codex.md is on main (PR 164). The changes that remote mode needs in the pages are now part of this story.
 
 ### 2026-12-26T05:56:12.698Z - 2026-12-26: finished on its branch, with the guide's pages; an independent review is running before the pull request.
+
+### 2026-12-26T06:05:22.276Z - 2026-12-26: the independent review found seven defects on the unmerged branch. They are being corrected, each with a test, before the pull request.
