@@ -397,7 +397,7 @@ mind-palace session backfill --codex            # Codex's rollout files under co
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
 mind-palace session status                      # what the daemon says of its Codex capture: sessions without hooks, files not stored further
 mind-palace session mcp                         # session tools only, over stdio
-mind-palace session whoami                      # remote mode: the token's name, account and projects
+mind-palace session whoami                      # remote mode: the token's name, account and projects, and this folder's project
 mind-palace hook run --agent claude-code --background   # run by the async hooks: capture one event (local: the daemon; remote: the server, the transcript delta, the code sync) and warm the context cache
 mind-palace session code-sync [--full] [--dry-run] [--path DIR]   # remote mode: sync a worktree's code now, no budget
 mind-palace session code-sync status [--path DIR]                 # the local code sync state per worktree
