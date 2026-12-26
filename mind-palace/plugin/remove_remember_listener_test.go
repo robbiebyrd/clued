@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // oldListener is the listener an older clued wrote, with the marker line
@@ -137,16 +136,16 @@ func TestSessionStartRemovesListenerOnce(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "hooks.d", "after_save", "70-clued-ingest.sh")); err != nil {
 		t.Errorf("the removal ran again despite the stamp: %v", err)
 	}
-	waitForReleaseDownloads(t, home)
 }
 
 func TestSessionStartNeverInstallsListener(t *testing.T) {
 	home := t.TempDir()
 	root := fakeRemember(t, "after_save", "after_consolidate")
-	if r := runScript(t, filepath.Join(repoRoot(t), "hooks/session-start"), "", sessionStartEnv(t, home, root)); r.code != 0 {
+	r, wait := runScriptBackground(t, "", filepath.Join(repoRoot(t), "hooks/session-start"), "", sessionStartEnv(t, home, root))
+	if r.code != 0 {
 		t.Fatalf("session-start: %+v", r)
 	}
-	time.Sleep(200 * time.Millisecond)
+	wait()
 	for _, ev := range []string{"after_save", "after_consolidate"} {
 		if entries, _ := os.ReadDir(filepath.Join(root, "hooks.d", ev)); len(entries) != 0 {
 			t.Errorf("%s holds %v: clued writes nothing into claude-remember", ev, entries)
@@ -155,7 +154,6 @@ func TestSessionStartNeverInstallsListener(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot(t), "hooks", "install-remember-listener")); !os.IsNotExist(err) {
 		t.Error("hooks/install-remember-listener must be gone")
 	}
-	waitForReleaseDownloads(t, home)
 }
 
 func TestUninstallRemovesListener(t *testing.T) {

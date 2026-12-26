@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,22 +54,57 @@ func TestSessionStartRecordsTheBinaryTheDaemonWasStartedFrom(t *testing.T) {
 	if strings.Contains(r.stderr, "restarted") {
 		t.Errorf("no daemon was running, so no restart expected: %q", r.stderr)
 	}
-	// session-start leaves detached hooks behind (the backfill)
-	// that resolve the binary through the shim; wait until none of them is
-	// still downloading into this home, or the temp dir cleanup races them.
-	waitForReleaseDownloads(t, home)
 }
 
-// waitForReleaseDownloads returns once no shim holds a download lock under
-// home's release directory.
-func waitForReleaseDownloads(t *testing.T, home string) {
+// slowTool puts a tool called name first on a PATH that takes a second
+// longer than the real one, and returns that PATH and a file the tool
+// writes when it is through.
+func slowTool(t *testing.T, name string) (path, finished string) {
 	t.Helper()
-	locks, _ := filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.download.lock"))
-	for i := 0; i < 100 && len(locks) > 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		locks, _ = filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.download.lock"))
+	real, err := exec.LookPath(name)
+	if err != nil {
+		t.Skip(name + " not installed")
 	}
-	time.Sleep(100 * time.Millisecond)
+	bin := t.TempDir()
+	finished = filepath.Join(bin, "finished")
+	writeExecutable(t, bin, name, "#!/bin/sh\nsleep 1\n\""+real+"\" \"$@\"\ncode=$?\necho >> \""+finished+"\"\nexit $code\n")
+	return bin + ":/usr/bin:/bin", finished
+}
+
+// A test that runs session-start keeps its HOME until register-hooks, which
+// the hook leaves running, has ended: removed earlier, the folder is still
+// written to and its removal fails. Only register-hooks runs chmod here.
+func TestSessionStartBackgroundWorkEndsBeforeHomeIsRemoved(t *testing.T) {
+	path, finished := slowTool(t, "chmod")
+	sock, _ := socketDaemon(t)
+	var home string
+	t.Run("run", func(t *testing.T) {
+		home = t.TempDir()
+		env := []string{"HOME=" + home, "PATH=" + path, "CLUED_PORT=" + closedPort(t), "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off"}
+		if r := runScript(t, hook(t, "session-start"), "", env); r.code != 0 {
+			t.Fatalf("got %+v", r)
+		}
+	})
+	if _, err := os.Stat(finished); err != nil {
+		t.Errorf("the test ended before register-hooks did: %v", err)
+	}
+	mustNotExist(t, home, "the removed HOME")
+}
+
+// Background work that does not end is an error, not an endless wait.
+func TestWaitForEndReportsWorkThatNeverEnds(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := waitForEnd(r, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still runs after 50ms") {
+		t.Errorf("with the pipe held open: %v", err)
+	}
+	w.Close()
+	if err := waitForEnd(r, backgroundTimeout); err != nil {
+		t.Errorf("with the pipe closed: %v", err)
+	}
 }
 
 // recordingDaemon is a stand-in `mind-palace` for the hook-started daemon
@@ -108,7 +144,7 @@ class S(socketserver.UnixStreamServer):
 S(os.environ["CLUED_SOCKET_PATH"], H).serve_forever()
 `)
 	writeExecutable(t, bin, "mind-palace", `#!/bin/sh
-if [ "$1 $2" = "session daemon" ]; then exec python3 "`+filepath.Join(bin, "fake-daemon.py")+`"; fi
+if [ "$1 $2" = "session daemon" ]; then exec python3 "`+filepath.Join(bin, "fake-daemon.py")+`" 3>&-; fi
 if [ "$1 $2" = "hook run" ]; then exec "`+filepath.Join(binaryDir(t), "mind-palace")+`" "$@"; fi
 cat >/dev/null
 exit 0
@@ -169,20 +205,18 @@ func TestSessionStartStoredOnceLocal(t *testing.T) {
 	t.Run("daemon already up", func(t *testing.T) {
 		sock, st := socketDaemon(t)
 		home := remoteHome(t, "", "")
-		env := remoteEnv(t, home, closedPort(t), "CLUED_SOCKET_PATH="+sock, "CLUED_WAL_PATH="+filepath.Join(t.TempDir(), "events.wal"))
-		if r := runScript(t, hook(t, "session-start"), body, env); r.code != 0 || r.stdout != "" {
+		// The real backfill looks for MongoDB: none answers, and it gives up soon.
+		mongo := "mongodb://127.0.0.1:" + closedPort(t) + "/?serverSelectionTimeoutMS=200"
+		env := remoteEnv(t, home, closedPort(t), "CLUED_SOCKET_PATH="+sock, "CLUED_WAL_PATH="+filepath.Join(t.TempDir(), "events.wal"), "CLUED_MONGO_URL="+mongo)
+		r, wait := runScriptBackground(t, "", hook(t, "session-start"), body, env)
+		if r.code != 0 || r.stdout != "" {
 			t.Fatalf("got %+v", r)
 		}
-		deadline := time.Now().Add(15 * time.Second)
-		for len(storedAgents(t, st, "SessionStart")) == 0 && time.Now().Before(deadline) {
-			time.Sleep(25 * time.Millisecond)
-		}
-		time.Sleep(500 * time.Millisecond) // a second copy would arrive by now
+		wait()
 		if got := storedAgents(t, st, "SessionStart"); len(got) != 1 || got[0] != "claude-code" {
 			t.Errorf("the daemon stored SessionStart events from %v, want one from claude-code", got)
 		}
 		mustNotExist(t, dataPath(home, "daemon.log"), "daemon.log (a second daemon was started)")
-		waitForReleaseDownloads(t, home)
 	})
 
 	t.Run("daemon started by the hook", func(t *testing.T) {
@@ -195,12 +229,12 @@ func TestSessionStartStoredOnceLocal(t *testing.T) {
 				env[i] = "PATH=" + path
 			}
 		}
-		if r := runScript(t, hook(t, "session-start"), body, env); r.code != 0 || r.stdout != "" {
+		r, wait := runScriptBackground(t, "", hook(t, "session-start"), body, env)
+		if r.code != 0 || r.stdout != "" {
 			t.Fatalf("got %+v", r)
 		}
+		wait()
 		lines := waitForLines(t, events, 1)
-		time.Sleep(500 * time.Millisecond)
-		lines = waitForLines(t, events, 1)
 		if len(lines) != 1 || !strings.Contains(lines[0], `"session_id":"s-start"`) || !strings.Contains(lines[0], `"clued_agent":"claude-code"`) {
 			t.Errorf("the daemon received %q, want one SessionStart", lines)
 		}
@@ -215,16 +249,15 @@ func TestSessionStartStoredOnceRemote(t *testing.T) {
 	home := remoteHome(t, srv.URL(), remoteToken)
 	env := remoteEnv(t, home, closedPort(t))
 	body := `{"session_id":"s-once","hook_event_name":"SessionStart","source":"startup","cwd":"/work/alpha"}`
-	if r := runScript(t, hook(t, "session-start"), body, env); r.code != 0 || r.stdout != "" {
+	r, wait := runScriptBackground(t, "", hook(t, "session-start"), body, env)
+	if r.code != 0 || r.stdout != "" {
 		t.Fatalf("got %+v", r)
 	}
-	srv.waitTracked(t, "s-once")
-	for deadline := time.Now().Add(15 * time.Second); srv.count("POST", sessionapi.Prefix+"/hook-events") == 0 && time.Now().Before(deadline); {
-		time.Sleep(25 * time.Millisecond)
+	wait()
+	if !srv.tracked("s-once") {
+		t.Error("the session never reached the server")
 	}
-	time.Sleep(500 * time.Millisecond)
 	if n := srv.count("POST", sessionapi.Prefix+"/hook-events"); n != 1 {
 		t.Errorf("hook-events requests = %d, want 1", n)
 	}
-	waitForReleaseDownloads(t, home)
 }
