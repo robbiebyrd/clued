@@ -3,30 +3,45 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
+// afterwards is how long a replay whose context ended still writes what the
+// events it stored said of their sessions: they do not come again.
+const afterwards = time.Second
+
 // FlushWAL replays the buffered events into the store in order and removes
 // the ones that were stored. A timed-out insert means the store is down, so
 // the replay stops there rather than waiting out a timeout per line. While
 // another process replays the WAL it does nothing. An event that the store can
-// never hold is dropped, as Handle drops it.
+// never hold is dropped, as Handle drops it, and so is one of a session id
+// that a clued server refuses.
 //
-// An event is taken as Handle takes one, at its own time: it gets the account
-// and the host it lacks, its session is stored when the store has none, and it
-// sets the session's live state, model and memory flag. What a newer event
-// said of the session stays.
+// An event is taken as Handle takes one, at its own time and for its own
+// account: it gets the account and the host it lacks, its session is stored
+// when the store has none, and it sets the session's live state, model and
+// memory flag. What a newer event said of the session stays. An event whose
+// session cannot be read or stored now is kept.
+//
+// It can return up to a second after ctx has ended.
 func (s *Service) FlushWAL(ctx context.Context) error {
-	r := &replay{s: s, sessions: map[string]*replayed{}}
+	later, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(afterwards, cancel) })
+	defer stop()
+	r := &replay{s: s, later: later, sessions: map[session.SessionRef]*replayed{}}
 	err := wal.Flush(ctx, s.WALPath, r.event)
-	for id, known := range r.sessions {
+	for ref, known := range r.sessions {
 		if known.touched {
-			s.touch(ctx, id, known.lastSeen)
+			s.touch(later, ref.AccountID, ref.SessionID, known.lastSeen)
 		}
 	}
 	return err
@@ -34,13 +49,16 @@ func (s *Service) FlushWAL(ctx context.Context) error {
 
 // replay is one FlushWAL.
 type replay struct {
-	s        *Service
-	sessions map[string]*replayed
+	s *Service
+	// later is the context of what follows the store of an event.
+	later    context.Context
+	sessions map[session.SessionRef]*replayed
+	noted    bool // a session that failed for now is in the log
 }
 
 // replayed is what a replay knows of a session.
 type replayed struct {
-	err      error // the store has no record of it, and why
+	refused  bool // the store can never hold a record of it
 	lastSeen time.Time
 	touched  bool // lastSeen is newer than the stored one
 	hasModel bool
@@ -58,22 +76,36 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	if ev["host"] == nil {
 		ev["host"] = s.Host
 	}
+	seen := sessionOf(ev)
+	name, _ := ev.String("hook_event_name")
+	account, _ := ev.String("account_id")
+	if s.Remote {
+		account = s.AccountID // the server knows only the token's
+		// A memory record can belong to no session.
+		if !trackable(seen.id) && !(seen.id == "" && name == session.MemoryEventName) {
+			s.logger().Error(fmt.Sprintf("%s: session_id %q is not a single safe path element; event not stored", name, seen.id))
+			return nil
+		}
+	}
 	decoded, err := agentstore.Decode(ev)
 	if err != nil {
 		decoded = nil // as Handle has it
 	}
-	seen := sessionOf(ev)
-	known := r.session(ctx, seen, at)
-	if known != nil && (errors.Is(known.err, context.DeadlineExceeded) || errors.Is(known.err, context.Canceled)) {
-		return known.err
+	known, err := r.session(ctx, account, seen, at)
+	if err != nil {
+		if !r.noted && ctx.Err() == nil {
+			r.noted = true
+			s.logger().Error("the session of a waiting event could not be read or stored; the event waits", "session_id", seen.id, "err", err)
+		}
+		return err
 	}
-	usable := known != nil && known.err == nil
+	usable := known != nil && !known.refused
 	newest := usable && !at.Before(known.lastSeen)
 
 	ictx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	if name, _ := ev.String("hook_event_name"); name == session.LimitsEventName && newest && ev["live_state"] == nil {
-		if state := s.liveStateOf(ictx, seen.id); state != "" {
+	if name == session.LimitsEventName && newest && ev["live_state"] == nil {
+		if state := s.liveStateOf(ictx, account, seen.id); state != "" {
 			ev["live_state"] = state
 		}
 	}
@@ -82,32 +114,28 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 		s.logDropped(ev)
 		return nil
 	}
-	if err != nil {
+	if err != nil || !usable {
 		return err
 	}
-	if !usable {
-		if known != nil {
-			s.logger().Error("upsert session failed", "session_id", seen.id, "err", known.err)
-		}
-		return nil
-	}
+	// The event is stored and will not come again, so nothing below may
+	// depend on the time that is left of ctx.
 	if at.After(known.lastSeen) {
 		known.lastSeen, known.touched = at, true
 	}
 	// The store judges the time of the model again, since a hook can have run
 	// in between; a server from before SetModelIfNewest does not.
 	if model := modelOf(decoded, ev); model != "" && (newest || !known.hasModel) {
-		sctx, cancel := context.WithTimeout(ctx, s.timeout())
-		_, err := modeltrack.ObserveLate(sctx, s.Store, s.AccountID, seen.id, model, at, modeltrack.SourceLimits)
+		sctx, cancel := context.WithTimeout(r.later, s.timeout())
+		_, err := modeltrack.ObserveLate(sctx, s.Store, account, seen.id, model, at, modeltrack.SourceLimits)
 		cancel()
-		s.modelFailed(ctx, seen.id, err)
+		s.modelFailed(r.later, seen.id, err)
 		known.hasModel = true
 	}
 	if w, ok := stateOf(decoded, at); ok {
-		s.observeState(ctx, seen.id, w)
+		s.observeState(r.later, account, seen.id, w)
 	}
 	if off, _ := ev.String(MemoryOffField); off == "off" {
-		s.markMemoryOff(ctx, seen.id)
+		s.markMemoryOff(r.later, account, seen.id)
 	}
 	return nil
 }
@@ -116,32 +144,59 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 // record of it: the event came by hooks/event-relay, or the store was away
 // when Handle saw the session. A stored record is left as it is, since the
 // event can be older. It is nil for an event of no session that is tracked.
-func (r *replay) session(ctx context.Context, seen sessionSeen, at time.Time) *replayed {
+// After an error the next event asks again; only a session that the store can
+// never hold (neverStored) is remembered as such, with one line in the log.
+func (r *replay) session(ctx context.Context, account string, seen sessionSeen, at time.Time) (*replayed, error) {
 	if !trackable(seen.id) {
-		return nil
+		return nil, nil
 	}
-	if known := r.sessions[seen.id]; known != nil {
-		return known
+	ref := session.SessionRef{AccountID: account, SessionID: seen.id}
+	if known := r.sessions[ref]; known != nil {
+		return known, nil
 	}
-	known := &replayed{lastSeen: at}
-	r.sessions[seen.id] = known
 	s := r.s
-	s.AwaitStored(ctx, seen.id)
-	sctx, cancel := context.WithTimeout(ctx, s.timeout())
-	defer cancel()
-	doc, err := s.Store.GetSession(sctx, s.AccountID, seen.id)
-	switch {
-	case err == nil:
-		known.lastSeen, _ = doc["last_seen"].(time.Time)
-		model, _ := doc.String("model")
-		known.hasModel = model != ""
-	case errors.Is(err, session.ErrNotFound):
+	s.awaitStored(ctx, account, seen.id)
+	known := &replayed{lastSeen: at}
+	err := r.stored(ctx, ref, known)
+	if errors.Is(err, session.ErrNotFound) {
 		origin, branch := s.lookupGit(ctx, seen.cwd)
-		known.err = s.storeSession(ctx, seen, origin, branch, at)
-	default:
-		known.err = err
+		// Asked again: git takes its time, and a hook can have stored the
+		// session meanwhile, with newer values.
+		if err = r.stored(ctx, ref, known); errors.Is(err, session.ErrNotFound) {
+			err = s.storeSession(ctx, account, seen, origin, branch, at)
+		}
 	}
-	return known
+	if err != nil && !neverStored(err) {
+		return nil, err
+	}
+	if err != nil {
+		known.refused = true
+		s.logger().Error("upsert session failed", "session_id", seen.id, "err", err)
+	}
+	r.sessions[ref] = known
+	return known, nil
+}
+
+// stored reads into known what the store has of the session.
+func (r *replay) stored(ctx context.Context, ref session.SessionRef, known *replayed) error {
+	ctx, cancel := context.WithTimeout(ctx, r.s.timeout())
+	defer cancel()
+	doc, err := r.s.Store.GetSession(ctx, ref.AccountID, ref.SessionID)
+	if err != nil {
+		return err
+	}
+	known.lastSeen, _ = doc["last_seen"].(time.Time)
+	model, _ := doc.String("model")
+	known.hasModel = model != ""
+	return nil
+}
+
+// neverStored reports whether err proves that the store refuses the session
+// itself: it is too large, or a clued server calls it invalid. Any other
+// failure can pass.
+func neverStored(err error) bool {
+	var re *remote.Error
+	return errors.Is(err, session.ErrTooLarge) || errors.As(err, &re) && re.Status == http.StatusBadRequest && re.Kind == "invalid"
 }
 
 // eventTime is when a waiting event came: its created_at, which the log holds

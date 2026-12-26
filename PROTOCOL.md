@@ -1303,16 +1303,27 @@ it. Without a path there is no log: an append is an error and a replay does noth
   event and marking it leaves that one event to be stored twice.
 - **What a replayed event gets**: it is taken as section 4.2 takes an event
   that has just come, but at its own time. `account_id` and `host` are added
-  when it has none; an event stamped before it was buffered keeps its values.
+  when it has none; an event stamped before it was buffered keeps its values, and
+  everything below happens in the session of its own `account_id`. In remote mode
+  that is the account of the token, whatever the event says.
   Its session gets a record when the store has none, with the time of
-  the event as `last_seen`; a stored record keeps its `cwd` and the rest. The event sets
+  the event as `last_seen`; a stored record keeps its `cwd` and the rest. When the
+  session cannot be read or stored (the store is away, an error that is not known), the
+  event waits, with one error line per replay; only a session that the store can
+  never hold (too large, or `invalid` for a clued server) costs the event its session. The event sets
   the live state (section 4.6), the memory flag and the model, and moves
   `last_seen` forward, but what a newer event said stays: a live state or
   `last_seen` that is newer, and a model when the session was seen after the event or
   its model changed after it. The store judges this in the same step as it writes, so that a
   hook that runs during the replay keeps its say too. A clued server from
   before this rule judges only the live state so (section 7.3): there the replay's
-  own look at the session, once per replay, has to do.
+  own look at the session, once per replay, has to do. The state, model, memory
+  flag and `last_seen` of an event that is stored are still written, for up to a
+  second, when the time of the replay ends right after it.
+- **A bad session id**: in remote mode a waiting event whose `session_id` is missing or
+  not a single safe path element is dropped with the line that such a new event gets
+  (section 2.6), as the server refuses it every time; a `MemorySaved` record without a
+  session goes through. In local mode it is stored without a session.
 - **Its time** (`created_at`) is the one it carries: the daemon, `hook run`
   and `hook status` write it into the line. `hooks/event-relay` adds none,
   since bash 3.2 has no clock without another process; the time of its event

@@ -237,6 +237,7 @@ func New(opts Options) *Daemon {
 		Logger:    opts.Logger,
 		WALPath:   opts.Config.WalPath,
 		Timeout:   opts.StoreTimeout,
+		Remote:    opts.Config.Remote(),
 		// Session bookkeeping runs on tracked goroutines under the daemon's
 		// own context, so a slow store never stalls a hook and shutdown waits
 		// for the writes in flight.

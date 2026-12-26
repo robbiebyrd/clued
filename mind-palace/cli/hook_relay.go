@@ -91,6 +91,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		Logger:  slog.New(problems),
 		WALPath: cfg.WalPath,
 		Timeout: relayBudget,
+		Remote:  true,
 	}
 	tr, err := svc.Handle(ctx, event)
 	if err != nil {

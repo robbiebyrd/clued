@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -75,8 +77,166 @@ func TestAReplayedEventKeepsItsStamps(t *testing.T) {
 	if ev["account_id"] != "earlier" || hostname(ev) != "earlier-host" || !timeIn(ev, "created_at").Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) {
 		t.Errorf("event = %v, want its own stamps", ev)
 	}
+	d, err := f.store.GetSession(context.Background(), "earlier", "s1")
+	if err != nil || d["live_state"] != "waiting" || d["account_id"] != "earlier" {
+		t.Errorf("session = %v, %v; want it waiting, of the event's account", d, err)
+	}
+	if d := sessionDoc(f.store, "s1"); d != nil {
+		t.Errorf("session = %v of the present account, want none", d)
+	}
+}
+
+// The events of an earlier account change its own sessions: state, model,
+// memory flag and time.
+func TestEventsOfTwoAccounts(t *testing.T) {
+	f := newFixture(t)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	wait := func(name, account, id, body string, at time.Time) {
+		relayed(t, f.svc, name, `{"account_id":"`+account+`","session_id":"`+id+`",`+body+`}`, at)
+	}
+	f.handle(t, session.Doc{"session_id": "mine", "hook_event_name": "SessionEnd"})
+	wait("1", "earlier", "theirs", `"hook_event_name":"UserPromptSubmit","clued_memory":"off"`, at)
+	wait("2", testAccount, "mine", `"hook_event_name":"Stop"`, at)
+	wait("3", "earlier", "theirs", `"hook_event_name":"`+session.LimitsEventName+`","model":{"id":"m1"}`, at.Add(time.Second))
+	wait("4", "earlier", "mine", `"hook_event_name":"UserPromptSubmit"`, at.Add(time.Minute))
+	f.flush(t)
+	d, err := f.store.GetSession(context.Background(), "earlier", "theirs")
+	if err != nil || d["live_state"] != "working" || d["model"] != "m1" || d["memory"] != "off" || !timeIn(d, "last_seen").Equal(at.Add(time.Second)) {
+		t.Errorf("the earlier account's session = %v, %v", d, err)
+	}
+	if d := sessionDoc(f.store, "mine"); d["live_state"] != "ended" {
+		t.Errorf("the present account's session = %v, want it ended", d)
+	}
+	for _, ev := range hookEvents(t, f.store) {
+		if ev["session_id"] == "theirs" && (ev["account_id"] != "earlier" || ev["hook_event_name"] == session.LimitsEventName && ev["live_state"] != "working") {
+			t.Errorf("event %v, want the earlier account and its state", ev)
+		}
+	}
+}
+
+// A clued server gives each event the account of the token, whatever the event
+// says, so the replay asks for no other.
+func TestTheServerDecidesTheAccount(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Remote = true
+	relayed(t, f.svc, "1", `{"account_id":"earlier","session_id":"s1","hook_event_name":"Stop"}`, time.Now())
+	f.flush(t)
 	if d := sessionDoc(f.store, "s1"); d == nil || d["live_state"] != "waiting" {
-		t.Errorf("session = %v, want it waiting", d)
+		t.Errorf("session = %v, want it waiting, of the present account", d)
+	}
+}
+
+// A server refuses an event of a session id that is no path element, every
+// time: the replay drops it as the relay does. A memory record of no session
+// goes through.
+func TestARemoteReplayDropsAnUnsafeSessionID(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Remote = true
+	sent := 0
+	f.svc.Store = duringInsert{f.store, func(session.Doc) { sent++ }}
+	relayed(t, f.svc, "1", `{"session_id":"../s2","hook_event_name":"Stop"}`, time.Now())
+	relayed(t, f.svc, "2", `{"hook_event_name":"Stop"}`, time.Now())
+	relayed(t, f.svc, "3", `{"hook_event_name":"`+session.MemoryEventName+`"}`, time.Now())
+	f.flush(t)
+	f.flush(t)
+	if evs := hookEvents(t, f.store); len(evs) != 1 || sent != 1 || evs[0]["hook_event_name"] != session.MemoryEventName {
+		t.Errorf("sent %d, stored %v; want the memory record only", sent, evs)
+	}
+	out := f.logs.String()
+	f.logs.Reset()
+	for _, id := range []string{"../s2", ""} {
+		if n := strings.Count(out, `Stop: session_id \"`+id+`\" is not a single safe path element; event not stored`); n != 1 {
+			t.Errorf("%d log lines for %q, want 1: %s", n, id, out)
+		}
+	}
+}
+
+// A replay that runs out of its time still writes what the last stored event
+// said of its session: the event does not come again.
+func TestAReplayCutOffKeepsTheLastState(t *testing.T) {
+	f := newFixture(t)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "SessionStart"})
+	if err := f.store.UpsertSession(context.Background(), session.Session{SessionID: "s2", AccountID: testAccount, LastSeen: at.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	relayed(t, f.svc, "1", `{"session_id":"s2","hook_event_name":"UserPromptSubmit","model":"m1","clued_agent":"codex","clued_memory":"off"}`, at)
+	relayed(t, f.svc, "2", `{"session_id":"s2","hook_event_name":"Stop"}`, at.Add(time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.svc.Store = strict{duringInsert{f.store, func(session.Doc) { cancel() }}}
+	if err := f.svc.FlushWAL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range hookEvents(t, f.store) {
+		if ev["session_id"] == "s2" && ev["hook_event_name"] == "Stop" {
+			t.Fatal("the second event is stored, though the time was over")
+		}
+	}
+	if d := sessionDoc(f.store, "s2"); d["live_state"] != "working" || d["model"] != "m1" || d["memory"] != "off" || !timeIn(d, "last_seen").Equal(at) {
+		t.Errorf("session = %v, want all that the stored event said", d)
+	}
+}
+
+// strict is a store that does nothing for a context that has ended, as one
+// behind a network.
+type strict struct{ duringInsert }
+
+func (s strict) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.duringInsert.GetSession(ctx, account, id)
+}
+
+func (s strict) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	return errors.Join(ctx.Err(), s.unless(ctx, func() error { return s.duringInsert.InsertHookEvent(ctx, ev) }))
+}
+
+func (s strict) TouchSession(ctx context.Context, account, id string, at time.Time) error {
+	return errors.Join(ctx.Err(), s.unless(ctx, func() error { return s.duringInsert.TouchSession(ctx, account, id, at) }))
+}
+
+func (s strict) SetSessionMeta(ctx context.Context, account, id string, fields session.Doc) error {
+	return errors.Join(ctx.Err(), s.unless(ctx, func() error { return s.duringInsert.SetSessionMeta(ctx, account, id, fields) }))
+}
+
+func (s strict) SetLiveState(ctx context.Context, account, id, state, reason string, at time.Time) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	return s.duringInsert.SetLiveState(ctx, account, id, state, reason, at)
+}
+
+func (s strict) SetModelIfNewest(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	return s.duringInsert.SetModelIfNewest(ctx, account, id, model, at)
+}
+
+func (strict) unless(ctx context.Context, do func() error) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return do()
+}
+
+// A hook that stores the session while the replay looks up its git origin has
+// the newer record.
+func TestASessionStoredDuringTheGitLookup(t *testing.T) {
+	f := newFixture(t)
+	hook := otherProcess(f.svc, f.store)
+	f.svc.Git = func(context.Context, string) (string, string) {
+		if _, err := hook.Handle(context.Background(), session.Doc{"session_id": "s1", "hook_event_name": "Stop", "cwd": "/new"}); err != nil {
+			t.Error(err)
+		}
+		return "", ""
+	}
+	relayed(t, f.svc, "1", `{"session_id":"s1","hook_event_name":"UserPromptSubmit","cwd":"/old"}`, time.Now().Add(-time.Hour))
+	f.flush(t)
+	if d := sessionDoc(f.store, "s1"); d["cwd"] != "/new" || d["live_state"] != "waiting" || time.Since(timeIn(d, "last_seen")) > time.Minute {
+		t.Errorf("session = %v, want what the hook said", d)
 	}
 }
 
@@ -130,32 +290,69 @@ func TestReplayedEventsDriveTheSession(t *testing.T) {
 	}
 }
 
-// lookupsFail is a store that answers no session.
-type lookupsFail struct {
+// failingSessions is a store that answers no session, or takes none.
+type failingSessions struct {
 	session.Store
-	err error
+	get, put error
+	asked    *int
 }
 
-func (l lookupsFail) GetSession(context.Context, string, string) (session.Doc, error) {
-	return nil, l.err
+func (l failingSessions) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	*l.asked++
+	if l.get != nil {
+		return nil, l.get
+	}
+	return l.Store.GetSession(ctx, account, id)
 }
 
-// A store that times out on the session keeps the event; another failure of
-// the session costs a log line and not the event.
+func (l failingSessions) UpsertSession(ctx context.Context, s session.Session) error {
+	if l.put != nil {
+		return l.put
+	}
+	return l.Store.UpsertSession(ctx, s)
+}
+
+// A session that cannot be read or stored now keeps its events, and each asks
+// again; only a session that can never be stored costs no more than a log line.
 func TestAReplayWhoseSessionFails(t *testing.T) {
-	logs := &syncBuffer{}
-	mem := memsession.New()
-	svc, _ := newService(t, lookupsFail{mem, context.DeadlineExceeded}, logs)
-	relayed(t, svc, "1-1", `{"session_id":"s1","hook_event_name":"Stop"}`, time.Now())
-	if err := svc.FlushWAL(context.Background()); err != nil || len(stored(t, mem)) != 0 {
-		t.Fatalf("stored %v, %v; want the event to wait", stored(t, mem), err)
-	}
-	svc.Store = lookupsFail{mem, errors.New("odd")}
-	if err := svc.FlushWAL(context.Background()); err != nil || stored(t, mem)["s1"] != 1 {
-		t.Fatalf("stored %v, %v; want the event", stored(t, mem), err)
-	}
-	if out := logs.String(); out == "" {
-		t.Error("nothing was logged")
+	invalid := &remote.Error{Status: 400, Kind: "invalid", Message: "session"}
+	for _, c := range []struct {
+		name     string
+		get, put error
+		stored   int
+		asked    int
+	}{
+		{"a timeout", context.DeadlineExceeded, nil, 0, 1},
+		{"a refused connection", errors.New("connection refused"), nil, 0, 2},
+		{"a bad gateway", &remote.Error{Status: 502, Kind: "store"}, nil, 0, 2},
+		{"an upsert that fails", nil, errors.New("connection reset"), 0, 0},
+		{"a proxy's 400", nil, &remote.Error{Status: 400}, 0, 0},
+		{"a session too large", nil, session.ErrTooLarge, 2, 0},
+		{"a session the server refuses", nil, invalid, 2, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs, asked := &syncBuffer{}, 0
+			mem := memsession.New()
+			svc, _ := newService(t, failingSessions{mem, c.get, c.put, &asked}, logs)
+			relayed(t, svc, "1-1", `{"session_id":"s1","hook_event_name":"Stop"}`, time.Now())
+			relayed(t, svc, "2-2", `{"session_id":"s1","hook_event_name":"Stop"}`, time.Now())
+			if err := svc.FlushWAL(context.Background()); err != nil || stored(t, mem)["s1"] != c.stored {
+				t.Fatalf("stored %v, %v; want %d", stored(t, mem), err, c.stored)
+			}
+			if c.asked > 0 && asked != c.asked {
+				t.Errorf("asked for the session %d times, want %d", asked, c.asked)
+			}
+			if n := strings.Count(logs.String(), "\n"); n != 1 && c.name != "a timeout" {
+				t.Errorf("%d log lines, want 1: %s", n, logs)
+			}
+			svc.Store = mem
+			if err := svc.FlushWAL(context.Background()); err != nil || stored(t, mem)["s1"] != 2 {
+				t.Errorf("stored %v later, %v; want 2", stored(t, mem), err)
+			}
+			if sessionDoc(mem, "s1") == nil && c.stored == 0 {
+				t.Error("the session has no record")
+			}
+		})
 	}
 }
 
