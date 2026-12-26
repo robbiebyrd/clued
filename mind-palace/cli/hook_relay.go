@@ -16,12 +16,15 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/codesync"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 )
 
@@ -59,7 +62,8 @@ const catchupDirName = "catchup"
 // event doc already carries clued_agent, which ingest records as the session's
 // agent (relayAgentNote notes, once, a server that drops it). The catch-up's
 // refusal of another agent's transcript outside the projects directory is no
-// problem (expectedCatchupRefusal).
+// problem (expectedCatchupRefusal). With codexCapture on, an event of Codex
+// sends the lines of Codex's rollout files instead (relayCodex).
 func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agenthook.Event, event session.Doc) error {
 	ctx, cancel := context.WithTimeout(parent, relayBudget)
 	defer cancel()
@@ -79,38 +83,23 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 
 	problems := &problems{}
-	host := hostinfo.Read()
-	accountID := session.AccountIDFor(cfg)
-	svc := &ingest.Service{
-		Store:     store,
-		AccountID: accountID,
-		Host:      host,
-		Git: func(ctx context.Context, dir string) (string, string) {
-			return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
-		},
-		Logger:  slog.New(problems),
-		WALPath: cfg.WalPath,
-		Timeout: relayBudget,
-		Remote:  true,
-	}
+	svc := relayService(cfg, configDir, store, problems)
+	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
-	if err != nil {
+	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
 		problems.add(err.Error()) // ErrBuffered included: the event is safe, the outage is worth a line
 	}
 	a.relayAgentNote(ctx, cfg, configDir, ev, problems)
-	if tr.SessionID != "" && tr.TranscriptPath != "" {
+	if cfg.CodexCapture && cfg.CodexSessionsDir != "" && ev.Agent == session.AgentCodex {
+		relayCodex(ctx, cfg, configDir, svc, event, problems)
+	} else if tr.SessionID != "" && tr.TranscriptPath != "" {
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.
-		switch {
-		case rep.TooLarge == 1:
-			problems.add("catch-up: 1 line too large to store, skipped")
-		case rep.TooLarge > 1:
-			problems.add(fmt.Sprintf("catch-up: %d lines too large to store, skipped", rep.TooLarge))
-		}
+		problems.tooLarge(rep.TooLarge)
 		if err != nil && !expectedCatchupRefusal(ev, err) {
 			problems.add("catch-up: " + err.Error())
 		}
@@ -119,8 +108,10 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		problems.add("WAL flush: " + err.Error())
 	}
 	// The session's trace goes out once its end and last lines are on the
-	// server.
-	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" {
+	// server, or wait, unless something above found that it was in an excluded
+	// folder.
+	left := func() bool { return svc.MayStore != nil && errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) }
+	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
 			problems.add("OpenTelemetry: " + err.Error())
@@ -134,6 +125,146 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
 	return nil
+}
+
+// relayService stores events on the clued server, or else in the write-ahead
+// log.
+func relayService(cfg session.Config, configDir string, store session.Store, problems *problems) *ingest.Service {
+	return &ingest.Service{
+		Store:     store,
+		AccountID: session.AccountIDFor(cfg),
+		Host:      hostinfo.Read(),
+		Git: func(ctx context.Context, dir string) (string, string) {
+			return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
+		},
+		Logger:  slog.New(problems),
+		WALPath: cfg.WalPath,
+		Timeout: relayBudget,
+		Remote:  true,
+
+		MayStore: relayMayStore(cfg, configDir, problems),
+	}
+}
+
+// codexBudget is the part of relayBudget that the catch-up of Codex may take,
+// so that the WAL flush, the trace and the code sync have some left while a
+// large rollout is sent.
+const codexBudget = 3 * time.Second
+
+// codexLookBudget is the part of relayBudget in which it has to be told whether
+// an event's session was in an excluded folder.
+var codexLookBudget = time.Second
+
+// relayMayStore is the ingest.Service.MayStore of a relay with excludePaths: no
+// hook event of a Codex session goes out once the session was in such a folder
+// (catchup.Codex.MayStore). One of which that cannot be told in time waits in the
+// write-ahead log. With codexCapture off no rollout file is read for it.
+func relayMayStore(cfg session.Config, configDir string, problems *problems) func(context.Context, session.Doc) error {
+	c := relayCatchup(cfg, configDir, &ingest.Service{}, problems)
+	if c.Excluded == nil {
+		return nil
+	}
+	if !cfg.CodexCapture {
+		c.Root = ""
+	}
+	return func(ctx context.Context, event session.Doc) error {
+		ctx, cancel := context.WithTimeout(ctx, codexLookBudget)
+		defer cancel()
+		rep, err := c.MayStore(ctx, event)
+		problems.codex(rep)
+		return err
+	}
+}
+
+// sampleReserve is the time that a limits sample needs at least.
+const sampleReserve = time.Second
+
+// relayCodex sends the rollout lines that the server lacks (catchup.Codex):
+// first those of the files the event names, then those of other files that
+// changed. It never fails the hook.
+func relayCodex(ctx context.Context, cfg session.Config, configDir string, svc *ingest.Service, event session.Doc, problems *problems) {
+	var paths []string
+	// An event inside a subagent names the subagent's file, and its last one
+	// both files.
+	for _, key := range []string{"transcript_path", "agent_transcript_path"} {
+		if path, _ := event.String(key); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	c := relayCatchup(cfg, configDir, svc, problems)
+	c.Paths, c.Budget = paths, codexBudget
+	problems.codex(c.Run(ctx))
+}
+
+// codexLongBudget is how long the long try of a line may take.
+const codexLongBudget = time.Minute
+
+// relayCodexLong gives a rollout line that relayCodex had no time for its long
+// try, when one is due. It comes last, in the background, so no agent and no
+// other work of the hook waits for it.
+func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir string, problems *problems) {
+	if !relayCatchup(cfg, configDir, &ingest.Service{}, problems).LongDue() {
+		return
+	}
+	defer a.closeSessionStore()
+	store, err := a.sessionStore(ctx)
+	if err != nil {
+		problems.add("open remote store: " + err.Error())
+		return
+	}
+	c := relayCatchup(cfg, configDir, relayService(cfg, configDir, store, problems), problems)
+	c.Budget = codexLongBudget
+	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))
+}
+
+// relayCatchup is the catch-up of Codex, without the files and the time.
+func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, problems *problems) catchup.Codex {
+	return catchup.Codex{
+		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
+		Root:         codex.Root(cfg.CodexSessionsDir),
+		ExcludePaths: cfg.ExcludePaths, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
+		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
+			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
+				problems.add("limits sample: " + err.Error())
+			}
+		},
+		Server: cfg.ServerURL, StateDir: filepath.Join(configDir, catchupDirName),
+	}
+}
+
+// relaySample stores a limits sample that Codex wrote at the time at, when it
+// is due, by the rules and the state file of `hook status`. The store says what
+// the last one was when that file does not.
+func relaySample(ctx context.Context, svc *ingest.Service, stateDir string, in limits.Input, at time.Time) error {
+	if err := in.Validate(); err != nil {
+		return err
+	}
+	// An insert that is cut off can be stored and buffered both, so one that
+	// has little time is left out: the next token_count gives a sample.
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < sampleReserve {
+		return nil
+	}
+	last := limits.LoadState(stateDir, in.SessionID)
+	if last == nil {
+		var err error
+		if last, err = limits.LastStored(ctx, svc.Store, svc.AccountID, in.SessionID); err != nil {
+			return err // the next token_count gives one
+		}
+	}
+	if last != nil && !at.After(last.At) {
+		return nil // that sample was made of this line or of a later one
+	}
+	now := time.Now()
+	sample := in.Sample(now)
+	if !limits.Due(last, sample) {
+		return nil
+	}
+	if _, err := svc.Handle(ctx, in.Event(now)); errors.Is(err, codex.ErrExcluded) {
+		return nil
+	} else if err != nil && !errors.Is(err, ingest.ErrBuffered) {
+		return err
+	}
+	return limits.SaveState(stateDir, in.SessionID, sample)
 }
 
 // relayAgentNote notes, once per config directory and server, that the
@@ -157,9 +288,10 @@ func (a *App) relayAgentNote(ctx context.Context, cfg session.Config, configDir 
 }
 
 // expectedCatchupRefusal reports whether the catch-up's error is the
-// refusal every event of an agent other than Claude Code gets: its
-// transcript (a Codex rollout under ~/.codex/sessions) is not under the
-// projects directory, so there is nothing to push and nothing to retry, and
+// refusal every event of an agent other than Claude Code gets while
+// codexCapture is off: its transcript (a Codex rollout under
+// ~/.codex/sessions) is not under the projects directory, so there is
+// nothing to push and nothing to retry, and
 // a line in hook.log per event would only bury real problems. The event
 // itself is stored by then. Claude Code's transcript is always under the
 // projects directory, so its refusal stays a problem.
@@ -337,6 +469,24 @@ func (p *problems) add(note string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.notes = append(p.notes, note)
+}
+
+// codex notes what a catch-up of Codex reports.
+func (p *problems) codex(rep catchup.CodexReport) {
+	p.tooLarge(rep.TooLarge)
+	for _, note := range rep.Notes {
+		p.add("catch-up: " + note)
+	}
+}
+
+// tooLarge notes the lines that were passed for good.
+func (p *problems) tooLarge(n int) {
+	switch {
+	case n == 1:
+		p.add("catch-up: 1 line too large to store, skipped")
+	case n > 1:
+		p.add(fmt.Sprintf("catch-up: %d lines too large to store, skipped", n))
+	}
 }
 
 // String joins the notes with "; ", empty when nothing went wrong.

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -387,6 +389,82 @@ func TestExcludedFolderOfACodexLine(t *testing.T) {
 	}
 }
 
+// A server takes the lines of a relay by the same rule as the relay itself, by
+// the folder that is sent with each.
+func TestEachWayToNameAnExcludedFolder(t *testing.T) {
+	cfg := session.Config{ExcludePaths: []string{"/secret"}}
+	for name, write := range lineWriters {
+		for what, text := range codextest.SecretLines {
+			inner, cwd := memsession.New(), "/w"
+			store, err := redact.FromConfig(inner, cfg)
+			must(t, err)
+			before := 0
+			for i, raw := range strings.Split(strings.TrimSpace(text)+"\n"+`{"type":"compacted","payload":{}}`, "\n") {
+				before = countLines(t, inner)
+				l := codexLine(i, cwd, "", nil)
+				must(t, json.Unmarshal([]byte(raw), &l.Line))
+				line := session.Doc(l.Line.(map[string]any))
+				if dir, _ := line.Map("payload").String("cwd"); line["type"] == "turn_context" {
+					l.Cwd, cwd = dir, dir
+				}
+				must(t, write(store, l))
+			}
+			if n := countLines(t, inner); n != before || n > 1 {
+				t.Errorf("%s, %s: %d lines are stored, the last one after the folder was named", name, what, n)
+			}
+		}
+	}
+}
+
+// A line that comes without its folder is taken to be in that of its session.
+func TestARelativeFolderOfALineWithoutOne(t *testing.T) {
+	for name, write := range lineWriters {
+		for _, c := range []struct {
+			session, dir string
+			want         int
+		}{{"/w", "sub", 1}, {"/w", "../secret", 0}, {"/secret", "../w", 1}, {"", "sub", 0}} {
+			inner := memsession.New()
+			store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/secret"}})
+			must(t, err)
+			if c.session != "" {
+				must(t, inner.UpsertSession(context.Background(), session.Session{SessionID: "s1", AccountID: account, Cwd: c.session, LastSeen: time.Now()}))
+			}
+			must(t, write(store, codexLine(0, "", "event_msg", map[string]any{"type": "exec_command_end", "cwd": c.dir})))
+			if n := countLines(t, inner); n != c.want {
+				t.Errorf("%s: %q of a session in %q: %d lines are stored, want %d", name, c.dir, c.session, n, c.want)
+			}
+		}
+	}
+}
+
+// Codex takes ".." from the names, and the system from the folder that a
+// symlink stands for. Either can be the excluded one.
+func TestExcludedFolderAfterASymlink(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	for _, name := range []string{"work", "far/deep", "far/secret", "real"} {
+		must(t, os.MkdirAll(filepath.Join(dir, name), 0o700))
+	}
+	must(t, os.Symlink(filepath.Join(dir, "far/deep"), filepath.Join(dir, "work/link")))
+	must(t, os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "work/alias")))
+	for path, pattern := range map[string]string{
+		"/work/link/../secret": "/far/secret",
+		"/work/link/../alias":  "/real",
+		"/work/alias":          "/real",
+		// The folder itself, or that of the pattern, is gone.
+		"/work/alias/gone/sub":      "/real",
+		"/work/link/../secret/gone": "/far/secret",
+		"/real/gone":                "/work/alias/gone",
+	} {
+		if !redact.ExcludedFolder([]string{dir + pattern})(dir + path) {
+			t.Errorf("%s is not covered by %s", path, pattern)
+		}
+	}
+	if redact.ExcludedFolder([]string{dir + "/far/secret"})(dir + "/work/link") {
+		t.Error("an open folder is covered")
+	}
+}
+
 // One excluded line drops the whole batch of its session, also the lines
 // before it.
 func TestABatchWithOneExcludedLineIsDroppedWhole(t *testing.T) {
@@ -636,4 +714,38 @@ func TestCaptureMasksBehindAnEscapeAndInKeys(t *testing.T) {
 		t.Fatalf("%d OpenTelemetry events stored", len(otel))
 	}
 	same("attributes", otel[0]["attributes"], map[string]any{"error": `{"message":"bad key\n` + mask + `"}`, mask: "v"})
+}
+
+// The model and the live state of an excluded session are not written either.
+func TestAnExcludedSessionKeepsItsModelAndState(t *testing.T) {
+	ctx, at := context.Background(), time.Now()
+	inner := memsession.New()
+	must(t, inner.UpsertSession(ctx, session.Session{AccountID: account, SessionID: "s", Cwd: "/work", LastSeen: at}))
+	st := &redact.Store{Store: inner, Exclude: redact.Paths{"/secret"}}
+	set := func(id, value string) {
+		t.Helper()
+		if _, _, err := st.SetModel(ctx, account, "s", value, at); err != nil {
+			t.Error(err)
+		}
+		if _, _, err := st.SetModelIfNewest(ctx, account, "s", value+"-late", at.Add(time.Minute)); err != nil {
+			t.Error(err)
+		}
+		if _, _, err := st.SetLiveState(ctx, account, "s", id, "", at.Add(time.Minute)); err != nil {
+			t.Error(err)
+		}
+	}
+	set("working", "one")
+	before, err := inner.GetSession(ctx, account, "s")
+	must(t, err)
+	if before["model"] == nil || before["live_state"] == nil {
+		t.Fatalf("before: %v", before)
+	}
+	st.ExcludeSession(account, "s")
+	at = at.Add(time.Hour)
+	set("waiting", "two")
+	after, err := inner.GetSession(ctx, account, "s")
+	must(t, err)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("after = %v, want %v", after, before)
+	}
 }

@@ -21,8 +21,8 @@ func TestRealPathsFollowSymlinks(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	paths, _ := redact.NewPaths([]string{link, filepath.Join(link, "a*", "b"), "/none"})
-	want := append(slices.Clone(paths), real, filepath.Join(real, "a*", "b"))
+	paths, _ := redact.NewPaths([]string{link, filepath.Join(link, "a*", "b"), "/none/x", filepath.Join(link, "gone")})
+	want := append(slices.Clone(paths), real, filepath.Join(real, "a*", "b"), filepath.Join(real, "gone"))
 	if got := paths.Real(); !slices.Equal(got, want) {
 		t.Errorf("Real = %v, want %v", got, want)
 	}

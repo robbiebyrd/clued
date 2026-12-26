@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1070,7 +1071,7 @@ func (s *Store) HasHookEvent(_ context.Context, accountID, sessionID, agent stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.filter(hookEvents, func(d session.Doc) bool {
-		return strOf(d, "session_id") == sessionID && strOf(d, "clued_agent") == agent && (owned(d, accountID) || owned(d, ""))
+		return strOf(d, "session_id") == sessionID && strOf(d, "clued_agent") == agent && !slices.Contains(session.CluedRecordNames, strOf(d, "hook_event_name")) && (owned(d, accountID) || owned(d, ""))
 	})) > 0, nil
 }
 

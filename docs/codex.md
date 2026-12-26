@@ -31,9 +31,9 @@ docker run -d --name clued-mongodb --restart unless-stopped \
 
 A clued server can take the place of MongoDB. In step 2 write
 [`serverUrl` and `serverToken`](other-agents.md#pointing-the-servers-at-a-store)
-in place of `mongoUrl`, and leave out step 4. No daemon runs then, so in step 5
-`session status` always shows `"running": false`. The record of a session is less
-complete: see [What does not work yet](#what-does-not-work-yet).
+in place of `mongoUrl`. No daemon runs then. The hooks of step 3 send everything,
+Codex's transcripts too, so without them no session is recorded as you work. Where a
+step is different with a server, it says so.
 
 If you use Claude Code too, run `/clued-setup` there first. It writes the
 config file and offers to install the Codex hooks, which are steps 2 and 3
@@ -138,8 +138,12 @@ before it:
 }
 ```
 
-A background program, the daemon, reads the config file only when it starts. Stop
-it if it runs, now and after each later change of the file:
+With a clued server, `serverUrl` and `serverToken` stand in place of `mongoUrl`, and
+there is nothing to restart: each hook reads the file.
+
+Without a server, a background program, the daemon, stores the sessions. It reads
+the config file only when it starts. Stop it if it runs, now and after each later
+change of the file:
 
 ```bash
 kill "$(head -n1 ~/.claude/plugins/data/clued/daemon.pid)"
@@ -150,8 +154,8 @@ Claude Code starts it again.
 
 clued reads Codex's session files from `~/.codex/sessions`, or
 `$CODEX_HOME/sessions`. Set `codexSessionsDir` in the config file if yours are
-somewhere else. While `codexCapture` is off, the daemon opens nothing in that
-folder.
+somewhere else. While `codexCapture` is off, neither the daemon nor a hook opens
+anything in that folder.
 
 This stores the sessions of the last day and those to come. For the older ones, see
 [Import old sessions](#import-old-sessions).
@@ -183,9 +187,16 @@ The first lists your session. The second shows `"running": true`, and both of
 its lists (`hooks_missing` and `stopped`) are empty. The third shows 14 entries
 with the state `ok`.
 
+With a clued server you need not wait: each hook sends what is new. The second
+command always shows `"running": false` there. In its place, look at the end of
+`~/.claude/plugins/data/clued/hook.log`, where a hook that could not send something
+says why.
+
 ## What is recorded
 
-The record has two sources, and you can have either without the other.
+The record has two sources, and you can have either without the other. With a
+clued server the hooks send Codex's session files too, so there you need the hooks
+for both.
 
 | Source | What it gives |
 |---|---|
@@ -200,11 +211,22 @@ least two prompts.
 - The daemon follows files that changed in the last 24 hours. An older session is
   stored, from its start, once you go on with it in Codex or
   [import it](#import-old-sessions).
+- With a clued server, each hook sends for at most 3 seconds: first what is new in
+  its own session, then in the other files that changed since the last hook, or in
+  the last 24 hours for the first one. A long session, or many, takes several hooks.
+  A single line that needs longer, such as a large picture on a slow connection, gets
+  up to a minute in the background, after everything else.
+  What Codex writes after its last hook is sent with the next one, of any session.
 
 Not recorded:
 
 - sessions in a folder that `excludePaths` names. A session that enters such a
-  folder, itself or through a subagent, is not stored any further;
+  folder, itself, through a subagent or with a command that is started there, is not
+  stored any further, its hook events included. One line in `daemon.log`, or with a
+  clued server in `hook.log`, names the session. Not noticed is a folder that only
+  - a file that Codex has compressed names, or a single line above 16 MB;
+  - the text of a command or script names: `cd /private/x && cat notes` in another
+    folder is recorded;
 - files that Codex has compressed (`.jsonl.zst`);
 - titles: a Codex session has none in clued.
 
@@ -212,7 +234,8 @@ Not recorded:
 Codex's own file. The session comes back when that file changes, when the daemon
 starts again within 24 hours of the last change, and with the next import. To keep
 it out, delete the file, or do this in order: add its folder to `excludePaths`, stop
-the daemon as in step 4, then run `session forget`.
+the daemon as in step 4 (there is none with a clued server), then run
+`session forget`.
 
 ## Import old sessions
 
@@ -243,10 +266,8 @@ These parts say what was left out:
 | `too_large` | Lines that are too large to store. The rest of the session is stored |
 | `not_tried` | Files that were left when MongoDB or the clued server stopped answering. Run the command again |
 
-The import also works with a clued server, and is the only way to get Codex's
-transcripts there ([What does not work yet](#what-does-not-work-yet)). When the
-server is too old to keep them, the command says so and sends nothing: update the
-server first.
+The import also works with a clued server. When the server is too old to keep
+Codex's transcripts, the command says so and sends nothing: update the server first.
 
 Without `--codex` the command imports Claude Code's sessions, and none of Codex's.
 
@@ -315,7 +336,8 @@ listed as unpriced; add it with
 
 `get_limits` shows how full the context window is and how much of the five-hour
 and seven-day limits is used. clued takes these numbers from the session files
-while the daemon runs, so there are none for times when it did not. The
+while the daemon runs, so there are none for times when it did not. With a clued
+server the hooks take them, from the lines they send. The
 context figure is a little higher than Codex's own, because Codex first leaves
 out 12,000 tokens. A separate limit that belongs to one model is not
 kept.
@@ -353,10 +375,9 @@ A machine finds and restores only the sessions of its own account.
 
 ## What does not work yet
 
-- **The full record with a clued server.** When the config file has a
-  `serverUrl`, only the hooks' part is stored. The server gets no
-  transcript, tokens or limits, and writes no automatic notes for Codex
-  sessions. `codexCapture` then has no effect.
+- **`session status` with a clued server.** It asks the daemon, and none runs there.
+  The files that are not stored further are in `hook.log` only, and there is no list of
+  sessions whose hooks do not run.
 
 The Codex extension for editors has not been tried. We do not know whether its
 sessions are recorded.
@@ -392,27 +413,41 @@ look in `/hooks`. A session that you started before you installed the hooks is
 listed too; restart it.
 
 **`session status` or an import lists a file under `stopped`.** clued stores nothing
-more of that file and keeps what it has. The `reason` says why:
+more of that file and keeps what it has. With a clued server the same is one line in
+`hook.log`: `the Codex rollout file … is not stored further`, with the reason. The
+`reason` says why:
 
 - `rewritten` or `shorter`: Codex wrote the file anew. Run
   `mind-palace session forget --session <id>`, which also deletes what the hooks sent
   for the session. The daemon then stores the whole file again within about ten
-  minutes, if it follows the file. For an old session, run the import again.
+  minutes, if it follows the file. For an old session, or with a clued server, run the
+  import again.
 - `store-error` or `unreadable`: MongoDB, or the file or folder, cannot be reached.
-  The daemon keeps trying. An import does not: run it again.
+  The daemon keeps trying. So do the hooks, every ten minutes for up to 30 days, also
+  after the session has ended: once the file can be read again, the next hook of any
+  session sends what is missing. An import does not: run it again. With
+  `excludePaths` set, one file or folder that cannot be read also stops the sessions
+  that it may belong to, since it could be in an excluded folder. Their hook events
+  wait in `events.wal` until it can be read, and so do events that name a file while
+  the whole sessions folder is away. `daemon.log` or `hook.log` names it.
 - `changing`: the file changed while it was imported. Run the import again.
 - The other reasons are in
   [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).
 
 **`session status` still shows `"running": false` a minute after you started a
-session.** The daemon could not start, most often because it cannot reach MongoDB.
-`session find` then waits 30 seconds and ends with `server selection error`. Read
+session.** With a clued server that is always so. Without one, the daemon could not
+start, most often because it cannot reach MongoDB. `session find` then waits 30 seconds and ends with `server selection error`. Read
 the end of `daemon.log`, check that MongoDB runs and that `mongoUrl` is right, then
 start a new Codex session.
 
 **A session is not in the list.** Check that `session status` shows
 `"capture": true` and `"running": true`, that you restarted the daemon after you
-changed the setting, and that `excludePaths` does not name the folder. If older
+changed the setting, and that `excludePaths` does not name the folder. With a clued
+server, check instead that `hook check` shows the hooks as `ok`, and read the end of
+`hook.log`. It says once that a server is too old to keep Codex's transcripts:
+update the server, and the next hooks send what was left. `line … of the Codex rollout
+file … could not be sent within 1m0s` means that the connection is too slow for one
+long line. clued tries again every ten minutes, and what comes after that line waits. If older
 sessions are gone too, the [account](#several-machines-one-mongodb) may have
 changed, as when you begin to use the Claude desktop app.
 

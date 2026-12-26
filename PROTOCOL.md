@@ -439,6 +439,7 @@ answers first) and timeout:
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
+| `codex-long-try` | background | every event of Codex | 20 | 80 s |
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -887,7 +888,8 @@ after the post, for `session.end` it starts `scripts/clued session memory run
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
 then, when the event carries `session_id` and `transcript_path`, runs the
-catch-up (section 4.4), then flushes the WAL, then (a `session.end` event,
+catch-up (section 4.4; for an event of Codex with `codexCapture` on, with or
+without a path, the one of section 4.4.2), then flushes the WAL, then (a `session.end` event,
 `SessionEnd` of either agent, with `otelEndpoint`) exports the session's trace, and last, when code sync is on
 (`codeSync`, section 11.1), syncs the worktree the event changed with what is
 left of the budget, at most 3 s (section 4.4.1). A `session_id` that is not a
@@ -895,7 +897,8 @@ single safe path element drops the event with a log line. Problems are
 appended to `hook.log` as `<RFC3339> <agent>: background listener capture:
 error: <event> session=<id>: <notes>`. The catch-up's refusal of a
 transcript outside the projects directory is no problem for an agent other
-than Claude Code (a Codex rollout under `~/.codex/sessions`): the event is
+than Claude Code (a Codex rollout under `~/.codex/sessions`, with `codexCapture`
+off): the event is
 stored, nothing is pushed or retried and `hook.log` gets no line; for Claude
 Code it stays a `catch-up: transcript path is outside the projects
 directory: "<path>"` note. The event is stored through the
@@ -956,6 +959,10 @@ running`, touching neither the socket nor the WAL.
 **Listener `context-warm`** (remote mode only; it returns at once in local
 mode). For the events of section 4.8 it warms the context cache with 2 s at
 most; its problems are lines of `hook.log` like the capture's.
+
+**Listener `codex-long-try`** (Codex only, after all others; remote mode with
+`codexCapture` on, else it returns at once). When a line of a rollout waits for a
+long try, it gives it one, for up to 60 seconds (section 4.4.2, "Long tries").
 
 **`hook status [--then <command>] [--state-dir d] [--quiet]`** (the status
 line, not a hook event). Claude Code runs the `statusLine` command of
@@ -1395,7 +1402,8 @@ writes under `codexSessionsDir`
 (`rollout-<local time>-<thread id>[_<rollout id>].jsonl`; compressed
 `.jsonl.zst` files are not read). While it is off, the daemon neither opens nor
 lists anything there. The rules below are those of `session/agents/codex`
-(`Capture.Pull`), for every program that stores rollout files: the daemon and
+(`Capture.Pull`), for every program that stores rollout files: the daemon, the
+hooks in remote mode, where no daemon runs (section 4.4.2), and
 `session backfill --codex` ("Backfill" below).
 
 **Which files.** The daemon follows the files that changed in the last 24
@@ -1450,7 +1458,10 @@ by one with masked ids, names and hashes. An entry with a masked hash never
 counts as another hash. The file then gets a readable entry again. A process
 that runs reads the session's record before it stores anything new, so it notices
 the replaced list. It then compares the last 500 to 1,000 stored lines with those
-of the file, and writes only what is missing. When other lines are where a file's
+of the file, and writes only what is missing. When the list still has the file, and
+only lines after the last one it knows of are stored, it goes on from there if the
+first of them is the file's own: an answer to a write got lost, or another process
+stores the file too. When other lines are where a file's
 lines would go, nothing is written and the file is reported.
 
 **Files that are not stored further.** Such a file keeps what is stored of it.
@@ -1469,7 +1480,7 @@ a minute, and at one that does not every ten minutes.
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
 | `store-error` | The store has failed for this file for 3 minutes |
-| `unreadable` | The file, or its folder, could not be read for 3 minutes |
+| `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session |
 
 The last two pass by themselves. The daemon logs the first failure and tries
 again after 2 seconds, doubled up to a minute, and it takes the file off the list
@@ -1480,17 +1491,68 @@ nothing: the daemon logs a warning with the file and the line's `seq`, and store
 the lines after it. Each start of the daemon reads such a file again from that
 line on.
 
-**Excluded folders.** A session that was in a folder under `excludePaths`, by
-the name in the file or by the one its symlinks lead to, stores nothing more. It
-is one session with its subagents: a single file with such a folder, of the
-session's own thread or of a subagent, stops all of them. The folder can be a
-`file:` address; one that cannot be decoded counts as excluded. Before anything of
-a file is stored, that file and the others of its session are looked through for
-such a folder, however old they are, so a restart comes to the same answer. With
+**Excluded folders.** A session that was in a folder under `excludePaths`, by the name
+in the file or by the one its symlinks lead to, stores nothing more. A folder that is
+gone counts by the deepest one above it that is still there. It is one session
+with its subagents: a single file with such a folder, of the session's own thread or
+of a subagent, stops all of them. Every folder that a line names counts: that of the
+session and of the turn (`payload.cwd`, `payload.thread_settings.cwd`), those of its
+environments (the `cwd` of each entry in `payload.state.environments.environments`),
+and the one a command was started in (`payload.cwd`, `payload.item.cwd`, or `workdir`
+and `working_directory` in its call). One that is no whole path is below the `cwd`
+that is sent with the line, as Codex joins it to the turn's; `..` counts both by the
+names and through symlinks, and `~` both as a name and as the home folder, which older
+versions of Codex took it for. When it cannot be told, it counts as excluded: that
+`cwd` is no whole path, or the call has an `environment_id` and names no whole path,
+because an environment has a folder of its own. It is the rule of `excludePaths` (section
+11.1), which the store applies too. The folder can be a `file:` address; one that
+cannot be decoded counts as excluded. Before anything of a file is stored, that file
+and the others of its session are looked through for such a folder, however old they
+are, so a restart comes to the same answer. Before later lines of it are stored, the
+others are looked through again, as far as they are new or changed at that moment; for
+a file that changed since the folder was listed, the folder is listed again. With
 `excludePaths` set, that reads the first line of the files that changed since the
-session began. When the folder changes later, what was stored before stays, and
-nothing from the batch with the change on is stored, also after the session leaves
-the folder.
+session began, because each can be one of the session. When one of them, or a folder
+below `codexSessionsDir` that changed since then, cannot be read, nothing is stored
+until it can (`unreadable`). A file whose first line has no end yet is waited for
+until a minute after its last change. While `codexSessionsDir` itself is away, or
+another folder took its place, what is not there says nothing: no file gets its place
+then, and with `excludePaths` no later line of one that is still open is stored. When
+the folder of a session changes later, what was stored before stays, and nothing more is stored, also after the session leaves the folder.
+All that the file has and the store lacks is looked through before the first line of
+it is stored, so what was written before the change and still waits to be stored is
+not stored either.
+
+Its hook events go the same way: none of a Codex session is stored or put into the
+write-ahead log once the session is known as excluded, and one that waits there is
+dropped at the replay. An event says it itself when its `cwd` is such a folder, or the
+`workdir` or `working_directory` in the `tool_input` of a command, by the rules above;
+that counts with `codexCapture` off too. Before the daemon stores an event it looks
+through what is new in the files that the event names, and for the first event of a
+session since its start through all files of the session. When that takes more than a
+second, the wait for the look of another event included, or a file or the folder of one
+that the event names cannot be read, or `codexSessionsDir` is away while the event names
+a file in it, the event waits in the write-ahead log and the next replay asks again;
+`daemon.log` says so once for each session after each start. A folder that cannot be
+read, or is away, holds no event that names no rollout, of a session without a file of its own: the event itself and the
+files that can be read decide. That look does not count as one through all files, so the
+next event asks again. An event that waits keeps the time at which it came. A
+`SessionEnd` that waits ends the session for the warming (section 4.8) and for the trace
+(`otelEndpoint`, section 11.1), which holds what is stored; no trace goes out once the
+session is known as excluded. For a session of another agent `excludePaths` works as
+section 11.1 says, with none of this. What clued writes itself (the report of `context prime`
+and of `prime_context`, limits samples, the model and the live state) is not stored
+either once the session is known as excluded. The relay's rule is in section 4.4.2.
+`daemon.log` or `hook.log` names each excluded session once (the daemon: once after
+each start), without the folder.
+
+What this does not see:
+
+- a compressed file (`.jsonl.zst`), which is not looked through;
+- a line that is too large to be stored (section 7.3): it is not decoded;
+- the text of a command or of a script. The folder that a command is started in
+  counts, so `cd /private/x && cat notes` in another folder is recorded, and so is a
+  command whose folder stands only in the text of a script.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
@@ -1500,13 +1562,13 @@ daemon, which reads `excludePaths` only when it starts, before the `session
 forget`.
 
 **Restored files.** `session restore` (section 9) writes a session's rollout files
-back under `codexSessionsDir`. The daemon and the backfill can meet such a file at
+back under `codexSessionsDir`. The daemon, the hooks and the backfill can meet such a file at
 once. They never see a part of one: it has another name (`.clued-restore-….tmp`)
 until it is whole. A file with the bytes that Codex wrote has the `head` of its
 entry and the lines that are stored, so nothing is stored again and nothing is
 reported. A masked file differs from the one Codex wrote, but it is the stored
 text, line by line. It keeps its place too, also when its first line is masked, and
-when the daemon knew the file from before: nothing is stored again, its entry in
+when the daemon, or the state of the hooks, knew the file from before: nothing is stored again, its entry in
 `rollout_files` keeps the `head` of the file that Codex wrote, and it is not
 `rewritten`. What Codex appends to a restored file, masked or not, and the next
 file of its thread are stored after it. The time of a restored file is that of
@@ -1532,8 +1594,8 @@ daemon in this:
   as if the compressed one was gone.
 - A folder or a file that cannot be looked at when the folder is listed is
   reported as `unreadable`. The files in such a folder are not known, so a later
-  file of a thread is placed as if they were gone, and a folder under
-  `excludePaths` that only they name is not seen.
+  file of a thread is placed as if they were gone. With `excludePaths`, a session
+  that began before the folder last changed is not stored ("Excluded folders").
 - It reports a file at once, without the daemon's 3 minutes: `store-error` and
   `unreadable` after one failure, and `changing` when another process changed the
   file at each of three tries. The next run tries such a file again.
@@ -1561,7 +1623,8 @@ sample, is no hook event.
 ### 4.4 Catch-up (remote mode)
 
 Instead of a resident tailer, `hook run --background` pushes one session's delta on
-every event (`session/catchup`). State lives under
+every event (`session/catchup`). For Codex, section 4.4.2 takes the place of this
+one. State lives under
 `~/.claude/plugins/data/clued/catchup/`: `<session_id>.lock` (created
 exclusively, stale after a minute; a held lock skips the run) and
 `<session_id>.json`:
@@ -1746,6 +1809,159 @@ paths, stamps and hashes, never content or the token:
 (the project's `capabilities.github` as the last full reconcile read it). A state file that cannot be
 parsed is replaced by a full reconcile. `session code-sync status` prints a
 summary of these files (section 9).
+
+#### 4.4.2 Codex rollout files (remote mode)
+
+With `codexCapture` on, `hook run --agent codex --background` sends the lines of
+Codex's rollout files to the server on every event (`catchup.Codex`). Which session,
+subagent and `seq` a line gets, what is sent with it, the reasons for which a file is
+not stored further, excluded folders and lines that are too large are as in section
+4.3.1: it is the same code. While `codexCapture` is off, nothing in
+`codexSessionsDir` is opened or listed, and the event goes the way it always went.
+
+**Which files.** First those that the event names (`transcript_path` and
+`agent_transcript_path`), whatever their age. Then those that changed since the last
+run, on the first run those of the last 24 hours, found by listing the folder. Of
+these the ones that were tried longest ago come first. Files that a session's full state
+(500 files, below) may have dropped come last. When there are more changed files than a
+run has the time to look at, it sends of those it has seen, and the next one goes on
+with the others (`next` in the state). A path that leaves the folder,
+that is no regular file or whose name is no rollout's is not read, and noted once in
+`hook.log`.
+
+**Events of excluded sessions.** With `excludePaths` set, a hook event is sent only
+once it is told that its session was in no such folder (section 4.3.1): by the state,
+by the event itself, and by what is new in the rollout files that it names, which are
+read for at most a second. The server is asked nothing for that. A run that sends lines
+looks at the state again before each batch and before the record of a new session, since
+another hook can have found the folder meanwhile. A batch that is on its way by then, at
+most 500 lines, is still stored, and nothing after it. When an excluded
+folder is found, the event is dropped, the state keeps that for the session, and one
+line in `hook.log` names it. When it cannot be told in that time, or a file cannot be
+read or reached (section 4.3.1), the event waits in the write-ahead log, `hook.log`
+says so, and each replay asks
+again. What was read until then is kept in the state, so the next look goes on there.
+With `codexCapture` off only the event itself and the state count. The rest of the run
+goes on for the other sessions.
+
+**In steps.** The hook event is stored before any line. Then the run sends batches for
+at most 3 of the relay's 5 seconds; only the search for the place of a file that is
+new to it may take until the relay's end. What is left is for the next run, of any
+session's event. A batch is at most 500 lines and about 512 KiB of the file at first. That
+becomes up to 2 MiB while the server is fast, and as little as 32 KiB after batches that
+the time was too short for or that failed. After each batch the state is saved. A run
+that is killed before that sends the batch again, under the same numbers, so no line is
+lost or stored twice. When the time ended before a single line was sent, `hook.log` says so,
+but not when the run had less than 1.5 seconds for the file, nor when the file was put
+into `slow` (below), of which only a long try that failed is noted. It also says so
+when the time ended before the first of the changed files that no event names was tried.
+
+**Long tries.** A line can need longer than that, and then every run would cut it off.
+It is not passed. When the time was too short for a batch that cannot be smaller (one
+line, or 32 KiB), or to find the file's place, which reads all of it, the file is put
+into `slow` and the runs leave it alone. That is so after 1.5 seconds, or at the third
+run in a row that had less. A batch, or a file without a place, of less than 32 KiB is
+put there only at the third run in a row that cuts it off, whatever time it had: until
+then it can be a server that only hangs, and the next run tries again. For a larger one
+the two cannot be told apart, so it can wait 10 minutes for such a server. The last listener of a Codex hook, `codex-long-try`, then gives the file up
+to 60 seconds, for each request too. By then the hook has done its other work, and
+Codex waits for none of it. One such try runs at a time, for one file.
+After the first batch that gets through it goes on for 3 seconds, and the file is the
+runs' again. When it fails, `hook.log` names the file and the line, if it has come to
+one, once, and the next one comes after 10 minutes. While it goes on it has the
+session's lock, and `codex-long.json` says so: a run that needs the lock then does
+not wait, and the lines come with a later one.
+
+**Runs at once.** A session is worked on by one run at a time. A run whose event names
+a file of a session that another run has waits for it, within its 3 seconds. The other
+changed files are looked at by one run at a time, which passes a session that is held.
+The locks are `flock`s, which end with the process (on Windows, files that are stale
+after a minute; a long try renews its own).
+
+**The server's word.** The offset of a file moves only after an answer that names as
+many `originals` as were sent, or the lines that are too large (section 7.3). Any
+other answer is a note in `hook.log`, and the lines are sent again later. A server
+below the capability `transcriptLines: 1` gets no line, no `rollout_files` and no
+other write for a rollout. That is kept as `refused` in the state and noted once in
+`hook.log`; the hook exits 0. Each later run asks the capabilities before it opens a
+file, and once the server is upgraded it gets every file that changed since the first
+run.
+
+**Failures.** A file that the server refuses for another reason holds no other file. When
+no event names it, it is tried again after 2 seconds, doubled up to 10 minutes. A file
+that is not stored further is noted once for each `reason` of section 4.3.1 (only
+`store-error` is never given), and looked at again as the daemon does, when an event
+names it or it changes. With `unreadable`, `not-taken` and `previous-file`, which can
+pass while the file stays the same, it is tried again every 10 minutes by the hook of
+any session, until 30 days after its last change. `since` waits for it that long. It
+waits as well for folders that cannot be read. They are one note with their number, and
+another one when the folders are not the same any more. Only an error of the file system is `unreadable`; a
+connection that the system refuses is a failure of the server. A last try that lies in
+the future, by a clock that was ahead, counts as none. `session status`
+does not know of these: it asks the daemon.
+
+**The model.** The models that a file's lines name are set once the lines are on the
+server (section 4.5). When the time is over before that, or the server fails, they stay
+in the state as `models`, and the next run sets them, unless the session has a newer
+one by then. The file is not done until then.
+
+**Limits.** The newest `token_count` line of what was just sent gives a
+`LimitsSampled` event, by the rules of section 5.1. The last sample is the one `hook
+status` keeps under `limits/`, or else the server's newest one.
+
+**State**, in `~/.claude/plugins/data/clued/catchup/`, files with mode `0600`:
+
+- `codex.<first 16 hex digits of the SHA-256 of the path of codexSessionsDir>.json`, for
+  that folder. `since` is the time up to which changed files are sent, or need not be.
+  It does not move while the folder is missing or holds no rollout file, nor past a file
+  that was listed and is gone when its turn comes. `next` is the
+  changed file that the next run looks at first, when the last one did not get to all:
+
+  ```json
+  {"version": 1, "since": "<RFC3339>", "refused": {"server": "<URL>", "at": "<RFC3339>"}, "noted": ["<hash of a path>"], "pruned": "<RFC3339>", "next": "2026/12/23/rollout-….jsonl",
+   "slow": {"2026/12/23/rollout-….jsonl": {"line": 3, "mtime": "…", "tried": "…", "noted": true}}}
+  ```
+
+  `slow` is the files that wait for a long try, at most 32, with the line that was cut
+  off, from 1, or 0 for a file without a place, and the last long try. `since` does not wait for them; it goes back to
+  the `mtime` when the runs get the file again.
+
+- `codex-<first 16 hex digits of the SHA-256 of the session id>.json`, for a session
+  with its subagents, at most 500 files with at most 16 KiB each:
+
+  ```json
+  {"version": 1, "rules": "<hash of excludePaths>", "chunk": 524288,
+   "files": {"2026/12/23/rollout-….jsonl": {"rel": "…", "session_id": "…", "thread_id": "…", "subagent": true, "created": "…", "first_cwd": "…",
+     "head": "<SHA-256 of the first line>", "list_head": "<the head in rollout_files, for a masked file that was restored>", "first_seq": 0, "offset": 0, "lines": 0, "cwd": "…", "model": "…", "last_start": 0, "last_hash": "…", "next": 0,
+     "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "cuts": 0, "session_model": "…", "models": [{"model": "…", "seq": 7, "at": "…"}]}}}
+  ```
+
+- `codex-<the same>-excluded.json`, `{"version": 1, "rules": "<hash of excludePaths>"}`:
+  the session was in an excluded folder. The next run removes the other two files. This
+  one stays, because an event can have said it, which no file does.
+
+- `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
+  be of the session were looked through for an excluded folder (section 4.3.1), at most
+  10,000 files. One that has the same size and time is not opened again, unless it is
+  `partial`: then only the lines before `offset` were looked at, because it is of
+  another session or the run was cut off:
+
+  ```json
+  {"version": 1, "rules": "<hash of excludePaths>",
+   "files": {"2026/12/23/rollout-….jsonl": {"session_id": "…", "size": 0, "mtime": "…", "partial": false, "offset": 0, "cwd": "…", "last_start": 0, "last_hash": "…"}}}
+  ```
+
+- `codex-long.json`, `{"lock": "codex-17.lock", "until": "<RFC3339>"}`, while a long try
+  goes on, of whichever folder.
+
+- `codex.lock`, `codex-sweep.lock`, `codex-long.lock` and `codex-00.lock` to `codex-63.lock`, which the
+  sessions share. They stay.
+
+The state holds no content. A state that is missing, damaged or of another version,
+or one made with other `excludePaths`, is made anew from what the server has, by the
+rules of section 4.3.1. Without the state of the folder the run looks back 24 hours
+again. A session's state goes 30 days after its last change. The state of Claude Code's
+sessions, above, is not touched.
 
 ### 4.5 The session's model
 
@@ -1999,7 +2215,7 @@ context fill and usage limits is queryable with `get_limits`, `session
 limits` and `POST /api/v1/session/limit-samples`:
 
 ```json
-{"hook_event_name": "LimitsSampled", "session_id": "<id>", "cwd": "<cwd>", "sampled_at": "<RFC3339Nano UTC>", "version": "<Claude Code version>",
+{"hook_event_name": "LimitsSampled", "clued_agent": "codex", "session_id": "<id>", "cwd": "<cwd>", "sampled_at": "<RFC3339Nano UTC>", "version": "<Claude Code version>",
  "model": {"id": "claude-fable-5-1", "display_name": "Fable 5.1"},
  "context_window": {"used_percentage": 7.4, "remaining_percentage": 92.6, "context_window_size": 1000000, "total_input_tokens": 74454, "total_output_tokens": 281, "current_usage": {…}},
  "rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": 1760400000}, "seven_day": {"used_percentage": 40.5, "resets_at": 1760900000}},
@@ -2008,12 +2224,13 @@ limits` and `POST /api/v1/session/limit-samples`:
 
 The daemon posts the same event for a Codex session whose rollout file it reads
 (section 4.3.1), from the newest `token_count` line of what it just read: with
-the folder and the model of the last `turn_context` before it, and without
-`version` and `cost`. It posts none for a line older than 5 minutes or for a
+the folder and the model of the last `turn_context` before it, with `clued_agent`,
+which a sample of Claude Code lacks, and without `version` and `cost`. It posts none for a line older than 5 minutes or for a
 subagent, and none more often than `hook status` does (section 2.6). The daemon
 keeps the last sample in memory and takes the first one from the store, so that
 this holds across a restart. A line that is not newer than that sample gives none:
-a new daemon can read it again.
+a new daemon can read it again. In remote mode the relay posts it by the same
+rules (section 4.4.2).
 
 The maps are stored as Claude Code sent them; one the input lacks (no
 `rate_limits` on an API-key account) is left out. The daemon stamps
@@ -5072,13 +5289,13 @@ the environment:
 | `peerGuard` | `CLUED_PEER_GUARD` | `true` | the `peer-guard` listener of `hook run` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), `url-login` (the login in an address, below), each match replaced by `[REDACTED:<rule>]`, also right after a written escape (below; the escape stays), and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line, text blob, OpenTelemetry attribute and fact read from the lines (the session's title, for one) is masked, and the keys of their objects by the same built-in rules (not by `redactPatterns`, which could match a field's name); a key that is then the same as another one gets ` (2)`, ` (3)`, … in the order of the original keys, so no entry is lost. A written escape is one such as `\n`, `\012`, `\x0A`, `\u003c` or `\U0000000a` in JSON or a program held in a text, or `%0A` in an address (a percent code counts when it holds a digit). `\a` does not count before `sk-`, so a folder or branch written `\ask-…` stays as it is; a Windows folder such as `\nsk-…` does not, when 20 or more letters, digits, `-` or `_` follow `sk-`. A credential right after a terminal colour code, `\cJ`, `\xA` or `\u22` is not recognised. `url-login` masks the user name and password of `scheme://user:password@host`, and what is before the host of an http or https address (`https://token@host`). Scheme, host and path stay: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name alone of another address (`ssh://git@host`) stays too. Each sign of the address can be written as itself, as an escape (`\/`, `\:`, `\u002f`, `\x2f`) or as a percent code of one to three levels (`%2F`, `%252F`, `%25252F`), also `://` in part: `https:\/\/`, `https\://`, `https%3A%2F%2F`, `https%3A//` and `https:%2F%2F` are all read. A login ends where an address in a text does, so write a password with special characters with their percent codes, as git expects them (`%5C` for a backslash). A password is not recognised when it has one of these as it is: a space, a control or invisible character, `"`, `<`, `>`, `/`, `?`, `#`; a backslash that begins no escape; a `%` before the number of a control character (`%0A`); `&quot;`, `&lt;` or `&gt;`; one of `'`, `` ` ``, `[`, `]` or a punctuation mark that is not ASCII (`§`, `–`), unless an ASCII letter or digit or one of `@!$%*^~_-` follows; or, after one to five digits at its start, which can be a port, one of `,` `;` <code>&#124;</code> `(` `)` `[` `]` `{` `}` `'` `` ` `` or a character that is not ASCII (in an address with percent codes also `&` or `+`). A user name, or a token alone, is recognised when it has only letters, digits and `-._~!$&*+=^%{}`, a token alone only those of ASCII. A masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`), in texts only, not in the keys of an object; one that does not compile is logged and skipped |
-| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd` and `payload.item.cwd`, and a command's folder written as an address) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). An address that cannot be decoded counts as a matching directory, because its folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
+| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd`, `payload.item.cwd` and `payload.thread_settings.cwd`, the `cwd` of each environment in `payload.state.environments.environments`, and the `workdir` or `working_directory` of a command) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). A folder in the line that is no absolute path is below the `cwd` sent with it, or without one below the session's `cwd`. An address that cannot be decoded, a relative folder with neither, and a command with an `environment_id` that names no absolute path count as a matching directory, because the folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). For a rollout file, the capture of Codex goes by the same folders before it sends a line: it stores nothing more of the session, its hook events included, also in later processes (sections 4.3.1 and 4.4.2). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
 | `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title` and `title_kind` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
 | `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's `codeSync`, `codeSyncMaxFileBytes` and `codeSyncExclude` when it sends them |
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
 | `codeSyncExclude` | | `[]` | Extra globs (`path.Match` syntax) relative to the worktree root kept out of code sync: without a slash a glob matches a file or directory name at any depth (`*.gen.go`, `testdata`), with one it is anchored at the root (`web/dist`); a matching directory excludes everything below it. A glob that does not compile is skipped with a warning |
 | `retentionDays` | | `0` (keep) | MongoDB deletes captured documents that many days after they were stored (TTL indexes `retention_ttl` on `created_at`, and on `last_seen` for sessions); `0` drops the indexes |
-| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored, by `hook run --background` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent <agent>`, `claude-code` or `codex` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` is that agent. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `hook.log`), never a hook; nothing is retried until the session is exported again |
+| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored or put into the write-ahead log, by `hook run --background` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent <agent>`, `claude-code` or `codex` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` is that agent. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `hook.log`), never a hook; nothing is retried until the session is exported again |
 | `otelHeaders` | | `{}` | Headers sent with every OTLP request (`{"Authorization": "Bearer …"}`); secrets, never logged |
 | `memory.engine` | `CLUED_MEMORY_ENGINE` | `extract` | the memory engine: `extract`, `claude`, `hosted` or `off` (section 5) |
 | `memory.model` | | `haiku` | the `claude` engine's model |
@@ -5087,7 +5304,7 @@ the environment:
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
 | `statusLine` | `CLUED_STATUS_LINE` | `false` | `register-hooks` makes `hook status` the Claude Code status line, keeping the previous command in `statusline.json` to run after each sample, and puts it back when unset |
-| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the daemon store the lines of Codex's rollout files (section 4.3.1); local mode only. Off, nothing in `codexSessionsDir` is opened or listed, but by `session backfill --codex`. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
+| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the lines of Codex's rollout files stored: by the daemon in local mode (section 4.3.1), by Codex's hooks in remote mode (section 4.4.2), on a server with the capability `transcriptLines`. Off, nothing in `codexSessionsDir` is opened or listed, but by `session backfill --codex`. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
 | `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | where Codex keeps its rollout files. A leading `~` is expanded, and a relative path (`CODEX_HOME` too) is below the home folder, never the daemon's working folder; the default only builds the path, it never stats or creates the folder |
 | `modelPrices` | | | Prices for the `usage` estimates, by model id prefix, in US dollars per million tokens: `{"<prefix>": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n, "longPromptTokens": n, "longPrompt": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n}}}` (`cacheRead` defaults to 0.1× `input`, `cacheWrite` to 1.25×; one-hour cache writes always cost 2×; `longPrompt` prices messages whose prompt is over `longPromptTokens`, by default 100,000). The longest matching prefix wins and these come before the built-in table, whose entries match only their own model ids and those ids' dated or platform forms (`claude-opus-4-1-20250805`, Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.`/`global.` inference profiles and ARNs, Vertex's `claude-opus-4-1@20250805` and publisher paths, a `[1m]` tag, OpenAI's `gpt-5.5-2026-04-23`), never a newer model whose id starts with them; a prefix matches the id as reported or its normalized form (`claude-opus-4-1`) |
 | `devRepoPath` | | | read by the shim and `session-start` only: build from this checkout |

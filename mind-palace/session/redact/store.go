@@ -14,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 )
 
 // Paths are the excludePaths globs (filepath.Match syntax, a leading ~
@@ -53,11 +54,25 @@ func (p Paths) Real() Paths {
 			rest = filepath.Join(filepath.Base(fixed), rest)
 			fixed = filepath.Dir(fixed)
 		}
-		if real, err := filepath.EvalSymlinks(fixed); err == nil && real != filepath.Clean(fixed) {
+		if real := realFolder(fixed); real != filepath.Clean(fixed) {
 			out = append(out, filepath.Join(real, rest))
 		}
 	}
 	return out
+}
+
+// realFolder is dir without symlinks: the deepest folder of it that is still
+// there, and the rest of the name.
+func realFolder(dir string) string {
+	real, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		return real
+	}
+	at := strings.LastIndexByte(filepath.ToSlash(dir), '/') // not filepath.Dir, which takes ".." from the name
+	if at < 1 {
+		return filepath.Clean(dir)
+	}
+	return filepath.Join(realFolder(dir[:at]), dir[at+1:])
 }
 
 // Excludes reports whether path, or a directory above it, matches.
@@ -100,12 +115,18 @@ func ExcludedFolder(patterns []string) func(string) bool {
 	}
 	paths = paths.Real()
 	return func(dir string) bool {
-		dir, ok := Folder(dir)
+		dir, ok := value.Folder(dir)
 		if !ok || paths.Excludes(filepath.Clean(dir)) {
 			return true
 		}
-		real, err := filepath.EvalSymlinks(dir)
-		return err == nil && paths.Excludes(real)
+		// A ".." after a symlink leads elsewhere when the system resolves it
+		// than when it is taken from the name.
+		for _, dir := range []string{dir, filepath.Clean(dir)} {
+			if paths.Excludes(realFolder(dir)) {
+				return true
+			}
+		}
+		return false
 	}
 }
 
@@ -196,6 +217,14 @@ func (s *Store) mark(accountID, sessionID string) {
 	s.excluded[s.markKey(accountID, sessionID)] = true
 }
 
+// ExcludeSession and SessionExcluded make the Store a session.Excluder: what
+// reads a session's files can know more of it than its writes say.
+func (s *Store) ExcludeSession(accountID, sessionID string) { s.mark(accountID, sessionID) }
+
+func (s *Store) SessionExcluded(accountID, sessionID string) bool {
+	return s.isExcluded(accountID, sessionID)
+}
+
 func (s *Store) isExcluded(accountID, sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,7 +239,7 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 		return s.isExcluded(accountID, sessionID)
 	}
 	for _, p := range paths {
-		if folder, ok := Folder(p); !ok || s.Exclude.Excludes(folder) {
+		if folder, ok := value.Folder(p); !ok || s.Exclude.Excludes(folder) {
 			s.mark(accountID, sessionID)
 			return true
 		}
@@ -218,67 +247,30 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 	return s.isExcluded(accountID, sessionID)
 }
 
-const scheme = "file:"
-
-// Folder is the folder that path names, false when it is an address that
-// cannot be decoded. It reads the ways to write an address that Codex does
-// not use as well (another case, one slash), and gives the path of an address
-// with slashes, as the globs have them.
-func Folder(path string) (string, bool) {
-	if !isAddress(path) {
-		return path, true
-	}
-	rest := path[len(scheme):]
-	switch {
-	case !strings.HasPrefix(rest, "/"): // no whole path
-		return "", false
-	case !strings.HasPrefix(rest, "//"):
-		rest = "//" + rest
-	}
-	const local = "//localhost/"
-	if len(rest) >= len(local) && strings.EqualFold(rest[:len(local)], local) {
-		rest = "//" + rest[len(local)-1:]
-	}
-	folder, ok := value.Path(scheme + rest)
-	if strings.HasPrefix(folder, `\\`) || len(folder) > 1 && folder[1] == ':' {
-		folder = strings.ReplaceAll(folder, `\`, "/")
-	}
-	return folder, ok && folder != ""
-}
-
-// isAddress reports whether path is a file: address.
-func isAddress(path string) bool {
-	return len(path) >= len(scheme) && strings.EqualFold(path[:len(scheme)], scheme)
-}
-
 // excludesLine is excludes for a transcript line: by the folder sent with it
-// and those the line itself names. A line of another agent than Claude Code
-// need not name one, so the folder sent with it is what a store that has seen
-// nothing else of the session, such as a server just started, goes by. The
-// folders the line has in its own fields count beside its record's, which has
-// none for an agent without an adapter, a line the adapter panicked on, the
-// history a Codex file copies from its parent and an address that cannot be
-// decoded.
-func (s *Store) excludesLine(accountID, sessionID, agent, cwd string, seq int, line any) bool {
+// and those the line itself names (codex.LineFolders, which goes for a line of
+// any agent). A line of another agent than Claude Code need not name one, so the
+// folder sent with it is what a store that has seen nothing else of the session,
+// such as a server just started, goes by. That folder is also the one that a
+// folder of the line is below when it is no whole path. For a line without one
+// it is the folder of the session's record; when that does not say it either,
+// the line counts as excluded.
+func (s *Store) excludesLine(ctx context.Context, accountID, sessionID, agent, cwd string, seq int, line any) bool {
 	if len(s.Exclude) == 0 || s.isExcluded(accountID, sessionID) {
 		return s.isExcluded(accountID, sessionID)
 	}
-	l := value.Object(line)
-	payload, r := value.Object(l["payload"]), agentline.Decode(agent, seq, line)
-	folders := []string{cwd, r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"),
-		value.Str(value.Object(payload["item"]), "cwd")}
-	for _, e := range r.Events {
-		if e.Action == nil || e.Action.Canonical == nil || e.Action.Canonical.ShellCommand == nil {
-			continue
-		}
-		// A plain path is the record's when it is a whole one.
-		for _, key := range []string{"workdir", "working_directory"} {
-			if dir := value.Str(e.Action.Arguments, key); isAddress(dir) {
-				folders = append(folders, dir)
-			}
+	r := agentline.Decode(agent, seq, line)
+	folders, known := codex.LineFolders(line, r, cwd)
+	if !known && cwd == "" {
+		if d, err := s.Store.GetSession(ctx, accountID, sessionID); err == nil {
+			base, _ := d.String("cwd")
+			folders, known = codex.LineFolders(line, r, base)
 		}
 	}
-	return s.excludes(accountID, sessionID, folders...)
+	if !known {
+		s.mark(accountID, sessionID)
+	}
+	return s.excludes(accountID, sessionID, append(folders, cwd)...)
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
@@ -293,6 +285,27 @@ func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, a
 		return nil
 	}
 	return s.Store.TouchSession(ctx, accountID, sessionID, at)
+}
+
+func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetModel(ctx, accountID, sessionID, model, at)
+}
+
+func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetModelIfNewest(ctx, accountID, sessionID, model, at)
+}
+
+func (s *Store) SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetLiveState(ctx, accountID, sessionID, state, reason, at)
 }
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
@@ -372,7 +385,7 @@ func (r *Redactor) line(line *any, redacted *[]string, original *string, origina
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	for _, l := range lines {
-		s.excludesLine(l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
+		s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
 	}
 	if s.MetadataOnly {
 		return nil
@@ -394,7 +407,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	if s.excludesLine(l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line) || s.MetadataOnly {
+	if s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line) || s.MetadataOnly {
 		return nil
 	}
 	if s.R != nil {
@@ -407,7 +420,7 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 // lines kept on in one call.
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	for _, l := range lines {
-		s.excludesLine(l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
+		s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
 	}
 	if s.MetadataOnly {
 		return nil

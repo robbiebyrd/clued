@@ -121,12 +121,17 @@ func transcript(t *testing.T, projectsDir, sid string, lines ...string) string {
 
 func appendLine(t *testing.T, path, line string) {
 	t.Helper()
+	appendText(t, path, line+"\n")
+}
+
+func appendText(t *testing.T, path, text string) {
+	t.Helper()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.WriteString(line + "\n"); err != nil {
+	if _, err := f.WriteString(text); err != nil {
 		t.Fatal(err)
 	}
 }

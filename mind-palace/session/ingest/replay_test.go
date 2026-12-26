@@ -12,6 +12,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -494,6 +495,52 @@ func TestReplayedEventsDriveTheSession(t *testing.T) {
 	}
 	if n := stored(t, f.store); n["../s2"] != 1 || n[""] != 1 || sessionDoc(f.store, "../s2") != nil {
 		t.Errorf("stored %v; want the events without a usable session id too, and no session for them", n)
+	}
+}
+
+// The time of an event is that at which it came, also when it takes a while until it
+// is known that it has to wait.
+func TestAnEventHasTheTimeAtWhichItCame(t *testing.T) {
+	f := newFixture(t)
+	asked := make(chan bool)
+	slow := &Service{Store: f.store, AccountID: f.svc.AccountID, WALPath: f.svc.WALPath, MayStore: func(context.Context, session.Doc) error {
+		close(asked)
+		time.Sleep(200 * time.Millisecond)
+		return errors.New("not known")
+	}}
+	done := make(chan error)
+	go func() {
+		_, err := slow.Handle(context.Background(), session.Doc{"session_id": "s1", "hook_event_name": "PostToolUse", "tool_name": "Bash"})
+		done <- err
+	}()
+	<-asked
+	time.Sleep(50 * time.Millisecond)
+	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "PermissionRequest", "tool_name": "Bash"})
+	if err := <-done; !errors.Is(err, ErrBuffered) {
+		t.Fatalf("err = %v", err)
+	}
+	f.flush(t)
+	if d := sessionDoc(f.store, "s1"); stored(t, f.store)["s1"] < 2 || d["live_state"] != "waiting" {
+		t.Errorf("live_state = %v, want that of the event that came last", d["live_state"])
+	}
+}
+
+// An event that is not stored gives the caller what it says of its session, but not
+// when that is excluded.
+func TestWhatAnEventThatWaitsSays(t *testing.T) {
+	f := newFixture(t)
+	event := session.Doc{"session_id": "s1", "hook_event_name": "SessionEnd", "cwd": "/w", "transcript_path": "/t.jsonl"}
+	f.svc.MayStore = func(context.Context, session.Doc) error { return errors.New("not known") }
+	tr, err := f.svc.Handle(context.Background(), event)
+	if !errors.Is(err, ErrBuffered) || tr.SessionID != "s1" || tr.Cwd != "/w" || tr.TranscriptPath != "/t.jsonl" || tr.Event == nil || tr.FirstSeen {
+		t.Errorf("tracked = %+v, %v", tr, err)
+	}
+	if d := sessionDoc(f.store, "s1"); d != nil {
+		t.Errorf("the session is stored: %v", d)
+	}
+	f.svc.MayStore = func(context.Context, session.Doc) error { return codex.ErrExcluded }
+	if tr, err := f.svc.Handle(context.Background(), event); !errors.Is(err, codex.ErrExcluded) || tr != (Tracked{}) {
+		t.Errorf("tracked = %+v, %v", tr, err)
 	}
 }
 

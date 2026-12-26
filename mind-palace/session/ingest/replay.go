@@ -10,6 +10,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
@@ -99,6 +100,13 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 		return err // no insert begins any more
 	}
 	s := r.s
+	if s.MayStore != nil {
+		if err := s.MayStore(ctx, ev); errors.Is(err, codex.ErrExcluded) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	at := eventTime(ev)
 	ev["created_at"] = at
 	if account, _ := ev.String("account_id"); account == "" {

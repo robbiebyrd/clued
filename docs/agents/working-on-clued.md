@@ -78,7 +78,7 @@ Business rules live in `service/` (plans and stories), `session/`
 `App.hookRegistry` in `cli/hook_listeners.go` (sync: `write-guard`,
 `peer-guard`, `stop-guard`, `status-review`, `prime`; background:
 `daemon-start` (Codex's session start only; the start rules are in
-`session/daemonstart`), `capture`, `context-warm`, which `hooks/event-relay`
+`session/daemonstart`), `capture`, `context-warm`, `codex-long-try` (Codex only), which `hooks/event-relay`
 and `hooks/session-start` run with `--background`) and prints the agent's
 encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
 exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). `hook generate` writes `hooks/hooks.json`; `hook install|check|uninstall` install, report and remove clued's entries in Codex's `~/.codex/hooks.json`; `hook status` is the status line.
@@ -98,10 +98,11 @@ read it before you change the adapter, and add what you learn there.
 
 | Part | What it does |
 |---|---|
-| `mind-palace/session/agents/codex` | Reads a rollout, Codex's session file: `codex.go`, `items.go`, `messages.go`, `tools.go` and `refusals.go` give each line its neutral record (`agent_line`; the line itself is stored as Codex wrote it), `limits.go` picks the usage-limits sample, `rollout.go` decides which session and `seq` a file's lines go to and when a file is not stored further. `Capture.Pull` there is the one implementation of PROTOCOL.md 4.3.1, for the daemon and the import; `restore.go` reads what a restore needs of a stored line |
+| `mind-palace/session/agents/codex` | Reads a rollout, Codex's session file: `codex.go`, `items.go`, `messages.go`, `tools.go` and `refusals.go` give each line its neutral record (`agent_line`; the line itself is stored as Codex wrote it), `limits.go` picks the usage-limits sample, `rollout.go` decides which session and `seq` a file's lines go to and when a file is not stored further. `Capture.Pull` there is the one implementation of PROTOCOL.md 4.3.1, for the daemon, the remote relay and the import; `restore.go` reads what a restore needs of a stored line |
 | `mind-palace/agenthook/codex` | Reads and answers a hook call: `codec.go` (payload to neutral event and back), `capability.go` (what Codex honours per event), `patch.go` (the files of an `apply_patch`), `entry.go` (`EntryTimeout`), `trust.go` (`DefinitionHash`, the hash by which Codex trusts an entry) |
 | `mind-palace/agenthook/register` | `hook generate` for Claude Code; for Codex the entries in `hooks.json`, their trust rows in `config.toml`, and `hook install\|check\|uninstall` over both |
-| `mind-palace/session/daemon/codex.go`, `mind-palace/session/daemonstart` | The daemon's watch over `codexSessionsDir`; the daemon's start from a Codex session start |
+| `mind-palace/session/daemon/codex.go`, `codexgate.go`, `mind-palace/session/daemonstart` | The daemon's watch over `codexSessionsDir`; what keeps the hook events of excluded sessions out (`ingest.Service.MayStore`); the daemon's start from a Codex session start |
+| `mind-palace/session/catchup/codex.go`, `codexstate.go`, `codexlong.go` | Remote mode, where no daemon runs: each Codex hook sends the new lines of the rollouts within 3 s, and keeps on disk how far each file is. What needs longer gets a try of up to 60 s at the end of a hook (`codexlong.go`) (PROTOCOL.md section 4.4.2) |
 | `mind-palace/session/backfill/codex.go` | `session backfill --codex`: every rollout under `codexSessionsDir`, as a replay |
 | `mind-palace/session/restore/codex.go`, `files.go` | `session restore` and `restore_session` for a Codex session: checks every line and file first, then writes all or nothing and never replaces a file (PROTOCOL.md section 9) |
 

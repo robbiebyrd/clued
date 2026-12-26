@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
@@ -295,6 +296,36 @@ func TestCodexTakesFilesInTheOrderOfTheirNames(t *testing.T) {
 	holds(t, st, thread, child, sub)
 }
 
+// goes is a store that calls next before each session is read.
+type goes struct {
+	session.Store
+	next func(id string)
+}
+
+func (g goes) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	g.next(id)
+	return g.Store.GetSession(ctx, account, id)
+}
+
+// A file that was gone when its turn came, and is back, still has its place before
+// the next one of its thread.
+func TestCodexAFileThatIsAwayForAMoment(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	one, two := rollout(thread, thread, "10-00-00", "/w", "m", 3), rollout(thread, thread, "11-00-00", "/w", "m", 2)
+	write(t, root, "2026/12/19/"+rolloutName("09-00-00", other), rollout(other, other, "09-00-00", "/w", "m", 1))
+	write(t, root, "2026/12/20/"+rolloutName("10-00-00", thread), one)
+	write(t, root, "2026/12/21/"+rolloutName("11-00-00", thread+"_"+other), two)
+	day := filepath.Join(root, "2026", "12", "20")
+	runCodex(t, goes{st, func(id string) {
+		if id == other {
+			_ = os.Rename(day, day+".away")
+		} else {
+			_ = os.Rename(day+".away", day)
+		}
+	}}, root)
+	holds(t, st, thread, "", one, two)
+}
+
 // batches notes the first line of each batch.
 type batches struct {
 	session.Store
@@ -398,6 +429,19 @@ func TestCodexLeavesSessionsOut(t *testing.T) {
 			check(t, st, stats, logs)
 		})
 	})
+}
+
+func TestCodexLeavesOutEachWayToNameAnExcludedFolder(t *testing.T) {
+	for name, secret := range codextest.SecretLines {
+		root, st := t.TempDir(), linestore.Wrap(memsession.New())
+		write(t, root, rolloutName("10-00-00", thread), rollout(thread, thread, "10-00-00", "/w", "m", 1))
+		write(t, root, rolloutName("10-00-01", child), rollout(child, thread, "10-00-01", "/w", "m", 1)+secret)
+		if stats, _ := runCodex(t, st, root, excluding("/secret")); stats.LeftOut != 1 || stats.Lines+stats.SubagentLines != 0 {
+			t.Errorf("%s: stats = %+v", name, stats)
+		}
+		holds(t, st, thread, "")
+		holds(t, st, thread, child)
+	}
 }
 
 // What is stored under "unknown" follows the login, as with Claude Code.
@@ -728,6 +772,33 @@ func TestCodexTriesAgainWhenTheDaemonWasFaster(t *testing.T) {
 		}
 		holds(t, st, thread, "", more)
 	})
+}
+
+// The folder is listed once, but a session's other files are looked at as they
+// are when a file of it is stored.
+func TestCodexSeesAFolderThatIsNamedDuringTheRun(t *testing.T) {
+	second := rolloutName("11-00-00", thread+"_"+other)
+	one, two := rollout(thread, thread, "10-00-00", "/w", "m", 2), rollout(thread, thread, "11-00-00", "/w", "m", 2)
+	sub := rollout(child, thread, "12-00-00", "/w", "m", 1)
+	for name, change := range map[string]func(t *testing.T, root string){
+		"in a file that was there": func(t *testing.T, root string) {
+			write(t, root, rolloutName("12-00-00", child), sub+turn("2026-12-20T12:00:03Z", "/secret", "m"))
+		},
+		"in a new file, with later lines": func(t *testing.T, root string) {
+			write(t, root, rolloutName("12-00-01", other), rollout(other, thread, "12-00-01", "/secret", "m", 1))
+			write(t, root, second, two+messages("2026-12-20T12:00:09Z", "more", 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			write(t, root, rolloutName("10-00-00", thread), one)
+			write(t, root, second, two)
+			write(t, root, rolloutName("12-00-00", child), sub)
+			runCodex(t, &racing{Store: st, afterUpsert: func() { change(t, root) }}, root, excluding("/secret"))
+			holds(t, st, thread, "", one)
+			holds(t, st, thread, child)
+		})
+	}
 }
 
 func TestCodexWithoutAFolder(t *testing.T) {

@@ -69,3 +69,37 @@ func opaque(text string) (string, bool) {
 	}
 	return string(utf16.Decode(units)), len(raw)%2 == 0
 }
+
+// scheme begins every address.
+const scheme = "file:"
+
+// Folder is the folder that path names, false when it is an address that
+// cannot be decoded. It reads the ways to write an address that Codex does
+// not use as well (another case, one slash), and gives the path of an address
+// with slashes, as the globs have them.
+func Folder(path string) (string, bool) {
+	if !IsAddress(path) {
+		return path, true
+	}
+	rest := path[len(scheme):]
+	switch {
+	case !strings.HasPrefix(rest, "/"): // no whole path
+		return "", false
+	case !strings.HasPrefix(rest, "//"):
+		rest = "//" + rest
+	}
+	const local = "//localhost/"
+	if len(rest) >= len(local) && strings.EqualFold(rest[:len(local)], local) {
+		rest = "//" + rest[len(local)-1:]
+	}
+	folder, ok := Path(scheme + rest)
+	if strings.HasPrefix(folder, `\\`) || len(folder) > 1 && folder[1] == ':' {
+		folder = strings.ReplaceAll(folder, `\`, "/")
+	}
+	return folder, ok && folder != ""
+}
+
+// IsAddress reports whether path is a file: address.
+func IsAddress(path string) bool {
+	return len(path) >= len(scheme) && strings.EqualFold(path[:len(scheme)], scheme)
+}

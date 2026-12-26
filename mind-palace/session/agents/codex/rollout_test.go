@@ -47,7 +47,7 @@ func follow(st session.Store, root string) *follower {
 		Store: st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(root)}}
 }
 
-func (f *follower) Files() ([]codex.File, error) { return f.Root.List() }
+func (f *follower) Files(time.Time) (codex.Listing, error) { return f.Root.ListAll() }
 
 func (f *follower) End(ctx context.Context, rel string) (int, error) {
 	if err := f.pull(rel); err != nil {
@@ -982,6 +982,36 @@ func TestACopyOfAFileIsNotStoredTwice(t *testing.T) {
 	same(t, "the thread", st, thread, "", text, messages("more", 0, 1))
 }
 
+// A folder that goes away during the walk is like one that is not there: a part
+// of its files would look like all of them.
+func TestListAllOfAFolderThatGoesAway(t *testing.T) {
+	const days = 400
+	root := filepath.Join(t.TempDir(), "sessions")
+	for i := range days {
+		dir := filepath.Join(root, fmt.Sprint(i))
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(filepath.Join(dir, "rollout-2026-12-23T10-00-00-01a2b000-0000-7000-8000-000000000001.jsonl"), nil, 0o600))
+	}
+	began := time.Now()
+	if all, err := codex.Root(root).ListAll(); err != nil || len(all.Files) != days {
+		t.Fatalf("%d files, %v", len(all.Files), err)
+	}
+	took := time.Since(began)
+	for i := range 40 {
+		away := make(chan error)
+		go func() {
+			time.Sleep(took * time.Duration(i) / 40)
+			away <- os.Rename(root, root+".away")
+		}()
+		all, err := codex.Root(root).ListAll()
+		must(t, <-away)
+		if n := len(all.Files); err != nil || n != 0 && n != days {
+			t.Fatalf("%d of %d files, %v", n, days, err)
+		}
+		must(t, os.Rename(root+".away", root))
+	}
+}
+
 func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 	count := func(at string, used int) codex.Line {
 		var v any
@@ -995,6 +1025,9 @@ func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 	if !ok || in.SessionID != "s" || in.Cwd != "/w200" || in.Model["id"] != "gpt-x" || in.ContextWindow["used_percentage"] != 20.0 ||
 		!at.Equal(time.Date(2026, 12, 23, 10, 2, 0, 0, time.UTC)) {
 		t.Errorf("sample = %+v, %v, %v", in, at, ok)
+	}
+	if agent := in.Event(now)["clued_agent"]; agent != session.AgentCodex {
+		t.Errorf("clued_agent = %v", agent)
 	}
 	for name, tc := range map[string]struct {
 		r     *codex.Rollout
@@ -1300,6 +1333,94 @@ func TestAnExcludedSubagentIsFoundWithoutTheFirstFile(t *testing.T) {
 	}
 }
 
+// The other files are looked through before new lines of a file that has its
+// place already, too.
+func TestAnExcludedSubagentThatComesLaterIsFoundFirst(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 2)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	must(t, f.pull(rel))
+	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/secret"}}`+"\n", child, thread))
+	appendTo(t, root, rel, messages("the helper's answer", 0, 1))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
+// A look for one session says nothing of the new lines of a file of another.
+func TestALookForAnotherSessionIsNoLook(t *testing.T) {
+	const other = "01a2b000-0000-7000-8000-000000000003"
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	f := follow(st, root)
+	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	sub := write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/work"}}`+"\n", child, thread))
+	must(t, errors.Join(f.pull(sub), f.pull(rel)))
+	appendTo(t, root, sub, turn("/secret", "m"))
+	must(t, f.pull(write(t, root, nameOf("10-00-01", other), madeUp(other, "2026-12-23T10:00:00Z", "/work", 1))))
+	appendTo(t, root, rel, messages("later", 0, 1))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
+// The whole part of a file that is not stored is looked through before any of
+// it is stored, not each batch before it goes.
+func TestABacklogBeforeAnExcludedFolderIsNotStored(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded, f.Chunk = func(dir string) bool { return dir == "/secret" }, 1000
+	must(t, f.pull(rel))
+	appendTo(t, root, rel, messages("backlog", 0, 50)+turn("/secret", "m"))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
+// A look that runs out of time sends nothing, and the next one goes on where
+// it ended.
+func TestALookThatIsCutOffGoesOn(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded = func(string) bool { return false }
+	must(t, f.pull(rel))
+	more := messages("later", 0, 1)
+	appendTo(t, root, rel, more)
+	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/first"}}`+"\n", child, thread)+
+		turn("/a", "m")+turn("/b", "m")+turn("/c", "m"))
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	var seen []string
+	f.Excluded = func(dir string) bool {
+		if seen = append(seen, dir); dir == "/a" {
+			cancel()
+		}
+		return false
+	}
+	if err := f.Pull(ctx, f.files[rel], f); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want Canceled", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+	next := follow(st, root) // another process, with what the first one kept
+	next.Excluded, next.Looked, next.files = f.Excluded, f.Looked, f.files
+	must(t, next.pull(rel))
+	must(t, next.pull(rel))
+	same(t, "the thread", st, thread, "", text, more)
+	if want := []string{"/first", "/a", "/b", "/c"}; !slices.Equal(seen, want) {
+		t.Errorf("the folders asked about = %v, want %v", seen, want)
+	}
+}
+
 // Two processes can store one file at a time, as the backfill beside the
 // daemon.
 func TestTwoCapturesOfOneFile(t *testing.T) {
@@ -1315,4 +1436,75 @@ func TestTwoCapturesOfOneFile(t *testing.T) {
 	}
 	must(t, errors.Join(a.pull(rel), b.pull(rel)))
 	same(t, "the thread", st, thread, "", texts...)
+}
+
+// asked counts the reads of stored lines. With lost set, a write of lines is
+// stored and its answer does not come.
+type asked struct {
+	session.Store
+	reads   int
+	batches []int
+	lost    bool
+}
+
+func (a *asked) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	a.reads++
+	return a.Store.OriginalLines(ctx, q)
+}
+
+func (a *asked) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	a.batches = append(a.batches, len(lines))
+	if err := a.Store.UpsertTranscriptLines(ctx, lines); err != nil || !a.lost {
+		return err
+	}
+	return errDown
+}
+
+// The lines after the cursor are the file's own when an answer got lost. They
+// are written again, without a search for the file's place.
+func TestAnAnswerThatIsLostCostsNoNewPlace(t *testing.T) {
+	root, st := t.TempDir(), &asked{Store: linestore.Wrap(memsession.New())}
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 2000)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	must(t, f.pull(rel))
+	if st.reads > 4 {
+		t.Errorf("a new file took %d reads", st.reads)
+	}
+	more := messages("more", 0, 3)
+	appendTo(t, root, rel, more)
+	st.lost = true
+	if err := f.pull(rel); !errors.Is(err, errDown) {
+		t.Fatal(err)
+	}
+	st.lost, st.reads, st.batches = false, 0, nil
+	must(t, f.pull(rel))
+	if st.reads != 1 || !slices.Equal(st.batches, []int{3}) {
+		t.Errorf("%d reads and batches of %v, want one of each", st.reads, st.batches)
+	}
+	same(t, "the thread", st, thread, "", text, more)
+
+	// Any other line there is not the file's.
+	appendTo(t, root, rel, messages("own", 0, 1))
+	must(t, st.UpsertTranscriptLines(bg, []session.TranscriptLine{{SessionID: thread, AccountID: account, Seq: 2005, Agent: "codex", Cwd: "/w", Line: map[string]any{"a": "b"}, Original: `{"a":"b"}`}}))
+	if err := f.pull(rel); reason(err) != codex.Rewritten {
+		t.Errorf("err = %v, want %s", err, codex.Rewritten)
+	}
+}
+
+func TestChunkBoundsABatch(t *testing.T) {
+	root, st := t.TempDir(), &asked{Store: linestore.Wrap(memsession.New())}
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 10)
+	f := follow(st, root)
+	f.Chunk = 1
+	f.Stored = func(r *codex.Rollout, _ codex.Batch) {
+		if r.Lines == 3 {
+			f.Chunk = 0
+		}
+	}
+	must(t, f.pull(write(t, root, nameOf("10-00-00", thread), text)))
+	if !slices.Equal(st.batches, []int{1, 1, 1, 9}) {
+		t.Errorf("batches = %v", st.batches)
+	}
+	same(t, "the thread", st, thread, "", text)
 }

@@ -39,6 +39,8 @@ const (
 	// alone when it changes, and codexRecheckIdle times that when it does not.
 	codexRecheck     = time.Minute
 	codexRecheckIdle = 10
+	// codexSlack is for a file's time, which can be a little before the write.
+	codexSlack = 100 * time.Millisecond
 	// maxCodexHints bounds the paths of hook events that wait, and the
 	// refused ones that are remembered.
 	maxCodexHints = 256
@@ -58,7 +60,7 @@ type codexWatch struct {
 	// Only the goroutine uses these.
 	files     map[string]*codexFile
 	known     map[string]bool // every path a sweep has seen, nil before the first
-	listed    []codex.File
+	listed    codex.Listing
 	listedAt  time.Time
 	nextSweep time.Time
 	tick      time.Time
@@ -105,6 +107,7 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 	w.capture = &codex.Capture{
 		Store: d.opts.Store, AccountID: d.opts.AccountID, Host: &d.opts.Host, Root: w.root,
 		Git: d.opts.Git, Stored: w.stored, Excluded: redact.ExcludedFolder(d.opts.Config.ExcludePaths),
+		Left: d.codexLeft,
 	}
 	return w
 }
@@ -292,7 +295,7 @@ func (w *codexWatch) takeHints() {
 // look lists the folder and follows the files that changed lately and those
 // that were not there before.
 func (w *codexWatch) look() {
-	files, err := w.Files()
+	all, err := w.Files(time.Time{})
 	if err != nil {
 		if !w.refused[""] {
 			w.refused[""] = true
@@ -301,8 +304,8 @@ func (w *codexWatch) look() {
 		return
 	}
 	first := w.known == nil
-	known := make(map[string]bool, len(files))
-	for _, f := range files {
+	known := make(map[string]bool, len(all.Files))
+	for _, f := range all.Files {
 		known[f.Rel] = true
 		if w.tick.Sub(f.ModTime) <= codexRecent || !first && !w.known[f.Rel] {
 			w.follow(f.Rel)
@@ -311,14 +314,16 @@ func (w *codexWatch) look() {
 	w.known = known
 }
 
-// Files is a part of codex.Others. The root is listed at most once in a step.
-func (w *codexWatch) Files() ([]codex.File, error) {
-	if w.listedAt.Before(w.tick) {
-		files, err := w.root.List()
+// Files is a part of codex.Others. The root is listed once in a step, and again
+// for a file that changed since.
+func (w *codexWatch) Files(changed time.Time) (codex.Listing, error) {
+	if w.listedAt.Before(w.tick) || !changed.Before(w.listedAt.Add(-codexSlack)) {
+		at := time.Now()
+		all, err := w.root.ListAll()
 		if err != nil {
-			return nil, err
+			return all, err
 		}
-		w.listed, w.listedAt = files, w.tick
+		w.listed, w.listedAt = all, at
 	}
 	return w.listed, nil
 }
@@ -353,9 +358,9 @@ func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) e
 	case err == nil:
 	case errors.As(err, &stopped):
 		f.notBefore, f.again = now.Add(w.recheck), now.Add(codexRecheckIdle*w.recheck)
-	case errors.Is(err, codex.ErrWait):
+	case errors.Is(err, codex.ErrWait), errors.Is(err, fs.ErrNotExist): // the whole folder can be away for now
 		f.again = now
-	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded), errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded):
 	default:
 		w.fail(f, now, err)
 		return err
@@ -426,7 +431,7 @@ func (w *codexWatch) sample(ctx context.Context, now time.Time) {
 		last, known := w.sampled[id]
 		if !known {
 			var err error
-			if last, err = w.lastSample(ctx, id); err != nil {
+			if last, err = limits.LastStored(ctx, w.d.opts.Store, w.d.opts.AccountID, id); err != nil {
 				continue // the next token_count gives one
 			}
 			w.sampled[id] = last
@@ -440,18 +445,6 @@ func (w *codexWatch) sample(ctx context.Context, now time.Time) {
 			_, _ = w.d.ingest.Handle(ctx, in.Event(now))
 		}
 	}
-}
-
-// lastSample is the newest sample that the store has of a session, from an
-// earlier daemon, nil when it has none.
-func (w *codexWatch) lastSample(ctx context.Context, id string) (*limits.Sample, error) {
-	docs, err := w.d.opts.Store.LimitSamples(ctx, session.LimitQuery{AccountID: w.d.opts.AccountID, SessionIDs: []string{id}, Limit: 1})
-	if err != nil || len(docs) == 0 {
-		return nil, err
-	}
-	at, _ := docs[0]["created_at"].(time.Time)
-	s := limits.Input{ContextWindow: docs[0].Map("context_window"), RateLimits: docs[0].Map("rate_limits")}.Sample(at)
-	return &s, nil
 }
 
 // sawActivity notes that a session goes on while this daemon runs.

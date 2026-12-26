@@ -2996,10 +2996,11 @@ func hasHookEvent(t *testing.T, s session.Store) {
 		{"session_id": "s3", "account_id": "other", "clued_agent": "codex"},
 		{"session_id": "s4", "account_id": "acc", "hook_event_name": session.LimitsEventName}, // clued's own
 		{"session_id": "s5", "account_id": "acc", "clued_agent": "claude-code"},
+		{"session_id": "s7", "account_id": "acc", "clued_agent": "codex", "hook_event_name": session.LimitsEventName}, // a sample of Codex
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
-	for id, want := range map[string]bool{"s1": true, "s2": true, "s3": false, "s4": false, "s5": false, "s6": false} {
+	for id, want := range map[string]bool{"s1": true, "s2": true, "s3": false, "s4": false, "s5": false, "s6": false, "s7": false} {
 		eq(t, "a hook event of "+id, ok(s.HasHookEvent(ctx, "acc", id, "codex")), want)
 	}
 }
