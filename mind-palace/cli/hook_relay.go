@@ -108,8 +108,10 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		problems.add("WAL flush: " + err.Error())
 	}
 	// The session's trace goes out once its end and last lines are on the
-	// server.
-	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" {
+	// server, or wait, unless something above found that it was in an excluded
+	// folder.
+	left := func() bool { return svc.MayStore != nil && errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) }
+	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
 			problems.add("OpenTelemetry: " + err.Error())

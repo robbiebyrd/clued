@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -149,7 +150,10 @@ func (r *codexRun) markSlow(rel string, line int, at time.Time) {
 			}
 			st.Slow[rel] = &codexSlowFile{Line: line, ModTime: at.UTC()}
 		}
-		r.slow = st.Slow
+		if r.slow == nil {
+			r.slow = map[string]*codexSlowFile{}
+		}
+		maps.Copy(r.slow, st.Slow) // one that a long try gave back meanwhile stays
 	})
 }
 

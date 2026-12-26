@@ -45,7 +45,9 @@ type Service struct {
 	// MayStore, when set, is asked before anything of an event is stored or
 	// buffered, and before one of the WAL is replayed. codex.ErrExcluded drops
 	// the event. Any other error says that it is not known yet: Handle puts the
-	// event into the WAL, with nothing stored, and FlushWAL asks again.
+	// event into the WAL, with nothing stored, and FlushWAL asks again. The caller
+	// of Handle gets what such an event says of its session, but nothing of one
+	// that is dropped.
 	MayStore func(ctx context.Context, event session.Doc) error
 
 	// Remote says that Store is a clued server: it gives every event the
@@ -114,13 +116,7 @@ type Tracked struct {
 // (session.ErrTooLarge) is dropped with a line in the log. Failures of the session bookkeeping are logged, not
 // returned: the event itself is what must not be lost.
 func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error) {
-	if s.MayStore != nil {
-		if err := s.MayStore(ctx, event); errors.Is(err, codex.ErrExcluded) {
-			return Tracked{}, err
-		} else if err != nil {
-			return Tracked{}, s.buffer(s.stamped(event), err)
-		}
-	}
+	came := time.Now() // MayStore can take a while
 	sessionID, _ := event.String("session_id")
 	transcriptPath, _ := event.String("transcript_path")
 	cwd, _ := event.String("cwd")
@@ -131,11 +127,18 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	if decoded, err := agentstore.Decode(event); err == nil {
 		tr.Event = decoded
 	}
-	if sessionID != "" {
-		tr.FirstSeen = s.track(ctx, sessionOf(event))
-		s.run(ctx, func(ctx context.Context) { s.touch(ctx, s.AccountID, sessionID, time.Now()) })
+	ev := s.stamped(event, came)
+	if s.MayStore != nil {
+		if err := s.MayStore(ctx, event); errors.Is(err, codex.ErrExcluded) {
+			return Tracked{}, err
+		} else if err != nil {
+			return tr, s.buffer(ev, err)
+		}
 	}
-	ev := s.stamped(event)
+	if sessionID != "" {
+		tr.FirstSeen = s.track(ctx, sessionOf(event), came)
+		s.run(ctx, func(ctx context.Context) { s.touch(ctx, s.AccountID, sessionID, came) })
+	}
 	ictx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if name, _ := ev.String("hook_event_name"); name == session.LimitsEventName && sessionID != "" {
@@ -164,15 +167,16 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	return tr, s.buffer(ev, err)
 }
 
-// stamped is a copy of the event with the fields that the store adds.
-func (s *Service) stamped(event session.Doc) session.Doc {
+// stamped is a copy of the event, which came at the time at, with the fields that
+// the store adds.
+func (s *Service) stamped(event session.Doc, at time.Time) session.Doc {
 	ev := make(session.Doc)
 	for k, v := range event {
 		ev[k] = v
 	}
 	ev["account_id"] = s.AccountID
 	ev["host"] = s.Host
-	ev["created_at"] = time.Now()
+	ev["created_at"] = at
 	return ev
 }
 
@@ -219,7 +223,7 @@ func (s *Service) logDropped(ev session.Doc) {
 // track registers a session the first time it is seen and reports whether
 // this was that first time. Later events trigger one git lookup at a time
 // until an origin is known.
-func (s *Service) track(ctx context.Context, seen sessionSeen) bool {
+func (s *Service) track(ctx context.Context, seen sessionSeen, at time.Time) bool {
 	sessionID, cwd := seen.id, seen.cwd
 	// A session id becomes a path element for the daemon's tailers and the
 	// relay's catch-up state, so one that is not a single local element is
@@ -246,7 +250,7 @@ func (s *Service) track(ctx context.Context, seen sessionSeen) bool {
 	state := &sessionState{stored: make(chan struct{})}
 	s.seen[sessionID] = state
 	s.mu.Unlock()
-	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, seen, state) })
+	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, seen, state, at) })
 	return true
 }
 
@@ -283,8 +287,8 @@ func agentOf(event session.Doc) string {
 	return session.RecordedAgent(name)
 }
 
-// upsertSession records the session on its first sight.
-func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *sessionState) {
+// upsertSession records the session on its first sight, at the time at.
+func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *sessionState, at time.Time) {
 	defer close(state.stored)
 	origin, branch := s.lookupGit(ctx, seen.cwd)
 	if origin != "" {
@@ -292,7 +296,7 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 		state.gitOriginFound = true
 		s.mu.Unlock()
 	}
-	err := s.storeSession(ctx, s.AccountID, seen, origin, branch, time.Now(), false)
+	err := s.storeSession(ctx, s.AccountID, seen, origin, branch, at, false)
 	if err != nil && ctx.Err() == nil {
 		s.logger().Error("upsert session failed", "session_id", seen.id, "err", err)
 	}

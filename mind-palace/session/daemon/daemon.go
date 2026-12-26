@@ -478,6 +478,9 @@ func (d *Daemon) exportTrace(sessionID string) {
 		case <-d.ctx.Done():
 			return
 		}
+		if d.hasLeft(sessionID) { // its end waited, and was told meanwhile
+			return
+		}
 		ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
 		defer cancel()
 		sent, err := d.opts.OTel.ExportSession(ctx, d.opts.Store, d.opts.AccountID, sessionID)

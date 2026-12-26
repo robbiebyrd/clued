@@ -94,7 +94,8 @@ type codexRun struct {
 	tooOld   bool // the server does not take lines of Codex
 	late     bool // the time was over in a file
 
-	// slow is the files that wait for a long try, as they were at the start.
+	// slow is the files that wait for a long try, as they were at the start, and
+	// those that came since.
 	slow map[string]*codexSlowFile
 	// long is set for a long try, stuck is the error that ended it, and further
 	// says that something was stored.
@@ -153,7 +154,7 @@ func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, er
 	}
 	looked := r.loadLooked(id)
 	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: maps.Clone(looked), Left: r.exclude}
-	err := look.MayStoreEvent(ctx, event, nil)
+	_, err := look.MayStoreEvent(ctx, event, nil)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) {
 		r.goOnFrom(id, looked, look.Looked)
 		// Not wrapped: a store that does not answer looks the same.
@@ -174,6 +175,10 @@ func (r *codexRun) goOnFrom(id string, before, after map[string]codex.Looked) {
 		all = after
 	}
 	maps.Copy(all, after)
+	if err := os.MkdirAll(r.StateDir, 0o700); err != nil { // an event comes before any run
+		r.note("%v", err)
+		return
+	}
 	r.saveLooked(id, all)
 }
 
@@ -522,13 +527,19 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 	}
 	s.capture = &codex.Capture{
 		Store: r.Store, AccountID: r.AccountID, Host: r.Host, Root: r.Root, Excluded: r.Excluded, Git: r.Git,
-		Chunk:   min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
-		Sending: func(_ *codex.Rollout, lines int, size int64) { s.sending, s.size = lines, size },
-		Stored:  func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
-		Looked:  r.loadLooked(id),
-		Left:    r.exclude,
+		Chunk: min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
+		Sending: func(_ *codex.Rollout, lines int, size int64) error {
+			if r.isExcluded(id) { // another hook found it meanwhile
+				return codex.ErrExcluded
+			}
+			s.sending, s.size = lines, size
+			return nil
+		},
+		Stored: func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
+		Looked: r.loadLooked(id),
+		Left:   r.exclude,
 	}
-	_, err := s.pull(pullCtx, rel)
+	f, _ := s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
@@ -541,8 +552,7 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 	if s.sample != nil && r.Sample != nil {
 		r.Sample(ctx, s.sample.Input, s.sample.at)
 	}
-	f := s.state.Files[rel]
-	return f == nil && !errors.Is(err, fs.ErrNotExist) || f != nil && f.Done
+	return f != nil && f.Done
 }
 
 // codexSession is a session that this run has the lock of.

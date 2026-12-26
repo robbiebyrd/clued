@@ -1515,8 +1515,10 @@ a file that changed since the folder was listed, the folder is listed again. Wit
 session began, because each can be one of the session. When one of them, or a folder
 below `codexSessionsDir` that changed since then, cannot be read, nothing is stored
 until it can (`unreadable`). A file whose first line has no end yet is waited for
-until a minute after its last change. When the folder changes later, what was stored
-before stays, and nothing more is stored, also after the session leaves the folder.
+until a minute after its last change. While `codexSessionsDir` itself is away, or
+another folder took its place, what is not there says nothing: no file gets its place
+then, and with `excludePaths` no later line of one that is still open is stored. When
+the folder of a session changes later, what was stored before stays, and nothing more is stored, also after the session leaves the folder.
 All that the file has and the store lacks is looked through before the first line of
 it is stored, so what was written before the change and still waits to be stored is
 not stored either.
@@ -1528,11 +1530,17 @@ dropped at the replay. An event says it itself when its `cwd` is such a folder, 
 that counts with `codexCapture` off too. Before the daemon stores an event it looks
 through what is new in the files that the event names, and for the first event of a
 session since its start through all files of the session. When that takes more than a
-second, the wait for the look of another event included, or a file cannot be read, the
-event waits in the write-ahead log and the next replay asks again; `daemon.log` says so
-once for each session after each start. A folder that cannot be read holds no event
-that names no rollout, of a session without a file of its own: the event itself and the
-files that can be read decide. What clued writes itself (the report of `context prime`
+second, the wait for the look of another event included, or a file or the folder of one
+that the event names cannot be read, or `codexSessionsDir` is away while the event names
+a file in it, the event waits in the write-ahead log and the next replay asks again;
+`daemon.log` says so once for each session after each start. A folder that cannot be
+read, or is away, holds no event that names no rollout, of a session without a file of its own: the event itself and the
+files that can be read decide. That look does not count as one through all files, so the
+next event asks again. An event that waits keeps the time at which it came. A
+`SessionEnd` that waits ends the session for the warming (section 4.8) and for the trace
+(`otelEndpoint`, section 11.1), which holds what is stored; no trace goes out once the
+session is known as excluded. For a session of another agent `excludePaths` works as
+section 11.1 says, with none of this. What clued writes itself (the report of `context prime`
 and of `prime_context`, limits samples, the model and the live state) is not stored
 either once the session is known as excluded. The relay's rule is in section 4.4.2.
 `daemon.log` or `hook.log` names each excluded session once (the daemon: once after
@@ -1824,10 +1832,14 @@ that is no regular file or whose name is no rollout's is not read, and noted onc
 **Events of excluded sessions.** With `excludePaths` set, a hook event is sent only
 once it is told that its session was in no such folder (section 4.3.1): by the state,
 by the event itself, and by what is new in the rollout files that it names, which are
-read for at most a second. The server is asked nothing for that. When an excluded
+read for at most a second. The server is asked nothing for that. A run that sends lines
+looks at the state again before each batch and before the record of a new session, since
+another hook can have found the folder meanwhile. A batch that is on its way by then, at
+most 500 lines, is still stored, and nothing after it. When an excluded
 folder is found, the event is dropped, the state keeps that for the session, and one
 line in `hook.log` names it. When it cannot be told in that time, or a file cannot be
-read, the event waits in the write-ahead log, `hook.log` says so, and each replay asks
+read or reached (section 4.3.1), the event waits in the write-ahead log, `hook.log`
+says so, and each replay asks
 again. What was read until then is kept in the state, so the next look goes on there.
 With `codexCapture` off only the event itself and the state count. The rest of the run
 goes on for the other sessions.
@@ -5283,7 +5295,7 @@ the environment:
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
 | `codeSyncExclude` | | `[]` | Extra globs (`path.Match` syntax) relative to the worktree root kept out of code sync: without a slash a glob matches a file or directory name at any depth (`*.gen.go`, `testdata`), with one it is anchored at the root (`web/dist`); a matching directory excludes everything below it. A glob that does not compile is skipped with a warning |
 | `retentionDays` | | `0` (keep) | MongoDB deletes captured documents that many days after they were stored (TTL indexes `retention_ttl` on `created_at`, and on `last_seen` for sessions); `0` drops the indexes |
-| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored, by `hook run --background` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent <agent>`, `claude-code` or `codex` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` is that agent. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `hook.log`), never a hook; nothing is retried until the session is exported again |
+| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored or put into the write-ahead log, by `hook run --background` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent <agent>`, `claude-code` or `codex` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` is that agent. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `hook.log`), never a hook; nothing is retried until the session is exported again |
 | `otelHeaders` | | `{}` | Headers sent with every OTLP request (`{"Authorization": "Bearer …"}`); secrets, never logged |
 | `memory.engine` | `CLUED_MEMORY_ENGINE` | `extract` | the memory engine: `extract`, `claude`, `hosted` or `off` (section 5) |
 | `memory.model` | | `haiku` | the `claude` engine's model |

@@ -21,7 +21,8 @@ var errCodexUntold = errors.New("it is not known yet whether the session was in 
 
 // codexGate drops the hook events of the Codex sessions that were in an excluded
 // folder. It looks through the files itself, since the watch can be behind or
-// busy. What either finds, the store tells the other (session.Excluder).
+// busy. What either finds, the store tells the other (session.Excluder), and
+// Daemon.codexGone says.
 type codexGate struct {
 	lock   chan struct{} // held by the event that is looked at
 	look   *codex.Capture
@@ -31,6 +32,8 @@ type codexGate struct {
 	whole map[string]bool
 	// waits is told of an event of which it is not known yet.
 	waits func(sessionID string, why error)
+	// left reports whether a session of Codex is known as excluded.
+	left func(sessionID string) bool
 }
 
 // newCodexGate is nil without excludePaths. With codexCapture off no file is read,
@@ -40,7 +43,7 @@ func (d *Daemon) newCodexGate() *codexGate {
 	if excluded == nil {
 		return nil
 	}
-	g := &codexGate{lock: make(chan struct{}, 1), budget: codexGateBudget, whole: map[string]bool{}, waits: d.codexWaits,
+	g := &codexGate{lock: make(chan struct{}, 1), budget: codexGateBudget, whole: map[string]bool{}, waits: d.codexWaits, left: d.hasLeft,
 		look: &codex.Capture{Store: d.opts.Store, AccountID: d.opts.AccountID, Excluded: excluded, Left: d.codexLeft}}
 	if d.codex != nil {
 		g.look.Root = d.codex.root
@@ -48,11 +51,12 @@ func (d *Daemon) newCodexGate() *codexGate {
 	return g
 }
 
-// mayStore is the ingest.Service.MayStore. What the store knows as excluded goes
-// for the events that name no agent too.
+// mayStore is the ingest.Service.MayStore. A session of Codex that is known as
+// excluded is so for the events that name no agent too, which are clued's own. The
+// sessions of other agents are the store's to judge, event by event.
 func (g *codexGate) mayStore(ctx context.Context, event session.Doc) error {
 	id, _ := event.String("session_id")
-	if st := session.ExcluderOf(g.look.Store); st != nil && st.SessionExcluded(g.look.AccountID, id) {
+	if g.left(id) {
 		return codex.ErrExcluded
 	}
 	if agent, _ := event.String("clued_agent"); id == "" || agent != session.AgentCodex {
@@ -80,11 +84,11 @@ func (g *codexGate) told(ctx context.Context, id string, event session.Doc) erro
 	if !g.whole[id] {
 		others = codexFolderNow{g.look.Root}
 	}
-	err := g.look.MayStoreEvent(ctx, event, others)
-	switch {
-	case err == nil:
+	whole, err := g.look.MayStoreEvent(ctx, event, others)
+	if whole {
 		g.whole[id] = true
-	case !errors.Is(err, codex.ErrExcluded):
+	}
+	if err != nil && !errors.Is(err, codex.ErrExcluded) {
 		return fmt.Errorf("%w: %v", errCodexUntold, err)
 	}
 	return err
@@ -105,6 +109,12 @@ func (d *Daemon) codexWaits(sessionID string, why error) {
 	if _, known := d.codexHeld.LoadOrStore(sessionID, true); !known {
 		d.log.Info("hook events of a Codex session wait in the write-ahead log", "session_id", sessionID, "err", why)
 	}
+}
+
+// hasLeft reports whether codexLeft was told of the session.
+func (d *Daemon) hasLeft(sessionID string) bool {
+	_, left := d.codexGone.Load(sessionID)
+	return left
 }
 
 // codexLeft logs once that a session was in an excluded folder.

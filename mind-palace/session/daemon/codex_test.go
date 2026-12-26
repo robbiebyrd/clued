@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -888,13 +890,268 @@ func TestAnEventOfAnyAgentOfAnExcludedSessionIsNotStored(t *testing.T) {
 	}
 	f := newCodexFixture(t, st, func(o *Options) { o.Config.ExcludePaths = cfg.ExcludePaths })
 	event := session.Doc{"session_id": codexThread, "hook_event_name": "ContextCollected", "cwd": "/work"}
+	from := session.Doc{"session_id": codexThread, "hook_event_name": "Stop", "clued_agent": "codex", "cwd": "/secret"}
 	if err := f.d.codexGate.mayStore(context.Background(), event); err != nil {
 		t.Errorf("before: %v", err)
 	}
-	session.ExcluderOf(st).ExcludeSession(testAccount, codexThread)
-	if err := f.d.codexGate.mayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
-		t.Errorf("after: %v", err)
+	for what, ev := range map[string]session.Doc{"the event from the folder": from, "after": event} {
+		_ = f.d.codexGate.mayStore(context.Background(), from)
+		if err := f.d.codexGate.mayStore(context.Background(), ev); !errors.Is(err, codex.ErrExcluded) {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
+	f.left(t, codexThread)
+}
+
+// traces is a collector, and an option that sends the traces there.
+func traces(t *testing.T) (got chan string, to func(*Options)) {
+	got = make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got <- string(raw)
+	}))
+	t.Cleanup(srv.Close)
+	return got, func(o *Options) {
+		o.OTel, o.OTelDelay = &otel.Exporter{Endpoint: srv.URL, StateDir: filepath.Join(t.TempDir(), "otel")}, 10*time.Millisecond
+	}
+}
+
+// Of a Claude Code session only what comes from the excluded folder is left out,
+// whether or not there is a gate for Codex: the folder it works in is kept warm,
+// until its end, and its trace is sent.
+func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gate %v", gate), func(t *testing.T) {
+			cfg := session.Config{ExcludePaths: []string{"/secret"}}
+			st, err := redact.FromConfig(linestore.Wrap(memsession.New()), cfg, redact.OnePerson())
+			if err != nil {
+				t.Fatal(err)
+			}
+			warm := newWarmRecorder(false)
+			got, to := traces(t)
+			f := newCodexFixture(t, st, func(o *Options) {
+				o.Config.ExcludePaths, o.Warm = cfg.ExcludePaths, warm.warm
+				to(o)
+			})
+			if !gate {
+				f.d.ingest.MayStore = nil
+			}
+			repo := t.TempDir()
+			path := f.workIn(t, "s1", repo)
+			post := func(kind, cwd string) {
+				t.Helper()
+				f.sendDoc(t, map[string]any{"hook_event_name": kind, "session_id": "s1", "cwd": cwd, "transcript_path": path, "tool_name": "Bash", "tool_use_id": "t1"})
+			}
+			post("PreToolUse", repo)
+			post("PostToolUse", "/secret/x")
+			f.settle()
+			before := warm.count(repo)
+			post("PostToolUse", repo)
+			eventually(t, "the warm", func() bool { return warm.count(repo) == before+1 && f.warmRootCount() == 1 })
+			post("SessionEnd", repo)
+			select {
+			case trace := <-got:
+				if !strings.Contains(trace, `"execute_tool Bash"`) {
+					t.Errorf("trace = %s", trace)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("no trace is sent")
+			}
+			if n := f.warmRootCount(); n != 0 {
+				t.Errorf("%d folders are kept warm after the end", n)
+			}
+			f.settle()
+			f.logs.mu.Lock()
+			defer f.logs.mu.Unlock()
+			f.logs.buf.Reset() // the trace is logged
+		})
+	}
+}
+
+// The end of a session can have to wait in the write-ahead log. Its trace goes out
+// and its folder is no longer kept warm all the same, but no trace does once the
+// session is known as excluded.
+func TestAnEndThatWaitsIsAnEnd(t *testing.T) {
+	for _, excluded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("excluded %v", excluded), func(t *testing.T) {
+			warm := newWarmRecorder(false)
+			got, to := traces(t)
+			f := newCodexFixture(t, linestore.Wrap(memsession.New()), func(o *Options) {
+				o.Config.ExcludePaths, o.Warm = []string{"/secret"}, warm.warm
+				to(o)
+				o.OTelDelay = 300 * time.Millisecond
+			})
+			repo := t.TempDir()
+			path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", repo, 1))
+			f.sendDoc(t, codexDoc(t, "rec_pre_tool_use", codexThread, repo, path))
+			f.sendDoc(t, codexDoc(t, "rec_user_prompt_submit", codexThread, repo, path))
+			eventually(t, "the warm", func() bool { return f.warmRootCount() == 1 })
+			f.d.codexGate.budget = 0
+			f.sendDoc(t, codexDoc(t, "rec_session_end", codexThread, repo, path))
+			f.waiting(t, codexThread)
+			if n := f.warmRootCount(); n != 0 {
+				t.Errorf("%d folders are kept warm after the end", n)
+			}
+			f.d.codexGate.budget = time.Minute
+			if excluded {
+				appendText(t, path, turnLine("/secret", "m"))
+			}
+			f.d.flushWAL(context.Background())
+			f.settle()
+			if n := len(got); n != 1 && !excluded || n != 0 && excluded {
+				t.Errorf("%d traces are sent", n)
+			}
+			if excluded {
+				f.left(t, codexThread)
+			}
+			f.logs.mu.Lock()
+			defer f.logs.mu.Unlock()
+			f.logs.buf.Reset() // the trace is logged
+		})
+	}
+}
+
+// closedFixture is a daemon that excludes /secret, and stores the end of a turn or
+// not.
+func closedFixture(t *testing.T) (f *codexFixture, stored func(path string) bool, waits func() int) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	inner := memsession.New()
+	f = newCodexFixture(t, linestore.Wrap(inner), func(o *Options) { o.Config.ExcludePaths = []string{"/secret"} })
+	stops := func() (n int) { // clued's own events come beside them
+		for _, ev := range hookEvents(t, inner) {
+			if ev["hook_event_name"] == "Stop" {
+				n++
+			}
+		}
+		return n
+	}
+	stored = func(path string) bool {
+		t.Helper()
+		before := stops()
+		ev := codexHook("Stop", codexThread, path)
+		ev["cwd"] = "/work"
+		f.sendDoc(t, ev)
+		return stops() > before
+	}
+	waits = func() int {
+		raw, _ := os.ReadFile(f.d.opts.Config.WalPath)
+		return strings.Count(string(raw), `"Stop"`)
+	}
+	return f, stored, waits
+}
+
+// An event names a rollout in a folder that cannot be read: it waits until that
+// one says where the session was.
+func TestAnEventThatNamesAFileInAnUnreadableFolder(t *testing.T) {
+	for _, mode := range []os.FileMode{0, 0o400} {
+		t.Run(mode.String(), func(t *testing.T) {
+			f, stored, waits := closedFixture(t)
+			path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/secret", 1))
+			day := filepath.Dir(path)
+			if err := os.Chmod(day, mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(day, 0o700) })
+			if stored(path) || waits() != 1 {
+				t.Errorf("the event is stored, or gone: %d wait", waits())
+			}
+			f.waiting(t, codexThread)
+			if err := os.Chmod(day, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.d.flushWAL(context.Background())
+			if stored(path) || waits() != 0 {
+				t.Errorf("an event of an excluded session is stored; %d wait", waits())
+			}
+			f.left(t, codexThread)
+		})
+	}
+}
+
+// An event is told though a folder cannot be read. That says nothing of the events
+// that come once the session has a file.
+func TestALookThatLeftAFolderOutIsNotWhole(t *testing.T) {
+	f, stored, waits := closedFixture(t)
+	hidden := f.write(t, rolloutName("10-00-05", codexChild), rolloutText(codexChild, codexThread, "2026-12-23T10:00:05Z", "/secret", 1))
+	closed := filepath.Join(f.root, "2026", "12", "24")
+	if err := errors.Join(os.Rename(filepath.Dir(hidden), closed), os.Chmod(closed, 0)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	if !stored("") {
+		t.Error("the event of a session without a file waits")
+	}
+	own := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+	if stored(own) || waits() != 1 {
+		t.Errorf("the event of a session with a file is stored, or gone: %d wait", waits())
+	}
+	f.waiting(t, codexThread)
+	if err := os.Chmod(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.d.flushWAL(context.Background())
+	if stored(own) || waits() != 0 {
+		t.Errorf("an event of an excluded session is stored; %d wait", waits())
+	}
+	f.left(t, codexThread)
+}
+
+// The sessions folder can be away for now. An event that names a file in it waits,
+// and one that names none does not.
+func TestAnEventWhileTheSessionsFolderIsAway(t *testing.T) {
+	f, stored, waits := closedFixture(t)
+	path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/secret", 1))
+	if err := os.Rename(f.root, f.root+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if !stored("") {
+		t.Error("the event that names no file waits")
+	}
+	if stored(path) || waits() != 1 {
+		t.Errorf("the event is stored, or gone: %d wait", waits())
+	}
+	f.waiting(t, codexThread)
+	if err := os.Rename(f.root+".away", f.root); err != nil {
+		t.Fatal(err)
+	}
+	f.d.flushWAL(context.Background())
+	if stored("") || waits() != 0 {
+		t.Errorf("an event of an excluded session is stored; %d wait", waits())
+	}
+	f.left(t, codexThread)
+}
+
+// onSession calls then once, before a session is read.
+type onSession struct {
+	session.Store
+	then func()
+}
+
+func (s *onSession) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	if then := s.then; then != nil {
+		s.then = nil
+		then()
+	}
+	return s.Store.GetSession(ctx, account, id)
+}
+
+// The sessions folder goes away while a file gets its place, and is back at the
+// next look: the file did not change, and is stored then.
+func TestACodexFolderThatIsAwayForAMoment(t *testing.T) {
+	store := &onSession{Store: linestore.Wrap(memsession.New())}
+	f := newCodexFixture(t, store, nil)
+	text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1)
+	f.write(t, rolloutName("10-00-00", codexThread), text)
+	store.then = func() { _ = os.Rename(f.root, f.root+".away") }
+	f.d.codex.step(t.Context())
+	if err := os.Rename(f.root+".away", f.root); err != nil {
+		t.Fatal(err)
+	}
+	f.d.codex.nextSweep = time.Now().Add(time.Hour)
+	f.d.codex.step(t.Context())
+	f.holds(t, codexThread, "", text)
 }
 
 // A folder that cannot be read holds only the events of a session that has a

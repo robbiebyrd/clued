@@ -1040,6 +1040,192 @@ func TestCodexAFolderThatGoesAwayDuringASweep(t *testing.T) {
 	f.same(codexOther, "", two)
 }
 
+// away has the sessions folder go away while the next session is read, or another
+// one take its place, and returns what brings it back.
+func (f *codexFixture) away(replaced bool) (back func()) {
+	f.st.session = func(context.Context) error {
+		f.st.session = nil
+		err := os.Rename(f.root, f.root+".away")
+		if replaced {
+			err = errors.Join(err, os.Mkdir(f.root, 0o700))
+		}
+		return err
+	}
+	return func() {
+		f.t.Helper()
+		if replaced {
+			if err := os.Remove(f.root); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		if err := os.Rename(f.root+".away", f.root); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// A file that is open while the folder goes away gets no place then: the files
+// before it in its thread are not there to be seen.
+func TestCodexNoPlaceWithoutTheFolder(t *testing.T) {
+	for _, excludes := range []bool{false, true} { // then the folder is listed before it goes
+		for _, replaced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("excludePaths %v, replaced %v", excludes, replaced), func(t *testing.T) {
+				f := newCodexFixture(t)
+				if excludes {
+					f.c.Excluded = func(string) bool { return false }
+				}
+				one, two := rollout(codexThread, codexThread, created, "/w", 2), rollout(codexThread, codexThread, "2026-12-23T11:00:00Z", "/w", 1)
+				f.write(codexName("10-00-00", codexThread), one)
+				second := f.write(codexName("11-00-00", codexThread+"_"+codexOther), two)
+				back := f.away(replaced)
+				f.relay(second)
+				back()
+				f.same(codexThread, "", "")
+				f.clean(second)
+				f.same(codexThread, "", one, two)
+			})
+		}
+	}
+}
+
+// Nor is anything sent then of a session of which another file can say that it was
+// in an excluded folder.
+func TestCodexNothingIsSentWithoutTheFolder(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		for _, replaced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("listed before %v, replaced %v", listed, replaced), func(t *testing.T) {
+				f, path, text := secretFixture(t)
+				f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/secret", 1))
+				appendTo(t, path, codexLines("private", 1))
+				f.aged(path, time.Hour)
+				r := f.c.run()
+				if listed {
+					if _, err := r.Files(time.Time{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				rel := mustRel(t, f, path)
+				back := f.away(replaced)
+				if r.file(context.Background(), rel, true) {
+					t.Error("the file counts as sent")
+				}
+				back()
+				f.same(codexThread, "", text)
+				f.clean(path)
+				f.same(codexThread, "", text)
+				if !slices.Equal(f.left, []string{codexThread}) {
+					t.Errorf("noted as excluded: %q", f.left)
+				}
+			})
+		}
+	}
+}
+
+// Another hook finds the excluded folder before this one sends anything: nothing
+// goes out, the record of a new session neither.
+func TestCodexNothingIsSentOnceAnotherHookFoundTheFolder(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprintf("known %v", known), func(t *testing.T) {
+			f, path, text := secretFixture(t)
+			id := codexThread
+			if known {
+				appendTo(t, path, codexLines("private", 3))
+			} else {
+				id, text = codexOther, ""
+				path = f.write(codexName("10-00-01", id), rollout(id, id, created, "/w", 1))
+			}
+			f.st.session = func(context.Context) error {
+				f.st.session = nil
+				event := session.Doc{"session_id": id, "clued_agent": "codex", "cwd": "/secret"}
+				if _, err := f.c.MayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
+					t.Errorf("MayStore = %v", err)
+				}
+				return nil
+			}
+			f.clean(path)
+			f.same(id, "", text)
+			if _, err := f.st.Store.GetSession(context.Background(), account, id); !known && !errors.Is(err, session.ErrNotFound) {
+				t.Errorf("the session has a record: %v", err)
+			}
+			f.onlyExcluded(id)
+		})
+	}
+}
+
+// A file that is gone when its turn comes is not done, also when it was at the last
+// run.
+func TestCodexAFileThatGoesBeforeItIsReadIsNotDone(t *testing.T) {
+	f := newCodexFixture(t)
+	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 1))
+	f.clean(path)
+	appendTo(t, path, codexLines("more", 1))
+	rel := mustRel(t, f, path)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.root, f.root+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if f.c.run().send(context.Background(), rel, codexThread, info, false) {
+		t.Error("the file counts as sent")
+	}
+}
+
+// The first look of a machine can be cut off too, before there is any state.
+func TestCodexTheFirstLookIsKept(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.ExcludePaths = []string{"/secret"}
+	f.c.Excluded = func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" }
+	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 0)+strings.Repeat(codexTurn("/w", "m"), 200))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	rep, err := f.c.MayStore(ctx, session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/w", "transcript_path": path})
+	if err == nil || len(rep.Notes) != 0 {
+		t.Errorf("err = %v, notes = %q", err, rep.Notes)
+	}
+	if looked := f.c.run().loadLooked(codexThread); looked[mustRel(t, f, path)].Offset == 0 {
+		t.Errorf("looked = %+v", looked)
+	}
+}
+
+// A long try gives a file back while a run sends another one, which then needs a
+// long try itself. The run does not forget the first.
+func TestCodexAFileThatIsGivenBackDuringASweep(t *testing.T) {
+	f, path, text, more := blocked(t)
+	f.aged(path, 2*time.Hour)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := mustRel(t, f, path)
+	(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) { st.Slow[rel].ModTime = info.ModTime() })
+	two := rollout(codexOther, codexOther, created, "/w", 1)
+	other := f.write(codexName("10-00-01", codexOther), two)
+	f.st.lines, f.c.Budget = nil, 20*time.Second
+	f.clean()
+	f.same(codexOther, "", two)
+	long, tries := codexLong("LONG", 1, codexMinChunk), 0
+	appendTo(t, other, long)
+	f.st.lines = func(ctx context.Context, _ []session.TranscriptLine) error {
+		if tries++; tries == codexCuts {
+			(&codexRun{Codex: f.c}).notSlow(rel)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	f.c.Budget = 200 * time.Millisecond
+	for i := 0; i < 20 && tries < codexCuts; i++ {
+		f.relay()
+	}
+	if st := f.folder(); len(st.Slow) != 1 || st.Slow[mustRel(t, f, other)] == nil {
+		t.Fatalf("slow = %+v after %d tries", st.Slow, tries)
+	}
+	f.st.lines, f.c.Budget = nil, 20*time.Second
+	f.clean()
+	f.same(codexThread, "", text, more)
+}
+
 // What waits to be sent takes several hooks. The one that comes first looks
 // through all of it, and what it looked at is not read again by the next one.
 func TestCodexABacklogIsLookedThroughBeforeItIsSent(t *testing.T) {

@@ -132,6 +132,9 @@ type Listing struct {
 	// Unread is the folders and files below the root that could not be looked
 	// at.
 	Unread []Unread
+	// Gone says that the root is not there, or went away meanwhile. It can be
+	// away for now, so this says nothing of the files that it has.
+	Gone bool
 }
 
 // Unread is a folder or a file, by its path below the root, and why it could
@@ -145,7 +148,7 @@ type Unread struct {
 func (r Root) ListAll() (all Listing, err error) {
 	root, err := filepath.EvalSymlinks(string(r))
 	if errors.Is(err, fs.ErrNotExist) {
-		return all, nil
+		return Listing{Gone: true}, nil
 	}
 	if err != nil {
 		return all, err
@@ -185,9 +188,30 @@ func (r Root) ListAll() (all Listing, err error) {
 		return nil
 	})
 	if _, gone := os.Lstat(root); errors.Is(gone, fs.ErrNotExist) {
-		return Listing{}, nil // during the walk, which then missed files
+		return Listing{Gone: true}, nil // during the walk, which then missed files
 	}
 	return all, err
+}
+
+// filesOf is others.Files for what the session's other files decide: a place, or
+// whether anything may be stored. That cannot be told while the root is away.
+func filesOf(others Others, changed time.Time) (Listing, error) {
+	all, err := others.Files(changed)
+	if err == nil && all.Gone {
+		err = fmt.Errorf("the Codex sessions folder is not there: %w", fs.ErrNotExist)
+	}
+	return all, err
+}
+
+// still is an error when the file at rel is not the one that was opened. The root
+// went away then, or another one took its place, so that a file which was not found
+// can be there all the same. An open file can be read even so.
+func (r Root) still(rel string, opened fs.FileInfo) error {
+	info, err := os.Lstat(filepath.Join(string(r), rel))
+	if err == nil && !os.SameFile(info, opened) {
+		return ErrWait
+	}
+	return err
 }
 
 // EachLine visits the complete lines of the file at rel that are before an
@@ -431,8 +455,9 @@ type Capture struct {
 	// time of its last line, not at that of its file, which can be a copy.
 	Past bool
 	// Sending is called before each batch, with how many lines and bytes of the
-	// file it has; nil is allowed.
-	Sending func(r *Rollout, lines int, size int64)
+	// file it has, and with none before the file is recorded with its session.
+	// After an error nothing is sent, and Pull returns it. nil is allowed.
+	Sending func(r *Rollout, lines int, size int64) error
 	// Stored is called after each batch; nil is allowed.
 	Stored func(r *Rollout, b Batch)
 	// Chunk is about how many bytes of a file make a batch, chunkBytes when it
@@ -522,7 +547,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 				if err := c.unsentExcluded(ctx, r, f, size); err != nil {
 					return err
 				}
-				if err := c.sessionExcluded(ctx, r, info.ModTime(), others); err != nil {
+				if err := c.sessionExcluded(ctx, r, info, others); err != nil {
 					return err
 				}
 			}
@@ -721,7 +746,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 
 	marks, err := c.index(ctx, r, f, size)
 	if err == nil {
-		err = c.sessionExcluded(ctx, r, info.ModTime(), others)
+		err = c.sessionExcluded(ctx, r, info, others)
 	}
 	if err != nil {
 		return r, nil, err
@@ -730,7 +755,10 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 		return r, nil, err
 	}
 	lines := c.lines(r)
-	if r.FirstSeq, err = c.firstSeq(ctx, r, string(first), doc, lines, others); err != nil {
+	if r.FirstSeq, err = c.firstSeq(ctx, r, string(first), doc, lines, others); err == nil {
+		err = c.Root.still(rel, info)
+	}
+	if err != nil {
 		return r, nil, err
 	}
 	r.Next = nextFile(RecordedFiles(doc), r, 0)
@@ -805,10 +833,12 @@ func (c *Capture) exclude(sessionID string) {
 // excluded folder, as far as the event says it, or the files of the session that
 // the event names. With others it asks the session's other files too. A folder
 // that cannot be read then counts only for a session that is known to have a file.
-// It reads only. Any other error means that a file could not be looked through.
-func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others Others) error {
+// whole says that all files of the session were looked through, and no folder was
+// left out. It reads only. Any other error means that a file could not be looked
+// through, or not be reached.
+func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others Others) (whole bool, err error) {
 	if c.Excluded == nil {
-		return nil
+		return false, nil
 	}
 	id, _ := event.String("session_id")
 	folders, known := EventFolders(event)
@@ -816,12 +846,16 @@ func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others O
 		c.exclude(id)
 	}
 	if err := c.mayStore(id, folders...); err != nil || c.Root == "" {
-		return err
+		return false, err
 	}
 	named := false
 	for _, key := range []string{"transcript_path", "agent_transcript_path"} {
 		path, _ := event.String(key)
 		rel, err := c.Root.Rel(path)
+		var closed *fs.PathError
+		if errors.As(err, &closed) && !errors.Is(err, fs.ErrNotExist) {
+			return false, unchecked(err)
+		}
 		thread, ok := ThreadOf(filepath.Base(rel))
 		if err != nil || !ok {
 			continue
@@ -829,32 +863,41 @@ func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others O
 		named = true
 		// A first line that is still being written says nothing yet.
 		if err := c.fileExcluded(ctx, id, File{Rel: rel, Thread: thread}); err != nil && !errors.Is(err, ErrWait) {
-			return err
+			return false, err
 		}
 	}
-	if others == nil {
-		return nil
+	if others != nil {
+		from := &readable{Others: others, sessionID: id}
+		if !named {
+			others = from
+		}
+		err := c.sessionExcluded(ctx, &Rollout{Meta: Meta{SessionID: id}}, nil, others)
+		if err != nil && !errors.Is(err, ErrWait) {
+			return false, err
+		}
+		whole = err == nil && !from.leftOut
 	}
-	if !named {
-		others = readable{others, id}
+	if named { // a file that was not found is not there only while the root is
+		if _, err := os.Stat(string(c.Root)); err != nil {
+			return false, unchecked(err)
+		}
 	}
-	if err := c.sessionExcluded(ctx, &Rollout{Meta: Meta{SessionID: id}}, time.Time{}, others); !errors.Is(err, ErrWait) {
-		return err
-	}
-	return nil
+	return whole, nil
 }
 
-// readable is Others without the folders that cannot be read when the session has
-// no file of its own.
+// readable is Others without the folders that cannot be read, the root when it is
+// away among them, when the session has no file of its own.
 type readable struct {
 	Others
 	sessionID string
+	leftOut   bool // there were such folders
 }
 
-func (r readable) Files(changed time.Time) (Listing, error) {
+func (r *readable) Files(changed time.Time) (Listing, error) {
 	all, err := r.Others.Files(changed)
 	if len(OfThread(all.Files, r.sessionID)) == 0 {
-		all.Unread = nil
+		r.leftOut = all.Gone || len(all.Unread) > 0
+		all.Gone, all.Unread = false, nil
 	}
 	return all, err
 }
@@ -879,13 +922,17 @@ func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Lin
 // session, those of its own thread and those of its subagents. One is enough,
 // and it may not have been read yet, or not in this process. An error means
 // that a file could not be looked at. Nothing may be stored then, because it
-// can be the one. changed is when r's file did, as it was opened: what it says
-// then can come from any file that was there.
-func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, changed time.Time, others Others) error {
+// can be the one. opened is r's file as it was opened, nil when it is not: what it
+// says then can come from any file that was there when it changed.
+func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, opened fs.FileInfo, others Others) error {
 	if c.Excluded == nil {
 		return nil
 	}
-	all, err := others.Files(changed)
+	var changed time.Time
+	if opened != nil {
+		changed = opened.ModTime()
+	}
+	all, err := filesOf(others, changed)
 	if err != nil {
 		return err
 	}
@@ -909,6 +956,9 @@ func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, changed time.
 		} else if err != nil {
 			return err
 		}
+	}
+	if wait == nil && opened != nil {
+		return c.Root.still(r.Rel, opened)
 	}
 	return wait
 }
@@ -1090,7 +1140,7 @@ func (c *Capture) lookedThrough(rel, sessionID string, at Cursor, info fs.FileIn
 // and nowhere when other lines are there.
 func (c *Capture) firstSeq(ctx context.Context, r *Rollout, first string, doc session.Doc, lines *storedLines, others Others) (int, error) {
 	name := filepath.Base(r.Rel)
-	all, err := others.Files(time.Time{})
+	all, err := filesOf(others, time.Time{})
 	if err != nil {
 		return 0, err
 	}
@@ -1415,6 +1465,11 @@ func (c *Capture) record(ctx context.Context, r *Rollout, doc session.Doc, f *os
 			in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 		}
 	}
+	if c.Sending != nil {
+		if err := c.Sending(r, 0, 0); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.Store.UpsertSession(ctx, in); err != nil {
 		return nil, err
 	}
@@ -1492,7 +1547,9 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 		}
 		if at.Offset > r.Offset {
 			if c.Sending != nil {
-				c.Sending(r, at.Lines-r.Lines, at.Offset-r.Offset)
+				if err := c.Sending(r, at.Lines-r.Lines, at.Offset-r.Offset); err != nil {
+					return err
+				}
 			}
 			b, err := c.write(ctx, r, lines)
 			if err != nil {

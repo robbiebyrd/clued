@@ -588,6 +588,70 @@ func TestHookRelayKeepsAnEventThatItCannotTell(t *testing.T) {
 	}
 }
 
+// So does one that names a file in a folder that cannot be read, or in one that is
+// away.
+func TestHookRelayKeepsAnEventWhoseFileItCannotReach(t *testing.T) {
+	for name, close := range map[string]func(day, root string) (open func() error, err error){
+		"unreadable": func(day, _ string) (func() error, error) {
+			return func() error { return os.Chmod(day, 0o700) }, os.Chmod(day, 0)
+		},
+		"away": func(_, root string) (func() error, error) {
+			return func() error { return os.Rename(root+".away", root) }, os.Rename(root, root+".away")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every folder")
+			}
+			r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}})
+			path := r.write(codexFile, strings.ReplaceAll(rolloutMeta(codexSession), "/work", "/private"))
+			open, err := close(filepath.Dir(path), r.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = open() })
+			r.hook(command(codexSession, path, "/work", "PRINTED", nil))
+			walPath := filepath.Join(r.configDir, "events.wal")
+			if left := fileLines(t, walPath); r.count("POST "+hookEventsPath) != 0 || len(left) != 1 {
+				t.Errorf("requests = %q, events.wal = %q; want the event to wait", r.requests, left)
+			}
+			if err := open(); err != nil {
+				t.Fatal(err)
+			}
+			r.hook(command(codexSession, path, "/work", "next", nil))
+			if left := fileLines(t, walPath); len(r.writes()) != 0 || len(left) != 0 {
+				t.Errorf("requests = %q, events.wal = %q; want nothing", r.writes(), left)
+			}
+		})
+	}
+}
+
+// The end of a session can have to wait too. Its trace goes out all the same,
+// unless the run finds that the session was in an excluded folder.
+func TestHookRelaySendsTheTraceOfAnEndThatWaits(t *testing.T) {
+	for _, excluded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("excluded %v", excluded), func(t *testing.T) {
+			sent := 0
+			collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent++ }))
+			defer collector.Close()
+			r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}, "otelEndpoint": collector.URL})
+			path := r.write(codexFile, rolloutMeta(codexSession))
+			r.hook(command(codexSession, path, "/work", "PRINTED", nil))
+			if excluded {
+				appendText(t, path, strings.ReplaceAll(codextest.SecretLines["workdir"], "/secret", "/private"))
+			}
+			old := codexLookBudget
+			codexLookBudget = 0
+			t.Cleanup(func() { codexLookBudget = old })
+			end, _ := json.Marshal(map[string]any{"hook_event_name": "SessionEnd", "session_id": codexSession, "transcript_path": path, "cwd": "/work"})
+			r.hook(string(end))
+			if want := map[bool]int{false: 1, true: 0}[excluded]; sent != want {
+				t.Errorf("%d traces are sent, want %d", sent, want)
+			}
+		})
+	}
+}
+
 // The report of `context prime` and a limits sample go by the same rule as the
 // hook events.
 func TestNothingThatCluedWritesOfAnExcludedSessionIsSent(t *testing.T) {

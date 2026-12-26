@@ -151,7 +151,7 @@ type codexEnd struct {
 // Files is a part of codex.Others. The files are listed once in a run, and again
 // for one that changed since.
 func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
-	if !changed.Before(r.listed.Add(-codexSlack)) {
+	if r.now.Gone || !changed.Before(r.listed.Add(-codexSlack)) {
 		at := time.Now()
 		all, err := r.Root.ListAll()
 		if err != nil {
@@ -176,6 +176,9 @@ func (r *codexRun) End(ctx context.Context, rel string) (int, error) {
 		r.keepModel(ctx, f)
 	}
 	r.count(f, err)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, err // it can be back when the next file of its thread needs it
+	}
 	r.ends[rel] = codexEnd{f.FirstSeq + f.Lines, err}
 	return f.FirstSeq + f.Lines, err
 }

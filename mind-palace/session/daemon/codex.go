@@ -358,9 +358,9 @@ func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) e
 	case err == nil:
 	case errors.As(err, &stopped):
 		f.notBefore, f.again = now.Add(w.recheck), now.Add(codexRecheckIdle*w.recheck)
-	case errors.Is(err, codex.ErrWait):
+	case errors.Is(err, codex.ErrWait), errors.Is(err, fs.ErrNotExist): // the whole folder can be away for now
 		f.again = now
-	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded), errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded):
 	default:
 		w.fail(f, now, err)
 		return err

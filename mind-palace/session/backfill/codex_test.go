@@ -296,6 +296,36 @@ func TestCodexTakesFilesInTheOrderOfTheirNames(t *testing.T) {
 	holds(t, st, thread, child, sub)
 }
 
+// goes is a store that calls next before each session is read.
+type goes struct {
+	session.Store
+	next func(id string)
+}
+
+func (g goes) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	g.next(id)
+	return g.Store.GetSession(ctx, account, id)
+}
+
+// A file that was gone when its turn came, and is back, still has its place before
+// the next one of its thread.
+func TestCodexAFileThatIsAwayForAMoment(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	one, two := rollout(thread, thread, "10-00-00", "/w", "m", 3), rollout(thread, thread, "11-00-00", "/w", "m", 2)
+	write(t, root, "2026/12/19/"+rolloutName("09-00-00", other), rollout(other, other, "09-00-00", "/w", "m", 1))
+	write(t, root, "2026/12/20/"+rolloutName("10-00-00", thread), one)
+	write(t, root, "2026/12/21/"+rolloutName("11-00-00", thread+"_"+other), two)
+	day := filepath.Join(root, "2026", "12", "20")
+	runCodex(t, goes{st, func(id string) {
+		if id == other {
+			_ = os.Rename(day, day+".away")
+		} else {
+			_ = os.Rename(day+".away", day)
+		}
+	}}, root)
+	holds(t, st, thread, "", one, two)
+}
+
 // batches notes the first line of each batch.
 type batches struct {
 	session.Store
