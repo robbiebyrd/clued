@@ -67,7 +67,7 @@ type Counts struct {
 	Subagents int // subagent transcript lines upserted
 	Blobs     int // subagent meta, tool result and file-history blobs upserted
 	TooLarge  int // subagent transcript lines too large to store, skipped
-	Dirs      int // how many of the three artifact directories exist
+	Dirs      int // how many of the three artifact directories exist, without those of workflows
 }
 
 // Operations named by FileError.Op.
@@ -85,7 +85,7 @@ const (
 // underlying error (for a store refusal, one for which errors.Is(err,
 // session.ErrTooLarge) may hold, as it does for a file refused by its size).
 type FileError struct {
-	Key   string // "<dir>/<name>", the key MirrorArtifacts uses in the stamp map
+	Key   string // "<dir>/<name>", with the path below <dir>: the key MirrorArtifacts uses in the stamp map
 	Op    string // OpRead or OpStore
 	Stamp FileStamp
 	Err   error
@@ -135,8 +135,11 @@ const (
 // <sessionDir>/subagents/*.jsonl as subagent lines (numbered per subagent from
 // the stamped seq, complete lines only), *.meta.json there and every file in
 // <sessionDir>/tool-results as utf8 blobs, and every file in fileHistoryDir
-// as a base64 blob. Only files that are new or whose size or mtime differ from
-// their entry in seen are read, those with the fewest new bytes first, so that
+// as a base64 blob. The files of the agents that workflows started, in
+// subagents/workflows/<run>, are mirrored as those in subagents, under the ids
+// of session.WorkflowAgentID; one whose names make no such id is left out.
+// Symlinks in these directories are not followed. Only files that are new or
+// whose size or mtime differ from their entry in seen are read, those with the fewest new bytes first, so that
 // one that takes long holds up as few as can be; the returned map holds the
 // stamps of every file mirrored so far (seen is not modified) and is what the
 // next pass receives. A subagent transcript that shrank is read again from the start
@@ -178,16 +181,22 @@ func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 		key, path string
 		handle    handler
 	}{
-		{subagentsDir, join(sessionDir, subagentsDir), m.subagentFile},
-		{toolResultsDir, join(sessionDir, toolResultsDir), m.blob("tool-result", "utf8", session.MaxDocument-1, utf8)},
-		{fileHistoryKey, fileHistoryDir, m.blob("file-history", "base64", int64(base64.StdEncoding.DecodedLen(session.MaxDocument-1)), base64.StdEncoding.EncodeToString)},
+		{subagentsDir, join(sessionDir, subagentsDir), m.subagentFile("")},
+		{toolResultsDir, join(sessionDir, toolResultsDir), m.blob("tool-result", "", "utf8", session.MaxDocument-1, utf8)},
+		{fileHistoryKey, fileHistoryDir, m.blob("file-history", "", "base64", int64(base64.StdEncoding.DecodedLen(session.MaxDocument-1)), base64.StdEncoding.EncodeToString)},
 	}
 	for _, d := range dirs {
 		if err := ctx.Err(); err != nil {
 			m.keep = append(m.keep, d.key+"/")
 			continue
 		}
-		m.scan(d.key, d.path, d.handle)
+		entries, ok := m.scan(d.key, d.path, d.handle)
+		if ok {
+			m.counts.Dirs++
+		}
+		if d.key == subagentsDir {
+			m.scanWorkflows(d.path, entries)
+		}
 	}
 	slices.SortStableFunc(m.changed, func(a, b changedFile) int { return cmp.Compare(a.st.Size-a.st.Offset, b.st.Size-b.st.Offset) })
 	for _, f := range m.changed {
@@ -257,19 +266,19 @@ func (m *mirror) result() map[string]FileStamp {
 
 // scan visits the regular files of one directory and lists those whose stamp
 // changed for handle. Unchanged files keep their stamp; files no longer present
-// drop out of the map.
-func (m *mirror) scan(dirKey, dir string, handle handler) {
+// drop out of the map. It returns what the directory holds, and whether it
+// could be listed.
+func (m *mirror) scan(dirKey, dir string, handle handler) (entries []os.DirEntry, ok bool) {
 	if dir == "" {
-		return
+		return nil, false
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			m.keep = append(m.keep, dirKey+"/")
 		}
-		return
+		return nil, false
 	}
-	m.counts.Dirs++
 	for _, e := range entries {
 		if !e.Type().IsRegular() {
 			continue
@@ -286,6 +295,23 @@ func (m *mirror) scan(dirKey, dir string, handle handler) {
 		}
 		st.Size, st.MTime = info.Size(), info.ModTime().UnixNano()
 		m.changed = append(m.changed, changedFile{key: key, path: filepath.Join(dir, e.Name()), st: st, handle: handle})
+	}
+	return entries, true
+}
+
+// scanWorkflows scans the folder of each run of a workflow. entries is what the
+// subagents directory dir holds, so a session without workflows costs nothing.
+// A folder that cannot be listed keeps its own stamps and no others.
+func (m *mirror) scanWorkflows(dir string, entries []os.DirEntry) {
+	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == session.WorkflowsDir && e.IsDir() }) {
+		return
+	}
+	key, dir := subagentsDir+"/"+session.WorkflowsDir, filepath.Join(dir, session.WorkflowsDir)
+	runs, _ := m.scan(key, dir, func(string, string, FileStamp) error { return nil })
+	for _, run := range runs {
+		if run.IsDir() {
+			m.scan(key+"/"+run.Name(), filepath.Join(dir, run.Name()), m.subagentFile(run.Name()))
+		}
 	}
 }
 
@@ -312,10 +338,10 @@ func (m *mirror) mirrorFile(f changedFile) {
 	}
 }
 
-// blob mirrors one file as a blob of the given type and stamps it. A file of
-// more than most bytes is not read: encoded, it is too large for every store, and
+// blob mirrors one file as a blob of the given type and name, that of the file
+// when name is empty, and stamps it. A file of more than most bytes is not read: encoded, it is too large for every store, and
 // masking it alone can take longer than a hook has.
-func (m *mirror) blob(blobType, encoding string, most int64, encode func([]byte) string) handler {
+func (m *mirror) blob(blobType, name, encoding string, most int64, encode func([]byte) string) handler {
 	return func(key, path string, st FileStamp) error {
 		if st.Size > most {
 			return &FileError{Op: OpStore, Err: fmt.Errorf("%w: a file of %d bytes", session.ErrTooLarge, st.Size)}
@@ -324,7 +350,7 @@ func (m *mirror) blob(blobType, encoding string, most int64, encode func([]byte)
 		if err != nil {
 			return err
 		}
-		b := session.Blob{SessionID: m.sessionID, BlobType: blobType, Name: filepath.Base(path), Content: encode(data), Encoding: encoding, AccountID: m.accountID}
+		b := session.Blob{SessionID: m.sessionID, BlobType: blobType, Name: cmp.Or(name, filepath.Base(path)), Content: encode(data), Encoding: encoding, AccountID: m.accountID}
 		if err := m.store.UpsertBlob(m.ctx, b); err != nil {
 			return &FileError{Op: OpStore, Err: err}
 		}
@@ -334,18 +360,34 @@ func (m *mirror) blob(blobType, encoding string, most int64, encode func([]byte)
 	}
 }
 
-// subagentFile mirrors one entry of the subagents directory: a transcript's
-// new complete lines as subagent lines, a meta file as a utf8 blob. Other
-// files are ignored and not stamped.
-func (m *mirror) subagentFile(key, path string, st FileStamp) error {
-	name := filepath.Base(path)
-	switch {
-	case strings.HasSuffix(name, ".jsonl"):
-		return m.subagentLines(strings.TrimSuffix(name, ".jsonl"), key, path, st)
-	case strings.HasSuffix(name, ".meta.json"):
-		return m.blob("subagent-meta", "utf8", session.MaxDocument-1, utf8)(key, path, st)
+// subagentFile mirrors one entry of the subagents directory, or of the folder of
+// a workflow's run when run is not empty: a transcript's new complete lines as
+// subagent lines, a meta file as a utf8 blob. Other files are ignored and not
+// stamped, and so is one in the subagents directory that has the name of a
+// run's agent, as an older clued restores it: it would mix with that agent.
+func (m *mirror) subagentFile(run string) handler {
+	return func(key, path string, st FileStamp) error {
+		name := filepath.Base(path)
+		id, meta := strings.CutSuffix(name, session.SubagentMetaExt)
+		if !meta {
+			var lines bool
+			if id, lines = strings.CutSuffix(name, ".jsonl"); !lines {
+				return nil
+			}
+		}
+		if run != "" {
+			var ok bool
+			if id, ok = session.WorkflowAgentID(run, id); !ok {
+				return nil
+			}
+		} else if _, _, ofRun := session.SplitWorkflowAgentID(id); ofRun {
+			return nil
+		}
+		if meta {
+			return m.blob("subagent-meta", id+session.SubagentMetaExt, "utf8", session.MaxDocument-1, utf8)(key, path, st)
+		}
+		return m.subagentLines(id, key, path, st)
 	}
-	return nil
 }
 
 // unmatched is the Size of a stamp no file has, so the file is read again.

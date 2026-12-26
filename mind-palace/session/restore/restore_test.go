@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -322,6 +323,73 @@ func TestRestoreSkipsUnsafeBlobAndSubagentNames(t *testing.T) {
 	}
 	if got := treeFiles(t, outer); !reflect.DeepEqual(got, []string{filepath.Join("root", "deep", "projects", projDir, sid, "tool-results", "ok.txt")}) {
 		t.Fatalf("files under outer = %v", got)
+	}
+}
+
+func TestRestorePutsTheAgentsOfWorkflowsBack(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, session.Session{ProjectPath: projPath})
+	for _, id := range []string{"agent-a", "wf_1.agent-a", "wf_2.agent-a"} {
+		must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, SubagentID: id, AccountID: account, Line: map[string]any{"of": id}}))
+		must(t, st.UpsertBlob(ctx, session.Blob{SessionID: sid, AccountID: account, BlobType: "subagent-meta", Name: id + ".meta.json", Content: "meta of " + id, Encoding: "utf8"}))
+	}
+	tmp := t.TempDir()
+	res, err := restore.Session(ctx, st, account, restore.Args{SessionID: sid, ProjectsDir: filepath.Join(tmp, "p")}, filepath.Join(tmp, "h"))
+	must(t, err)
+	if res.FilesWritten != 6 {
+		t.Errorf("result = %+v", res)
+	}
+	sub := filepath.Join(tmp, "p", projDir, sid, "subagents")
+	for id, dir := range map[string]string{"agent-a": sub, "wf_1.agent-a": filepath.Join(sub, "workflows", "wf_1"), "wf_2.agent-a": filepath.Join(sub, "workflows", "wf_2")} {
+		if got := readFile(t, dir, "agent-a.jsonl"); got != `{"of":"`+id+`"}`+"\n" {
+			t.Errorf("%s: %q", id, got)
+		}
+		if got := readFile(t, dir, "agent-a.meta.json"); got != "meta of "+id {
+			t.Errorf("the meta file of %s: %q", id, got)
+		}
+	}
+	if got := treeFiles(t, tmp); len(got) != 6 {
+		t.Errorf("files: %v", got)
+	}
+}
+
+// Whatever ids a server gives, nothing is written outside the folder of the
+// subagents.
+func TestRestoreOfHostileWorkflowIDsStaysInTheFolder(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, session.Session{ProjectPath: projPath})
+	unsafe := []string{"../wf_1.agent-a", "wf_1/../../../../x.agent-a", "wf_1.agent-a/../../../../../x", "/wf_1.agent-a", "workflows/wf_1/agent-a"}
+	flat := []string{"wf_...agent-a", "wf_1.agent-..", "wf_1.agent-a.agent-b", "wf_.agent-a", "workflows.wf_1.agent-a", "...wf_1.agent-a"}
+	for _, id := range append(append([]string{}, unsafe...), flat...) {
+		must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, SubagentID: id, AccountID: account, Line: map[string]any{"a": 1}}))
+		must(t, st.UpsertBlob(ctx, session.Blob{SessionID: sid, AccountID: account, BlobType: "subagent-meta", Name: id + ".meta.json", Content: "x", Encoding: "utf8"}))
+	}
+	// Only a meta file of a subagent has a place in the folder of a run.
+	must(t, st.UpsertBlob(ctx, session.Blob{SessionID: sid, AccountID: account, BlobType: "tool-result", Name: "wf_1.agent-a.meta.json", Content: "x", Encoding: "utf8"}))
+
+	outer := t.TempDir()
+	projects := filepath.Join(outer, "root", "deep", "projects")
+	res, err := restore.Session(ctx, st, account, restore.Args{SessionID: sid, ProjectsDir: projects}, filepath.Join(outer, "root", "deep", "history"))
+	must(t, err)
+	want := []string{filepath.Join("tool-results", "wf_1.agent-a.meta.json")}
+	for _, id := range flat {
+		want = append(want, filepath.Join("subagents", id+".jsonl"), filepath.Join("subagents", id+".meta.json"))
+	}
+	for i, p := range want {
+		want[i] = filepath.Join("root", "deep", "projects", projDir, sid, p)
+	}
+	got := treeFiles(t, outer)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("files = %q\nwant %q", got, want)
+	}
+	for _, id := range unsafe {
+		for _, name := range []string{"unsafe-name:subagent-lines/" + id, "unsafe-name:subagent-meta/" + id + ".meta.json"} {
+			if !slices.Contains(res.Missing, name) {
+				t.Errorf("%s is not named in %q", name, res.Missing)
+			}
+		}
 	}
 }
 

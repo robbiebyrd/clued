@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
@@ -148,6 +149,38 @@ func zipRoundTrip(t *testing.T, st session.Store) {
 	if again.HookEvents != 0 || len(events) != 2 {
 		t.Errorf("a second import added hook events: %d imported, %d stored", again.HookEvents, len(events))
 	}
+}
+
+// The agents of workflows are in the zip under their ids, and a restore of what
+// was imported puts them back into the folders of their runs.
+func TestAZipKeepsTheAgentsOfWorkflows(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		seed(t, st, "s1", "/repo")
+		for _, id := range []string{"wf_1.agent-a", "wf_2.agent-a"} {
+			must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: id, AccountID: account, Line: map[string]any{"of": id}}))
+			must(t, st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "subagent-meta", Name: id + ".meta.json", Content: id, Encoding: "utf8", AccountID: account}))
+		}
+		out := filepath.Join(t.TempDir(), "s1.zip")
+		_, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{"s1"}, Format: export.Zip, Out: out})
+		must(t, err)
+		fresh := memsession.New()
+		imported, err := export.Import(ctx, fresh, account, out)
+		must(t, err)
+		if imported.Subagents != 3 || imported.Blobs != 3 {
+			t.Errorf("imported = %+v", imported)
+		}
+		tmp := t.TempDir()
+		_, err = restore.Session(ctx, fresh, account, restore.Args{SessionID: "s1", ProjectsDir: tmp}, t.TempDir())
+		must(t, err)
+		for _, run := range []string{"wf_1", "wf_2"} {
+			dir := filepath.Join(tmp, "-repo", "s1", "subagents", "workflows", run)
+			for name, want := range map[string]string{"agent-a.jsonl": `{"of":"` + run + `.agent-a"}` + "\n", "agent-a.meta.json": run + ".agent-a"} {
+				if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+					t.Errorf("%s of %s: %q %v", name, run, got, err)
+				}
+			}
+		}
+	})
 }
 
 // A session whose account id changed during capture ("unknown" until the
