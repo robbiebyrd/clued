@@ -137,9 +137,11 @@ document's own file and `git remote get-url origin` and
 sessions to list and get ten seconds each. The workspace folder is the first
 one that holds `mind-palace.config.yaml`, `mind-palace.config.json`,
 `docs/plans` or `docs/stories`; in a multi-root workspace its name shows
-beside each section's name. The CLI runs without
-`CLAUDE_CODE_SESSION_ID` in its environment, so nothing VSCode writes is
-credited to a session. The binary is
+beside each section's name. The CLI and git run without
+`CLAUDE_CODE_SESSION_ID` in their environment, so nothing VSCode writes is
+credited to a session, and without `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_CONFIG`, so the repository is
+always the one the folder is in. The binary is
 the first of these that exists:
 
 1. The `clued.binaryPath` setting. It must be the absolute path of an

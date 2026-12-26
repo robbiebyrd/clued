@@ -12,12 +12,18 @@ export type Runner = (bin: string, args: string[], o: { cwd: string; timeoutMs: 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /**
- * The environment a child process gets: this one without
- * CLAUDE_CODE_SESSION_ID, so a write made from VSCode is never credited to
- * the Claude Code session VSCode happened to be started from.
+ * What a child process does not get. CLAUDE_CODE_SESSION_ID: a write made
+ * from VSCode is never credited to the Claude Code session VSCode happened to
+ * be started from. The others point git at a repository, or a config file,
+ * other than those of the folder it runs in; they are the ones that
+ * gitinfo.FolderEnv in mind-palace drops.
  */
+const DROPPED = ['CLAUDE_CODE_SESSION_ID', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_CONFIG'];
+
+/** The environment a child process gets: a copy of env without DROPPED. */
 export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { CLAUDE_CODE_SESSION_ID: _, ...rest } = env;
+  const rest = { ...env };
+  for (const name of DROPPED) delete rest[name];
   return rest;
 }
 
