@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:38.887Z"
-updated: "2026-12-26T06:08:44.333Z"
+updated: "2026-12-26T06:56:24.941Z"
 started: "2026-12-26T05:58:08.156Z"
 tags:
   - capture
@@ -64,3 +64,5 @@ Decide whether events without an account are given one by an existing migration,
 ### 2026-12-26T05:58:11.146Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
 
 ### 2026-12-26T06:08:44.333Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.
+
+### 2026-12-26T06:56:24.941Z - 2026-12-26: second review: for a session without a model the newest waiting model is to win, and last_seen is to be written during the replay instead of at its end. Being corrected.

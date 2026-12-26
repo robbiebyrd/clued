@@ -218,7 +218,7 @@ prints JSON.
 | `session daemon [--addr host:port]` | Run the capture daemon |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
-| `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version); exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
+| `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version), and name the `project` the plan and story tools use in this folder; exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
 
 The remote-mode commands are described with the server: `session login` and
 `session logout` under [Device login](server.md#device-login), `session

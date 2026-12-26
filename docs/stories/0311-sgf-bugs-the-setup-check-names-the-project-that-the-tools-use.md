@@ -3,11 +3,12 @@ id: 0311-sgf
 title: The setup check names the project that the tools use
 purpose: The warning about a token that does not cover the project can name another project than the one clued uses.
 type: bugs
-status: in_progress
+status: complete
 priority: "4"
 created: "2026-12-26T05:49:21.762Z"
-updated: "2026-12-26T06:17:02.214Z"
+updated: "2026-12-26T06:59:02.091Z"
 started: "2026-12-26T06:17:00.707Z"
+completed: "2026-12-26T06:59:01.827Z"
 tags:
   - hooks
   - remote
@@ -16,13 +17,16 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    PR 176: https://github.com/robbiebyrd/clued/pull/176
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # The setup check names the project that the tools use
@@ -47,9 +51,13 @@ The entrypoint that the check uses, in the same commit.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./plugin`: with `remote.project` set, the check warns exactly when the token does not cover that project
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./plugin`: with `remote.project` set, the check warns exactly when the token does not cover that project
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-26T06:17:02.213Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-26T06:53:21.807Z - 2026-12-26: built on its branch and reviewed; two small findings are corrected. The whole test suite runs before the pull request.
+
+### 2026-12-26T06:59:02.091Z - 2026-12-26: merged (PR 176). The whole race suite with MongoDB passed (122 packages). In a folder without a git address the check now also warns when the token is limited to other projects, because the tools use the folder's name there.

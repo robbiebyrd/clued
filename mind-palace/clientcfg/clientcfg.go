@@ -61,6 +61,9 @@ type Project struct {
 	Source string
 	// Origin is the git origin the slug was derived from (ProjectFromOrigin).
 	Origin string
+	// OriginErr says that git did not answer in time (ProjectFromDirectory):
+	// the repository may have an origin, so the slug is a guess.
+	OriginErr error
 }
 
 // Note is a remark worth showing the user: non-empty only when the slug was
@@ -81,7 +84,8 @@ func ResolveProject(ctx context.Context, dir, override string) Project {
 	if slug := projects.Slug(override); slug != "" {
 		return Project{Slug: slug, Source: ProjectFromConfig}
 	}
-	if origin := gitinfo.Origin(ctx, dir); origin != "" {
+	origin, originErr := gitinfo.LookupOrigin(ctx, dir)
+	if origin != "" {
 		if slug := projects.Slug(origin); slug != "" {
 			return Project{Slug: slug, Source: ProjectFromOrigin, Origin: origin}
 		}
@@ -94,7 +98,7 @@ func ResolveProject(ctx context.Context, dir, override string) Project {
 	if slug == "" {
 		slug = "default"
 	}
-	return Project{Slug: slug, Source: ProjectFromDirectory}
+	return Project{Slug: slug, Source: ProjectFromDirectory, OriginErr: originErr}
 }
 
 // RemoteStorageDef builds the clued-server store definition for a project

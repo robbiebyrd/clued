@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:34.882Z"
-updated: "2026-12-26T06:08:43.791Z"
+updated: "2026-12-26T06:56:24.385Z"
 started: "2026-12-26T05:58:07.812Z"
 tags:
   - capture
@@ -58,3 +58,5 @@ The replay, and the first insert, drop it and log one line with the session and 
 ### 2026-12-26T05:58:10.664Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
 
 ### 2026-12-26T06:08:43.791Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.
+
+### 2026-12-26T06:56:24.385Z - 2026-12-26: second review: one rule for session ids is to be shared by the server and the replay, and PROTOCOL.md is to say in both places that an event that can never be stored is dropped.
