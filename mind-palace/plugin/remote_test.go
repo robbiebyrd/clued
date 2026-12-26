@@ -136,18 +136,6 @@ func (s *remoteServer) tracked(id string) bool {
 	return err == nil
 }
 
-// waitTracked polls until the server holds session id, or fails the test.
-func (s *remoteServer) waitTracked(t *testing.T, id string) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !s.tracked(id) {
-		if time.Now().After(deadline) {
-			t.Fatalf("session %s never reached the server", id)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 // remoteHome returns a HOME whose config.json names serverURL and token
 // (local mode when serverURL is empty) and keeps the Claude data under it.
 func remoteHome(t *testing.T, serverURL, token string) string {
@@ -275,7 +263,7 @@ func TestSessionStartStartsNoDaemonInRemoteMode(t *testing.T) {
 	env := remoteEnv(t, home, port)
 	body := `{"session_id":"s-start","hook_event_name":"SessionStart","source":"startup","cwd":"/work/alpha"}`
 
-	r := runScript(t, hook(t, "session-start"), body, env)
+	r, wait := runScriptBackground(t, "", hook(t, "session-start"), body, env)
 	if r.code != 0 || r.stdout != "" {
 		t.Fatalf("got %+v, want exit 0 and no output", r)
 	}
@@ -285,12 +273,10 @@ func TestSessionStartStartsNoDaemonInRemoteMode(t *testing.T) {
 	mustNotExist(t, dataPath(home, "daemon.log"), "daemon.log")
 	mustNotExist(t, dataPath(home, "daemon.binary"), "daemon.binary")
 
-	// The relay runs detached: the starting session reaches the server
-	// shortly after the hook returned.
-	srv.waitTracked(t, "s-start")
-	// The session record can arrive before the event itself: wait for it.
-	for deadline := time.Now().Add(15 * time.Second); srv.count("POST", sessionapi.Prefix+"/hook-events") == 0 && time.Now().Before(deadline); {
-		time.Sleep(50 * time.Millisecond)
+	// The relay and register-hooks go on after the hook returned.
+	wait()
+	if !srv.tracked("s-start") {
+		t.Error("the starting session never reached the server")
 	}
 	if n := srv.count("POST", sessionapi.Prefix+"/hook-events"); n != 1 {
 		t.Errorf("hook-events requests = %d, want 1 (the SessionStart event)", n)
