@@ -2578,13 +2578,16 @@ lines that are not `isMeta`, embedding their string content or their
 the parts Codex added (tool calls, tool results and thinking are left
 out), when that is at least 24 characters long; the credential patterns of
 `search-text` are masked first and the text is cut to 8 KB. It embeds up to 64 lines per
-pass in one call (`EnrichBatch`), with input type `document`. The meter,
+pass (`EnrichBatch`), one account at a time, in requests of at most 32 KB
+of text each (`EmbedRequestBytes`), with input type `document`. The meter,
 when given, is called once per account of the batch before anything is
 sent, with that account's number of lines; an error marks those lines
 `embedding_skipped` (`session.ErrSkip`), so `RequeueSkipped` puts them
 back later. An embedder failure is recorded as `embedding_failed`, except
 a transient one (`session.ErrTransient`: Voyage's 429 and a transport
-error), which leaves the lines pending for the next pass.
+error), which leaves the lines pending for the next pass and gives the
+refund hook (`EmbeddingOptions.Refund`), when given, the request's lines
+back.
 `Store.SearchVectors` ranks the account's lines with an embedding of the
 query's model and length by cosine similarity, at most 100: the in-memory
 store scans; MongoDB reads a cursor over the index `{account_id,
@@ -2599,9 +2602,11 @@ bearer token. A 401 or 403 is the fixed `voyage.ErrUnauthorized` and a 429
 error carries the key or the request's text. `ErrRateLimited` and a
 transport error are transient (`session.ErrTransient`). With
 `RequestsPerMinute` set the embedder spaces its requests a minute divided
-by it apart, waiting within the context; after a 429 it holds the next
-request for the answer's `Retry-After` (seconds or an HTTP date), or one
-interval, or 20 seconds when unpaced.
+by it apart, waiting within the context (a wait the context ends gives
+its slot back); with `MaxWait` set a call that would wait longer fails at
+once with `ErrRateLimited` and takes no slot. After a 429 it holds the
+next request for the answer's `Retry-After` (seconds or an HTTP date, at
+most 5 minutes), or one interval, or 20 seconds when unpaced.
 
 #### 6.1.7 The code tools
 

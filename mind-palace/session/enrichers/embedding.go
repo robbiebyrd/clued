@@ -2,6 +2,7 @@ package enrichers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -20,6 +21,11 @@ const (
 	embedTextLimit = 8 << 10
 	// embedBatchLimit is the number of lines one pass embeds.
 	embedBatchLimit = 64
+	// EmbedRequestBytes caps the text bytes of one request to the embedder:
+	// an account's lines go in as many requests as that takes (a text at
+	// embedTextLimit alone when it must), so a request fits a provider's
+	// per-minute token budget.
+	EmbedRequestBytes = 32 << 10
 )
 
 // EmbedMeter is called once per account in a batch, before Embed, with the
@@ -30,6 +36,19 @@ type EmbedMeter func(ctx context.Context, accountID string, lines int) error
 // EmbedUsage receives the tokens the embedder counted for an account's
 // lines, when the embedder is a session.TokenCountingEmbedder.
 type EmbedUsage func(ctx context.Context, accountID string, tokens int)
+
+// EmbedRefund gives an account back the lines the meter charged for a
+// request the embedder refused for now (session.ErrTransient): nothing
+// was embedded, and the lines are tried again on a later pass.
+type EmbedRefund func(ctx context.Context, accountID string, lines int)
+
+// EmbeddingOptions are the hooks of the embedding enricher; each is
+// optional.
+type EmbeddingOptions struct {
+	Meter  EmbedMeter
+	Usage  EmbedUsage
+	Refund EmbedRefund
+}
 
 // Embedding is the embedding enricher over e, named session.EmbeddingName,
 // on transcript_lines, disabled by default (an account opts in: the text
@@ -47,6 +66,12 @@ func Embedding(e session.Embedder, meter EmbedMeter) session.Enricher {
 // EmbeddingWithUsage is Embedding that also reports each account's tokens
 // to usage (nil for none).
 func EmbeddingWithUsage(e session.Embedder, meter EmbedMeter, usage EmbedUsage) session.Enricher {
+	return EmbeddingWith(e, EmbeddingOptions{Meter: meter, Usage: usage})
+}
+
+// EmbeddingWith is Embedding with every hook: the meter, the usage and the
+// refund of a request refused for now.
+func EmbeddingWith(e session.Embedder, opts EmbeddingOptions) session.Enricher {
 	return session.Enricher{
 		Name:       session.EmbeddingName,
 		Collection: "transcript_lines",
@@ -57,14 +82,16 @@ func EmbeddingWithUsage(e session.Embedder, meter EmbedMeter, usage EmbedUsage) 
 			return ok && utf8.RuneCountInString(text) >= EmbedMinChars
 		},
 		EnrichBatch: func(ctx context.Context, docs []session.Doc, _ session.Lookup) ([]any, []error) {
-			return embedBatch(ctx, e, meter, usage, docs)
+			return embedBatch(ctx, e, opts, docs)
 		},
 	}
 }
 
 // embedBatch embeds the docs one account at a time, in the batch's order of
-// accounts, so the meter and the usage see each account's own lines.
-func embedBatch(ctx context.Context, e session.Embedder, meter EmbedMeter, usage EmbedUsage, docs []session.Doc) ([]any, []error) {
+// accounts, so the meter and the usage see each account's own lines, in
+// requests of at most EmbedRequestBytes of text each.
+func embedBatch(ctx context.Context, e session.Embedder, opts EmbeddingOptions, docs []session.Doc) ([]any, []error) {
+	meter := opts.Meter
 	results, errs := make([]any, len(docs)), make([]error, len(docs))
 	groups := map[string][]int{}
 	var accounts []string
@@ -93,32 +120,64 @@ func embedBatch(ctx context.Context, e session.Embedder, meter EmbedMeter, usage
 			text, _ := EmbedText(docs[i])
 			texts[j] = truncateUTF8(redactSecrets(text), embedTextLimit)
 		}
-		var vecs [][]float32
-		var err error
-		if counting, ok := e.(session.TokenCountingEmbedder); ok && usage != nil {
-			var tokens int
-			if vecs, tokens, err = counting.EmbedCounted(ctx, texts, session.EmbedDocument); err == nil {
-				usage(ctx, acct, tokens)
-			}
-		} else {
-			vecs, err = e.Embed(ctx, texts, session.EmbedDocument)
-		}
-		if err == nil && len(vecs) != len(texts) {
-			err = fmt.Errorf("%d vectors for %d texts", len(vecs), len(texts))
-		}
-		if err != nil {
-			fail(fmt.Errorf("embedding: %w", err))
-			continue
-		}
-		for j, i := range idx {
-			if len(vecs[j]) != e.Dim() {
-				errs[i] = fmt.Errorf("embedding: vector of %d numbers, want %d", len(vecs[j]), e.Dim())
-				continue
-			}
-			results[i] = session.Quantize(e.Model(), vecs[j])
+		for _, chunk := range requestChunks(texts, EmbedRequestBytes) {
+			embedRequest(ctx, e, opts, acct, texts[chunk[0]:chunk[1]], idx[chunk[0]:chunk[1]], results, errs)
 		}
 	}
 	return results, errs
+}
+
+// requestChunks splits texts into consecutive runs of at most limit bytes
+// (a text over the limit is a run of its own), as [start, end) pairs.
+func requestChunks(texts []string, limit int) [][2]int {
+	var chunks [][2]int
+	start, size := 0, 0
+	for i, t := range texts {
+		if i > start && size+len(t) > limit {
+			chunks = append(chunks, [2]int{start, i})
+			start, size = i, 0
+		}
+		size += len(t)
+	}
+	if start < len(texts) {
+		chunks = append(chunks, [2]int{start, len(texts)})
+	}
+	return chunks
+}
+
+// embedRequest sends one request of an account's texts and fills in the
+// results and errors of the docs at idx. A refusal for now
+// (session.ErrTransient) refunds the lines the meter charged.
+func embedRequest(ctx context.Context, e session.Embedder, opts EmbeddingOptions, acct string, texts []string, idx []int, results []any, errs []error) {
+	var vecs [][]float32
+	var err error
+	if counting, ok := e.(session.TokenCountingEmbedder); ok && opts.Usage != nil {
+		var tokens int
+		if vecs, tokens, err = counting.EmbedCounted(ctx, texts, session.EmbedDocument); err == nil {
+			opts.Usage(ctx, acct, tokens)
+		}
+	} else {
+		vecs, err = e.Embed(ctx, texts, session.EmbedDocument)
+	}
+	if err == nil && len(vecs) != len(texts) {
+		err = fmt.Errorf("%d vectors for %d texts", len(vecs), len(texts))
+	}
+	if err != nil {
+		if errors.Is(err, session.ErrTransient) && opts.Meter != nil && opts.Refund != nil {
+			opts.Refund(ctx, acct, len(idx))
+		}
+		for _, i := range idx {
+			errs[i] = fmt.Errorf("embedding: %w", err)
+		}
+		return
+	}
+	for j, i := range idx {
+		if len(vecs[j]) != e.Dim() {
+			errs[i] = fmt.Errorf("embedding: vector of %d numbers, want %d", len(vecs[j]), e.Dim())
+			continue
+		}
+		results[i] = session.Quantize(e.Model(), vecs[j])
+	}
 }
 
 // EmbedText is the text the embedding enricher embeds for a transcript

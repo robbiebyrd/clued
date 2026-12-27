@@ -221,3 +221,70 @@ func (brokenEmbedder) Dim() int      { return 3 }
 func (brokenEmbedder) Embed(context.Context, []string, session.InputKind) ([][]float32, error) {
 	return nil, errors.New("provider down")
 }
+
+// busyEmbedder refuses every call for now.
+type busyEmbedder struct{ fakeEmbedder }
+
+func (b *busyEmbedder) Embed(ctx context.Context, texts []string, kind session.InputKind) ([][]float32, error) {
+	_, _ = b.fakeEmbedder.Embed(ctx, texts, kind)
+	return nil, session.Transient(errors.New("rate limited"))
+}
+
+func TestATransientEmbedderRefundsTheChargeAndLeavesTheLinesPending(t *testing.T) {
+	st := memsession.New()
+	busy := &busyEmbedder{}
+	seedLines(t, st, "a", "s", line("user", map[string]any{"role": "user", "content": longPrompt}), line("user", map[string]any{"role": "user", "content": longPrompt + " again"}))
+	charged, refunded := map[string]int{}, map[string]int{}
+	opts := EmbeddingOptions{
+		Meter:  func(_ context.Context, acct string, n int) error { charged[acct] += n; return nil },
+		Refund: func(_ context.Context, acct string, n int) { refunded[acct] += n },
+	}
+	if err := enrich.Pass(context.Background(), st, []session.Enricher{EmbeddingWith(busy, opts)}, quiet()); err != nil {
+		t.Fatal(err)
+	}
+	if charged["a"] != 2 || refunded["a"] != 2 {
+		t.Fatalf("charged %v, refunded %v: a transient refusal must give the lines back", charged, refunded)
+	}
+	for _, enr := range embeddings(t, st, "a", "s") {
+		if len(enr) != 0 {
+			t.Fatalf("a refused line must stay pending: %v", enr)
+		}
+	}
+	// A failure for good refunds nothing: the lines are recorded as failed.
+	st = memsession.New()
+	seedLines(t, st, "a", "s", line("user", map[string]any{"role": "user", "content": longPrompt}))
+	charged, refunded = map[string]int{}, map[string]int{}
+	if err := enrich.Pass(context.Background(), st, []session.Enricher{EmbeddingWith(brokenEmbedder{}, opts)}, quiet()); err != nil {
+		t.Fatal(err)
+	}
+	if charged["a"] != 1 || refunded["a"] != 0 {
+		t.Fatalf("charged %v, refunded %v on a failure for good", charged, refunded)
+	}
+}
+
+func TestEmbeddingRequestsAreCappedInBytes(t *testing.T) {
+	st := memsession.New()
+	fake := &fakeEmbedder{}
+	// Five texts at the per-text limit: EmbedRequestBytes holds four.
+	big := strings.Repeat("x", embedTextLimit)
+	var lines []map[string]any
+	for range 5 {
+		lines = append(lines, line("user", map[string]any{"role": "user", "content": big}))
+	}
+	seedLines(t, st, "a", "s", lines...)
+	if err := enrich.Pass(context.Background(), st, []session.Enricher{Embedding(fake, nil)}, quiet()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 2 || len(fake.calls[0]) != 4 || len(fake.calls[1]) != 1 {
+		sizes := make([]int, len(fake.calls))
+		for i, c := range fake.calls {
+			sizes[i] = len(c)
+		}
+		t.Fatalf("requests of %v texts, want 4 then 1", sizes)
+	}
+	for i, enr := range embeddings(t, st, "a", "s") {
+		if enr.Map("embedding") == nil {
+			t.Fatalf("line %d not embedded: %v", i, enr)
+		}
+	}
+}

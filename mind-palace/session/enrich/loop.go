@@ -13,6 +13,13 @@ import (
 
 const defaultBatchLimit = 100
 
+// maxHeldPasses is how many passes in a row an enricher's page is read
+// again because a document in it was held (session.ErrTransient) before
+// the watermark moves on as it would have without the hold, and the held
+// documents wait for the next full sweep: a provider that stays
+// unavailable must not pin the queue.
+const maxHeldPasses = 10
+
 const (
 	// FullSweepEvery is how often Loop reads an enricher's whole queue
 	// rather than the part stored since its watermark
@@ -114,9 +121,9 @@ func pass(ctx context.Context, store session.Store, enrichers []session.Enricher
 			mark.start(started)
 			read = mark.reader(ctx, store, e)
 		}
-		res, last, err := runEnricher(ctx, store, e, policy, read, logger)
+		res, held, last, err := runEnricher(ctx, store, e, policy, read, logger)
 		if mark != nil {
-			mark.done(started, res, last)
+			mark.done(started, res, held, last)
 		}
 		if err != nil && first == nil {
 			first = err
@@ -132,7 +139,6 @@ const (
 	queryFailed result = iota // the store returned an error
 	moreLeft                  // a full batch: more may be pending
 	drained                   // less than a batch: nothing else pending
-	held                      // a document was left pending (session.ErrTransient): read the same range again
 )
 
 // watermark is where an enricher's next query starts in its collection.
@@ -142,6 +148,7 @@ type watermark struct {
 	sweeping bool      // a sweep is under way: queries page through the whole queue
 	began    time.Time // when the sweep began: it reads documents stored before then
 	after    any       // the last _id the sweep has read; nil: from the first
+	held     int       // passes in a row the same range was read again for a held document
 }
 
 // newWatermarks returns n watermarks that all start with a sweep, with
@@ -210,10 +217,18 @@ func (w *watermark) reader(ctx context.Context, store session.Store, e session.E
 // A query whose enricher held a document (a transient error: the provider
 // refused for now) leaves everything as it was, in a sweep or not, so the
 // next pass reads the same range and the document is tried again within
-// one interval rather than at the next sweep.
-func (w *watermark) done(started time.Time, res result, last any) {
+// one interval rather than at the next sweep; after maxHeldPasses such
+// passes in a row the watermark moves as the query's result says, and the
+// held documents wait for the next sweep.
+func (w *watermark) done(started time.Time, res result, held bool, last any) {
+	if held {
+		w.held++
+		if w.held <= maxHeldPasses {
+			return
+		}
+	}
+	w.held = 0
 	switch {
-	case res == held:
 	case w.sweeping && res == moreLeft:
 		w.after = last
 	case w.sweeping:
@@ -227,8 +242,9 @@ func (w *watermark) done(started time.Time, res result, last any) {
 }
 
 // runEnricher enriches the batch of e's pending documents read returns
-// and reports how the query went and the _id of the last document read.
-func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, read func(limit int) ([]session.Doc, error), logger *slog.Logger) (result, any, error) {
+// and reports how the query went, whether a document was held
+// (session.ErrTransient) and the _id of the last document read.
+func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, read func(limit int) ([]session.Doc, error), logger *slog.Logger) (result, bool, any, error) {
 	limit := e.BatchLimit
 	if limit <= 0 {
 		limit = defaultBatchLimit
@@ -236,7 +252,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 	docs, err := read(limit)
 	if err != nil {
 		logger.Error("enricher query failed", "enricher", e.Name, "collection", e.Collection, "error", err)
-		return queryFailed, nil, nil
+		return queryFailed, false, nil, nil
 	}
 	res := moreLeft
 	if len(docs) < limit {
@@ -284,10 +300,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 			first = err
 		}
 	}
-	if anyHeld {
-		res = held
-	}
-	return res, last, first
+	return res, anyHeld, last, first
 }
 
 // enrichBatch calls EnrichBatch once over the matching docs and stores each

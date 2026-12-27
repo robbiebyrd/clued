@@ -111,7 +111,8 @@ under `enrichments.<name>` on each matching document. Documents an enricher
 does not apply to are marked skipped so they leave its queue; transient write
 failures are retried; an enricher that cannot answer for now (a rate-limited
 or unreachable provider) leaves its documents pending and the next pass
-reads the same range again; a panicking enricher is recorded, not fatal. Once an
+reads the same range again, for up to 10 passes in a row, after which they
+wait for the next sweep; a panicking enricher is recorded, not fatal. Once an
 enricher's queue is empty it asks only for documents stored since its last
 query (an `_id` index read), and sweeps its whole queue again every 15
 minutes, a batch a pass in `_id` order, which is when a retried write or a

@@ -131,3 +131,62 @@ func TestTheRealSleepReturnsWhenTheContextEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestACancelledWaitGivesItsSlotBack(t *testing.T) {
+	e, slept, calls := paced(t, 3, http.StatusOK, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := e.Embed(ctx, []string{"a"}, session.EmbedDocument); err != nil {
+		t.Fatal(err)
+	}
+	recording := e.sleep
+	e.sleep = func(ctx context.Context, d time.Duration) error {
+		*slept = append(*slept, d)
+		cancel()
+		return ctx.Err()
+	}
+	if _, err := e.Embed(ctx, []string{"a"}, session.EmbedDocument); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	// The cancelled call reserved nothing: one interval after the first
+	// call the next one goes at once.
+	e.sleep = recording
+	e.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC) }
+	if _, err := e.Embed(context.Background(), []string{"a"}, session.EmbedDocument); err != nil {
+		t.Fatal(err)
+	}
+	if *calls != 2 || len(*slept) != 1 {
+		t.Fatalf("%d requests, slept %v: want 2 requests and no wait after the cancelled one", *calls, *slept)
+	}
+}
+
+func TestRetryAfterIsCapped(t *testing.T) {
+	e, slept, _ := paced(t, 0, http.StatusTooManyRequests, "99999")
+	_, _ = e.Embed(context.Background(), []string{"a"}, session.EmbedDocument)
+	_, _ = e.Embed(context.Background(), []string{"a"}, session.EmbedDocument)
+	if len(*slept) != 1 || (*slept)[0] != MaxRetryAfter {
+		t.Fatalf("slept %v, want MaxRetryAfter", *slept)
+	}
+}
+
+func TestAWaitPastMaxWaitIsRefusedAtOnce(t *testing.T) {
+	e, slept, calls := paced(t, 3, http.StatusOK, "") // 20 seconds apart
+	e.MaxWait = 5 * time.Second
+	ctx := context.Background()
+	if _, err := e.Embed(ctx, []string{"a"}, session.EmbedDocument); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Embed(ctx, []string{"a"}, session.EmbedDocument); !errors.Is(err, ErrRateLimited) || !errors.Is(err, session.ErrTransient) {
+		t.Fatalf("err = %v, want ErrRateLimited without waiting", err)
+	}
+	if len(*slept) != 0 || *calls != 1 {
+		t.Fatalf("slept %v, %d requests: a wait past MaxWait must neither sleep nor send", *slept, *calls)
+	}
+	// The refusal reserved nothing, and a wait within MaxWait is taken.
+	e.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 16, 0, time.UTC) }
+	if _, err := e.Embed(ctx, []string{"a"}, session.EmbedDocument); err != nil {
+		t.Fatal(err)
+	}
+	if len(*slept) != 1 || (*slept)[0] != 4*time.Second || *calls != 2 {
+		t.Fatalf("slept %v, %d requests: want a 4-second wait then the request", *slept, *calls)
+	}
+}

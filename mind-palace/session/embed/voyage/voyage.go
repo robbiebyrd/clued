@@ -32,8 +32,12 @@ const (
 const maxAnswerBytes = 16 << 20
 
 // DefaultRetryAfter is how long an unpaced embedder holds its next request
-// after a 429 that names no Retry-After.
-const DefaultRetryAfter = 20 * time.Second
+// after a 429 that names no Retry-After; MaxRetryAfter caps the hold a
+// Retry-After asks for.
+const (
+	DefaultRetryAfter = 20 * time.Second
+	MaxRetryAfter     = 5 * time.Minute
+)
 
 // The fixed errors of a refused call. ErrRateLimited is transient
 // (session.ErrTransient): the enrichment loop tries the lines again later.
@@ -55,6 +59,11 @@ type Embedder struct {
 	// the next request for the answer's Retry-After, or one interval
 	// (DefaultRetryAfter when unpaced) without one.
 	RequestsPerMinute int
+	// MaxWait, when positive, is the longest a call waits for its slot: a
+	// call that would wait longer fails at once with ErrRateLimited and
+	// takes no slot, so an enrichment pass is not held up for minutes and
+	// the lines are tried again on a later pass. 0 waits however long.
+	MaxWait time.Duration
 
 	key   string
 	model string
@@ -89,8 +98,9 @@ func (e *Embedder) interval() time.Duration {
 }
 
 // wait takes the next request slot: it waits until the earliest the next
-// request may go and, when paced, moves that one interval on. The wait
-// ends with the context.
+// request may go and, when paced, moves that one interval on. A wait
+// longer than MaxWait is refused at once with ErrRateLimited, and a wait
+// the context ends gives its slot back; neither moves the next request.
 func (e *Embedder) wait(ctx context.Context) error {
 	e.mu.Lock()
 	now := e.now()
@@ -98,17 +108,31 @@ func (e *Embedder) wait(ctx context.Context) error {
 	if d < 0 {
 		d = 0
 	}
-	e.next = now.Add(d + e.interval())
+	if e.MaxWait > 0 && d > e.MaxWait {
+		e.mu.Unlock()
+		return ErrRateLimited
+	}
+	was := e.next
+	taken := now.Add(d + e.interval())
+	e.next = taken
 	e.mu.Unlock()
-	if d > 0 {
-		return e.sleep(ctx, d)
+	if d == 0 {
+		return nil
+	}
+	if err := e.sleep(ctx, d); err != nil {
+		e.mu.Lock()
+		if e.next.Equal(taken) {
+			e.next = was
+		}
+		e.mu.Unlock()
+		return err
 	}
 	return nil
 }
 
 // hold moves the earliest next request past the Retry-After of a 429 (a
-// number of seconds or an HTTP date), or one interval, or
-// DefaultRetryAfter when unpaced, whichever the answer gives.
+// number of seconds or an HTTP date, at most MaxRetryAfter), or one
+// interval, or DefaultRetryAfter when unpaced, whichever the answer gives.
 func (e *Embedder) hold(retryAfter string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -122,6 +146,7 @@ func (e *Embedder) hold(retryAfter string) {
 	} else if at, err := http.ParseTime(retryAfter); err == nil && at.After(now) {
 		d = at.Sub(now)
 	}
+	d = min(d, MaxRetryAfter)
 	if until := now.Add(d); until.After(e.next) {
 		e.next = until
 	}
