@@ -2635,8 +2635,10 @@ MongoDB keeps `v` as a BSON binary vector of subtype 9, int8). It is not
 registered and is off by default: a server that holds an embedder adds it
 to its enrichers and switches it on per account (it sends the text to the
 embedder's provider). It applies to Claude Code's `user` and `assistant`
-lines that are not `isMeta`, embedding their string content or their
-`text` blocks, and to Codex's messages of the user and the agent, without
+lines the harness did not write (not `isMeta`, and not a background task's
+end, which Claude Code writes as a `user` turn with `promptSource`
+`system` and an `origin` of kind `task-notification`), embedding their
+string content or their `text` blocks, and to Codex's messages of the user and the agent, without
 the parts Codex added (tool calls, tool results and thinking are left
 out), when that is at least 24 characters long; the credential patterns of
 `search-text` are masked first and the text is cut to 8 KB. It embeds up to 64 lines per
