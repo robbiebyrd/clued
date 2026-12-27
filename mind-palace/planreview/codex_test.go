@@ -313,7 +313,7 @@ func TestCodexPermissions(t *testing.T) {
 func TestCodexNoticeSaysWhatItCanRead(t *testing.T) {
 	fakeCLI(t, NameCodex, fakeConfig{SignedIn: true})
 	notice := codexReviewer{}.Check(t.Context()).Notice
-	for _, want := range []string{"every file in it", "plan file", "OpenAI", "outside", "before each review"} {
+	for _, want := range []string{"every file in it", "git ignores", "plan file", "OpenAI", "outside", "before each review"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("no %q in %q", want, notice)
 		}

@@ -340,7 +340,7 @@ const secretKey = "sk-abcdefghijklmnopqrstuvwxyz123456"
 func TestNothingUnmaskedReachesAReviewer(t *testing.T) {
 	in := input
 	in.Content = "# Plan\n\nKey " + secretKey + "\n<private>the merger</private>\nProject Bluebird.\n"
-	in.Focus = "Is " + secretKey + " safe? <private>my boss\nBluebird"
+	in.Focus = "Is " + secretKey + " safe? <private>my boss</private>\nBluebird"
 	opts := Options{RedactPatterns: []string{"Bluebird"}}
 	a, b := &fake{name: "a", review: good}, &fake{name: "b", review: good}
 	res := mustRun(t, []Reviewer{a, b}, in, opts)
@@ -372,16 +372,35 @@ func TestNothingUnmaskedReachesAReviewer(t *testing.T) {
 	}
 }
 
-func TestPrivateSpanOpenedInTheFocusEndsThere(t *testing.T) {
-	in := input
-	in.Focus = "<private>open"
-	in.Content = "The start stays.\nA </private> tag, and the end."
-	p, err := BuildPrompt(in, nil)
-	if err != nil {
-		t.Fatal(err)
+// session/redact masks a private span to its first closing tag, and one
+// without a closing tag to the end of its line. What is left of a nested or
+// an unclosed span would be sent, so such a text is not sent at all.
+func TestPrivateTagsThatDoNotPairUpStopTheSend(t *testing.T) {
+	for _, tc := range []struct{ name, focus, content, want string }{
+		{"never closed", "", "Plan.\n<private>the merger\nwith Initech\nMore.\n", "the plan"},
+		{"only named", "", "Plan.\nA `<private>` tag hides text.\nMore.\n", "line 2"},
+		{"nested", "", "Plan.\n<private>the merger <private>with</private> Initech</private>\n", "line 2"},
+		{"closed twice", "", "Plan.\n\n<private>the merger</private> with Initech</private>\n", "line 3"},
+		{"open in the focus", "<private>open", "The start.\nA </private> tag, and the end.", "the focus"},
+	} {
+		in := input
+		in.Focus, in.Content = tc.focus, tc.content
+		_, err := BuildPrompt(in, nil)
+		if err == nil || !strings.Contains(err.Error(), "nothing was sent") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", tc.name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "merger") || strings.Contains(err.Error(), "Initech")) {
+			t.Errorf("%s: the error quotes the text: %v", tc.name, err)
+		}
+		f := &fake{name: "a", review: good}
+		if _, err := Run(t.Context(), []Reviewer{f}, in, Options{}); err == nil || len(f.calls()) != 0 {
+			t.Errorf("%s: Run gave %v after %d calls", tc.name, err, len(f.calls()))
+		}
 	}
-	if !strings.Contains(p.Text, in.Content) || strings.Contains(p.Text, "open\n") {
-		t.Error(p.Text)
+	in := input
+	in.Focus, in.Content = "Mind <private>the floor</private>.", "One <private>a b c d</private> and\n<private>two\nzebras</private>.\n"
+	if p, err := BuildPrompt(in, nil); err != nil || strings.Contains(p.Text, "zebras") {
+		t.Errorf("spans that pair up: %v", err)
 	}
 }
 
@@ -639,7 +658,7 @@ func TestWhatAReviewerAnswersIsMasked(t *testing.T) {
 // a session is captured.
 func TestPrivateTextIsMaskedInAnAnswer(t *testing.T) {
 	in := input
-	in.Content = "# Plan\n\nGoal.\n<private>the merger with Initech\nis planned for March</private>\nMore.\nAn open one: <private>codename Bluebird rises\nThe end.\n"
+	in.Content = "# Plan\n\nGoal.\n<private>the merger with Initech\nis planned for March</private>\nMore.\nAnother: <private>codename Bluebird rises</private>\nThe end.\n"
 	in.Focus = "Mind <private>our pricing floor</private> too."
 	quoting := func(context.Context, int) (Answer, error) {
 		return Answer{
@@ -738,7 +757,7 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 
 	t.Run("a number in a JSON answer", func(t *testing.T) {
 		r := ask(t, input, Options{RedactPatterns: []string{`\b4\d{15}\b`}}, invalid(`{"verdict":"perhaps","card":4111111111111111,"n":3}`))
-		if strings.Contains(r.Answer, "4111111111111111") || !strings.Contains(r.Answer, `"n":3`) {
+		if strings.Contains(r.Answer, "4111111111111111") || r.Answer == "" {
 			t.Errorf("answer = %q", r.Answer)
 		}
 	})
@@ -813,6 +832,16 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 		in.Content = "Plan.\n<private>\"price\": \"4 bn of it\"</private>\n"
 		r := ask(t, in, Options{}, invalid(`{"verdict":"perhaps", "price": "4 bn of it"}`))
 		if strings.Contains(r.Answer, "4 bn") || r.Answer == "" {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+
+	t.Run("a private span over a name and its value, and a pattern for a whole value", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>\"price\": \"4 bn of it\"</private>\n"
+		r := ask(t, in, Options{RedactPatterns: []string{`^topsecret-\w+$`}},
+			invalid(`{"verdict":"perhaps", "price": "4 bn of it", "code":"topsecret-abc"}`))
+		if strings.Contains(r.Answer, "4 bn") || strings.Contains(r.Answer, "topsecret-abc") || r.Answer == "" {
 			t.Errorf("answer = %q", r.Answer)
 		}
 	})

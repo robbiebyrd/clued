@@ -23,7 +23,8 @@ const claudeLoginFix = "claude auth login"
 
 // claudeNotice is what the user is told before Claude Code reviews: its file
 // tools reach the whole repository (testdata/README.md).
-const claudeNotice = "Claude Code runs in the repository and can read every file in it, the plan file as it is among them. " +
+const claudeNotice = "Claude Code runs in the repository and can read every file in it, the plan file as it is " +
+	"and files that git ignores, such as a .env, among them. " +
 	"Masking covers only the text that is sent. What Claude Code reads can go to Anthropic."
 
 // claudeReviewer asks the installed Claude Code, with the user's login. What

@@ -162,8 +162,8 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included; outside it only the system folders and Codex's own program. clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
-| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included | `claude-opus-5-6` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included; outside it only the system folders and Codex's own program. clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
+| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
 | `anthropic` | Anthropic | `ANTHROPIC_API_KEY`, or the stored key `anthropic` | Only the text that is sent | `claude-opus-5-6` |
@@ -198,9 +198,10 @@ For `gemini` the notice is about Google's terms:
 - Masking finds credentials, **not business secrets**. A customer's name or an
   unannounced product is sent as it stands, unless it is in a private span or
   one of your patterns matches it.
-- An opening private tag without its closing tag takes the rest of its line
-  with it, also in a plan that only names the tag. The dry run shows what is
-  left.
+- Private tags must pair up. A plan or a focus with a span that is never
+  closed, a span inside another, or a closing tag alone is not sent: the
+  command stops and names the line. That also happens to a plan that only
+  names the opening tag, so write the tag in another way there.
 - These rules always apply to a review, whatever `redactAtCapture` says. When
   one of your patterns is invalid, or the config file can not be read, nothing
   is sent.

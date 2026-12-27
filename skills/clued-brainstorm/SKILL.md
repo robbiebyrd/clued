@@ -144,7 +144,7 @@ Run `plan review <id> --dry-run`, with the same `--focus` as the review if it ge
 
 - The size, and to which company each chosen reviewer sends the plan.
 - What was masked: name the rules in `masked`. Masking finds credentials, not business secrets.
-- When `private` is among them: an opening private tag without its closing tag removes the rest of its line, also when the plan only names the tag. The `prompt` of the dry run shows what is left.
+- When the command stops because the private tags do not pair up: nothing was sent. Say which line it names, and fix the plan with the user (close the span, or write the tag in another way where the plan only names it) before another try.
 - For a reviewer of kind `cli`: it runs in the repository and can read its files, the unmasked plan file included, so masking covers only the text that is sent. Outside the repository it is kept from the user's files, which the `notice` describes.
 - For a reviewer of kind `api`: it gets only that text.
 - The reviewer's `notice`, when it has one, before its first use.

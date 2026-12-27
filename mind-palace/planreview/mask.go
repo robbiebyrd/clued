@@ -43,11 +43,18 @@ type Prompt struct {
 // same input and patterns. It contacts nobody. The whole text is masked with
 // the built-in rules, the <private> spans and patterns, the user's
 // redactPatterns. An invalid pattern is an error: what it was meant to hide
-// would be sent.
+// would be sent. So are private tags that do not pair up.
 func BuildPrompt(in Input, patterns []string) (Prompt, error) {
 	redactor, errs := redact.New(patterns)
 	if len(errs) > 0 {
 		return Prompt{}, fmt.Errorf("nothing was sent, because a masking pattern is invalid: %w", errors.Join(errs...))
+	}
+	for _, part := range []struct{ name, text string }{{"the focus", in.Focus}, {"the plan", in.Content}} {
+		if problem := privateProblem(part.text); problem != "" {
+			return Prompt{}, fmt.Errorf("nothing was sent, because the private tags of %s do not pair up: %s "+
+				"(lines counted without the front matter). Close the span, or write the tag in another way where the text only names it",
+				part.name, problem)
+		}
 	}
 	// A <private> tag left open in the focus would run on to a closing tag in
 	// the plan and take the markers with it, so the focus is masked alone first.
@@ -94,6 +101,40 @@ const (
 	// answer, in bytes without spaces: less would mask common words.
 	minPrivate = 6
 )
+
+// privateProblem says what is wrong with the private tags of text: a span
+// opened inside another, one that is never closed, or a closing tag alone.
+// session/redact masks a span to its first closing tag, and one without a
+// closing tag to the end of its line, so the rest of such a span would be
+// sent. The answer quotes no text, only lines.
+func privateProblem(text string) string {
+	line, opened := 1, 0 // opened is the line of the open span, 0 without one
+	for i := 0; i < len(text); {
+		switch rest := text[i:]; {
+		case strings.HasPrefix(rest, openPrivate):
+			if opened > 0 {
+				return fmt.Sprintf("line %d opens a span inside the one that line %d opened", line, opened)
+			}
+			opened = line
+			i += len(openPrivate)
+		case strings.HasPrefix(rest, closePrivate):
+			if opened == 0 {
+				return fmt.Sprintf("line %d closes a span that nothing opened", line)
+			}
+			opened = 0
+			i += len(closePrivate)
+		default:
+			if text[i] == '\n' {
+				line++
+			}
+			i++
+		}
+	}
+	if opened > 0 {
+		return fmt.Sprintf("the span that line %d opens is never closed", opened)
+	}
+	return ""
+}
 
 // privateTexts returns what the private spans of s hold, read as
 // session/redact masks them: up to the closing tag, and to the end of the
@@ -218,15 +259,16 @@ func (p Prompt) maskAnswerText(s string) string {
 		case written == s:
 			return shown
 		}
-		// The rules also found something in the text as it is written. If
-		// that text is still JSON, it must come to the same; if a mask took
-		// a part of the JSON itself, it goes on as other text.
+		// The rules also found something in the text as it is written. It
+		// must come to the same as the decoded values did. When it does not,
+		// or when a mask took a part of the JSON itself, neither way is sure
+		// to have all that the other found.
 		if again, ok := decodeJSON(written); ok {
 			if other, ok := p.maskJSON(again); ok && other == shown {
 				return shown
 			}
-			return privateMask
 		}
+		return privateMask
 	}
 	decoded := unescapeJSON(s)
 	if decoded == s {

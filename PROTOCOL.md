@@ -4703,7 +4703,10 @@ whose status is still open; write `mind-palace plan review`.
 
 `plan review` sends a design (type `dsgn` or `drft`; any other is
 `BadRequest`) to the named reviewers at the same time, masked with the
-built-in rules, the `<private>` spans and `redactPatterns`. `--reviewer`
+built-in rules, the `<private>` spans and `redactPatterns`. Nothing is sent,
+and the error is `BadRequest`, when a pattern is invalid or when the private
+tags of the plan or of the focus do not pair up (a span never closed, one
+inside another, a closing tag alone); the message names the line. `--reviewer`
 takes a name that `plan reviewers` lists (`codex`, `claude`, `openai`,
 `gemini`, `anthropic`; `gemini-cli` and `antigravity` are names kept for
 reviewers that are not built yet), with an optional model that

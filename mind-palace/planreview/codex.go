@@ -33,7 +33,8 @@ func (codexReviewer) Company() string { return CompanyOpenAI }
 
 // codexNotice is what the user is told before Codex reviews: what its
 // commands can read (testdata/README.md).
-const codexNotice = "Codex runs in the repository and can read every file in it, the plan file as it is among them. " +
+const codexNotice = "Codex runs in the repository and can read every file in it, the plan file as it is " +
+	"and files that git ignores, such as a .env, among them. " +
 	"Masking covers only the text that is sent. What Codex reads can go to OpenAI. " +
 	"clued checks before each review that Codex's commands see no file of yours outside the repository, " +
 	"and does not start Codex when that does not hold."
