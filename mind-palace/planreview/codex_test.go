@@ -37,16 +37,12 @@ func TestCodexGoodAnswer(t *testing.T) {
 		}
 		args[i+1] = "<file>"
 	}
-	program, err := filepath.EvalSymlinks(filepath.Join(dir, NameCodex))
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []string{
 		"exec", "-", "--ephemeral", "--ignore-user-config",
 		"--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
 		"-c", `approval_policy="never"`, "-c", `shell_environment_policy.inherit="core"`,
 		"-c", `default_permissions="clued-review"`,
-		"-c", `permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read",` + tomlString(filepath.Dir(program)) + `="read"}`,
+		"-c", `permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read"}`,
 		"-c", `permissions.clued-review.network={enabled=false}`,
 		"--skip-git-repo-check", "--model", "configured", "--json",
 		"--output-schema", "<file>", "-o", "<file>",
@@ -58,6 +54,28 @@ func TestCodexGoodAnswer(t *testing.T) {
 	// mode reads every file (testdata/README.md).
 	if slices.Contains(args, "--sandbox") || slices.Contains(args, "-s") {
 		t.Errorf("--sandbox is passed: %q", args)
+	}
+	// Before the review, the profile was tried on a file in a folder and on
+	// one beside it, with the settings of the review.
+	var probes [][]string
+	for _, c := range calls(t, dir) {
+		if len(c.Args) > 0 && c.Args[0] == "sandbox" {
+			probes = append(probes, c.Args)
+		}
+	}
+	if len(probes) != 2 {
+		t.Fatalf("%d probes: %q", len(probes), probes)
+	}
+	for _, probe := range probes {
+		head := []string{
+			"sandbox", "-P", "clued-review",
+			"-c", `permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read"}`,
+			"-c", `permissions.clued-review.network={enabled=false}`,
+			"-C",
+		}
+		if len(probe) < len(head)+3 || !slices.Equal(probe[:len(head)], head) || probe[len(head)+1] != "--" {
+			t.Errorf("probe %q", probe)
+		}
 	}
 	if call.Schema != string(Schema()) {
 		t.Errorf("schema = %q", call.Schema)
@@ -192,15 +210,15 @@ func TestCodexFailsClosedWhenTheLoginIsUnknown(t *testing.T) {
 	}
 }
 
-func TestCodexFolder(t *testing.T) {
+func TestCodexFolders(t *testing.T) {
 	root := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
-	write := func(parts ...string) string {
+	write := func(content string, parts ...string) string {
 		t.Helper()
 		path := filepath.Join(append([]string{root}, parts...)...)
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, nil, 0o700)); err != nil {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o700)); err != nil {
 			t.Fatal(err)
 		}
 		return path
@@ -210,51 +228,84 @@ func TestCodexFolder(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 
 	// The package as Codex installs itself: rg and bwrap are beside bin/.
-	packaged := write("pkg", "bin", "codex")
-	write("pkg", "codex-package.json")
-	// A folder of programs.
-	plain := write("tools", "bin", "codex")
-	// A link, as an installer leaves it on PATH.
-	link := filepath.Join(root, "link")
-	if err := os.Symlink(packaged, link); err != nil && runtime.GOOS != "windows" {
-		t.Fatal(err)
-	}
-	// Folders that hold more than programs.
-	inHome := write("home", "codex")
-	withLogin := write("state", "codex")
-	write("state", "auth.json")
-	inCodexHome := write("home", ".codex", "codex")
+	packaged := write("", "pkg", "bin", "codex")
+	write("{}", "pkg", "codex-package.json")
+	// From npm: a launcher, and the same package in a folder beside it.
+	launcher := write("", "npm", "node_modules", "@openai", "codex", "bin", "codex.js")
+	write(`{"name": "@openai/codex"}`, "npm", "node_modules", "@openai", "codex", "package.json")
+	write("{}", "npm", "node_modules", "@openai", "codex-linux-x64", "vendor", "a-triple", "codex-package.json")
+	// Another package with a program of that name.
+	other := write("", "other", "node_modules", "@else", "codex", "bin", "codex.js")
+	write(`{"name": "@else/codex"}`, "other", "node_modules", "@else", "codex", "package.json")
+	write("{}", "other", "node_modules", "@else", "codex-linux-x64", "vendor", "a-triple", "codex-package.json")
+	// A folder of programs: nothing says that it holds Codex alone.
+	plain := write("", "tools", "bin", "codex")
+	// Packages in folders that hold more than Codex.
+	withLogin := write("", "state", "bin", "codex")
+	write("{}", "state", "codex-package.json")
+	write("{}", "state", "auth.json")
+	asHome := write("", "home", "bin", "codex")
+	write("{}", "home", "codex-package.json")
+	asCodexHome := write("", "home", ".codex", "bin", "codex")
+	write("{}", "home", ".codex", "codex-package.json")
 
-	for _, tc := range []struct{ name, program, want string }{
-		{"the package", packaged, filepath.Join(root, "pkg")},
-		{"a folder of programs", plain, filepath.Join(root, "tools", "bin")},
-		{"the home folder", inHome, ""},
-		{"a folder with a login in it", withLogin, ""},
-		{"Codex's own folder", inCodexHome, ""},
-		{"a folder that the home folder is in", write("codex"), ""},
-		{"no program", filepath.Join(root, "missing", "codex"), ""},
+	for _, tc := range []struct {
+		name, program string
+		want          []string
+	}{
+		{"the package", packaged, []string{filepath.Join(root, "pkg")}},
+		{"from npm", launcher, []string{filepath.Join(root, "npm", "node_modules", "@openai", "codex-linux-x64", "vendor", "a-triple")}},
+		{"another package of that name", other, nil},
+		{"a folder of programs", plain, nil},
+		{"a package with a login in it", withLogin, nil},
+		{"the home folder", asHome, nil},
+		{"Codex's own folder", asCodexHome, nil},
+		{"no program", filepath.Join(root, "missing", "codex"), nil},
 	} {
-		if got := codexFolder(tc.program); got != tc.want {
+		if got := codexFolders(tc.program); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if runtime.GOOS != "windows" {
-		if got, want := codexFolder(link), filepath.Join(root, "pkg"); got != want {
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(packaged, link); err == nil {
+		if got, want := codexFolders(link), []string{filepath.Join(root, "pkg")}; !slices.Equal(got, want) {
 			t.Errorf("a link: %q, want %q", got, want)
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+}
+
+// A Codex that does not know the profile would read every file of the
+// user's, so the review does not start unless the profile was seen to hold.
+func TestCodexIsNotStartedWhenItsReadsAreNotConfined(t *testing.T) {
+	for _, sandbox := range []string{"open", "broken", "none"} {
+		dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Sandbox: sandbox, Review: goodAnswer(t, NameCodex)})
+		_, err := codexReviewer{}.Review(t.Context(), request(t))
+		if err == nil || !strings.Contains(err.Error(), "repository") {
+			t.Errorf("%s: err = %v", sandbox, err)
+		}
+		for _, c := range calls(t, dir) {
+			if len(c.Args) > 0 && c.Args[0] == "exec" {
+				t.Errorf("%s: Codex was started: %q", sandbox, c.Args)
+			}
 		}
 	}
 }
 
 func TestCodexPermissions(t *testing.T) {
-	for _, tc := range []struct{ folder, want string }{
-		{"", `{":minimal"="read",":workspace_roots"="read"}`},
-		{"/opt/codex", `{":minimal"="read",":workspace_roots"="read","/opt/codex"="read"}`},
-		{`C:\Program Files\codex "x"`, `{":minimal"="read",":workspace_roots"="read","C:\\Program Files\\codex \"x\""="read"}`},
+	for _, tc := range []struct {
+		folders []string
+		want    string
+	}{
+		{nil, `{":minimal"="read",":workspace_roots"="read"}`},
+		{[]string{"/opt/codex", "/opt/other"}, `{":minimal"="read",":workspace_roots"="read","/opt/codex"="read","/opt/other"="read"}`},
+		{[]string{`C:\Program Files\codex "x"`}, `{":minimal"="read",":workspace_roots"="read","C:\\Program Files\\codex \"x\""="read"}`},
 		// TOML has no escape that Go and Codex are sure to agree on here.
-		{"/opt/co\ndex", `{":minimal"="read",":workspace_roots"="read"}`},
+		{[]string{"/opt/co\ndex"}, `{":minimal"="read",":workspace_roots"="read"}`},
 	} {
-		if got := codexFilesystem(tc.folder); got != tc.want {
-			t.Errorf("%q: %s, want %s", tc.folder, got, tc.want)
+		if got := codexFilesystem(tc.folders); got != tc.want {
+			t.Errorf("%q: %s, want %s", tc.folders, got, tc.want)
 		}
 	}
 }
@@ -262,7 +313,7 @@ func TestCodexPermissions(t *testing.T) {
 func TestCodexNoticeSaysWhatItCanRead(t *testing.T) {
 	fakeCLI(t, NameCodex, fakeConfig{SignedIn: true})
 	notice := codexReviewer{}.Check(t.Context()).Notice
-	for _, want := range []string{"every file in it", "plan file", "OpenAI", "outside"} {
+	for _, want := range []string{"every file in it", "plan file", "OpenAI", "outside", "before each review"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("no %q in %q", want, notice)
 		}

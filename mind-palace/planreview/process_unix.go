@@ -24,3 +24,6 @@ func endGroup(cmd *exec.Cmd) error {
 // endLeftBehind ends what a CLI that has ended left in its process group. The
 // group's id stays taken for as long as the group has a process.
 func endLeftBehind(cmd *exec.Cmd) { _ = endGroup(cmd) }
+
+// readFile is a command that prints the file named after it.
+var readFile = []string{"/bin/cat"}

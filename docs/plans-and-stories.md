@@ -162,7 +162,7 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included; outside it only the system folders and Codex's own program (seen with Codex 0.179.0 on Linux) | `gpt-6.3-astra` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included; outside it only the system folders and Codex's own program. clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
 | `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included | `claude-opus-5-6` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
@@ -206,7 +206,8 @@ For `gemini` the notice is about Google's terms:
   is sent.
 - What a reviewer answers is masked before it is printed, with the same rules
   and against what the plan's private spans hold, since a reviewer that reads
-  files can quote a secret or a private span.
+  files can quote a secret or a private span. This finds a quote as it
+  stands, not a part of a private line or a secret written in another form.
 
 ### API keys
 

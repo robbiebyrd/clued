@@ -32,3 +32,6 @@ func endGroup(cmd *exec.Cmd) error {
 // endLeftBehind does nothing: once the CLI has ended, its tree can no longer
 // be followed.
 func endLeftBehind(*exec.Cmd) {}
+
+// readFile is a command that prints the file named after it.
+var readFile = []string{"cmd.exe", "/d", "/c", "type"}

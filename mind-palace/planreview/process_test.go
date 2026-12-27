@@ -46,7 +46,11 @@ type fakeConfig struct {
 	Status string
 	// StatusSpew is how many bytes more the login check prints.
 	StatusSpew int
-	Review     fakeAnswer
+	// Sandbox is what `codex sandbox` does with a file: nothing set reads it
+	// only in the folder given with -C, "open" reads every file, "broken"
+	// runs no command, and "none" does not know the command.
+	Sandbox string
+	Review  fakeAnswer
 }
 
 // fakeCall is what the fake CLI received; a line of calls.jsonl.
@@ -112,6 +116,11 @@ func fakeMain(name string) int {
 		return 1
 	}
 
+	if len(call.Args) > 0 && call.Args[0] == "sandbox" {
+		record()
+		return fakeSandbox(cfg.Sandbox, call.Args)
+	}
+
 	stdin, _ := io.ReadAll(os.Stdin)
 	call.Stdin = string(stdin)
 	if i := slices.Index(call.Args, "--output-schema"); i >= 0 {
@@ -144,6 +153,33 @@ func fakeMain(name string) int {
 		time.Sleep(time.Minute)
 	}
 	return cfg.Review.Code
+}
+
+// fakeSandbox reads the file that the last argument names, as the command
+// would that `codex sandbox` runs under a permission profile.
+func fakeSandbox(mode string, args []string) int {
+	file := args[len(args)-1]
+	folder := ""
+	if i := slices.Index(args, "-C"); i >= 0 {
+		folder = args[i+1]
+	}
+	switch {
+	case mode == "none":
+		fmt.Fprintln(os.Stderr, "error: unrecognized subcommand 'sandbox'")
+		return 2
+	case mode == "broken":
+		fmt.Fprintln(os.Stderr, "bwrap: execvp codex: No such file or directory")
+		return 1
+	case mode != "open" && filepath.Dir(file) != folder:
+		fmt.Fprintln(os.Stderr, "cat: No such file or directory")
+		return 1
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		panic(err)
+	}
+	os.Stdout.Write(raw)
+	return 0
 }
 
 func orElse(s, other string) string {

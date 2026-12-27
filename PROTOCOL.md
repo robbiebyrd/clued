@@ -4768,7 +4768,9 @@ without the variables of the environment that look like a secret by name or
 by value, apart from its own provider's key when it has no login; the
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
 nothing outside the repository but the system folders and Codex's own
-program (a permission profile, seen to hold with Codex 0.179.0 on Linux).
+package. That is a permission profile, which `plan review` tries with
+`codex sandbox` before each review: when a file beside a temporary folder
+can be read, or none in it, Codex is not started and its review is `failed`.
 `state` is `ready`,
 `not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
 user before the first use), `key_source` (the provider's variable or

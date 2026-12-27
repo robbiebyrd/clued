@@ -808,6 +808,15 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 		}
 	})
 
+	t.Run("a private span over a name and its value in a JSON answer", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>\"price\": \"4 bn of it\"</private>\n"
+		r := ask(t, in, Options{}, invalid(`{"verdict":"perhaps", "price": "4 bn of it"}`))
+		if strings.Contains(r.Answer, "4 bn") || r.Answer == "" {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+
 	t.Run("an answer without anything to mask stays as it is", func(t *testing.T) {
 		const text = "I can not answer in <JSON> & \\n more."
 		if r := ask(t, input, Options{}, invalid(text)); r.Answer != text {

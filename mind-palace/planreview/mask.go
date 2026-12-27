@@ -203,19 +203,31 @@ func (p Prompt) maskAnswer(s string) string {
 // JSON is written out again from its decoded values, each string masked as it
 // reads. Other text is masked as it is written and as it reads with its
 // escapes decoded, and there are two ways to the second: mask and decode, or
-// decode and mask. Where they differ, one form cut or hid a match of the
+// decode and mask. Where two ways differ, one form cut or hid a match of the
 // other, and nothing of the text is shown.
+//
+// This finds what a reviewer quotes as it stands. It does not find a part of
+// a private line, or a secret that a reviewer writes in another form.
 func (p Prompt) maskAnswerText(s string) string {
+	written := p.maskAnswer(s)
 	if value, ok := decodeJSON(s); ok {
-		var out bytes.Buffer
-		encoder := json.NewEncoder(&out)
-		encoder.SetEscapeHTML(false)
-		if encoder.Encode(p.maskValue(value)) != nil {
+		shown, ok := p.maskJSON(value)
+		switch {
+		case !ok:
+			return privateMask
+		case written == s:
+			return shown
+		}
+		// The rules also found something in the text as it is written. If
+		// that text is still JSON, it must come to the same; if a mask took
+		// a part of the JSON itself, it goes on as other text.
+		if again, ok := decodeJSON(written); ok {
+			if other, ok := p.maskJSON(again); ok && other == shown {
+				return shown
+			}
 			return privateMask
 		}
-		return p.maskAnswer(strings.TrimSuffix(out.String(), "\n"))
 	}
-	written := p.maskAnswer(s)
 	decoded := unescapeJSON(s)
 	if decoded == s {
 		return written
@@ -228,6 +240,18 @@ func (p Prompt) maskAnswerText(s string) string {
 		return written // decoding brought nothing to light
 	}
 	return writtenFirst
+}
+
+// maskJSON writes a decoded JSON value out with its strings masked, and
+// masks what it wrote once more as text.
+func (p Prompt) maskJSON(value any) (string, bool) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(p.maskValue(value)) != nil {
+		return "", false
+	}
+	return p.maskAnswer(strings.TrimSuffix(out.String(), "\n")), true
 }
 
 // decodeJSON decodes s when it is one JSON value and nothing else. A number

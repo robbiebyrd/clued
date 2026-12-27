@@ -28,7 +28,8 @@ Durations are single runs.
   the repository. Outside it, `claude --restricted` refuses, and Codex sees
   only the system folders and its own program, but only under a permission
   profile and without `--sandbox`: `--sandbox read-only` reads every file the
-  user can read, and wins over the profile.
+  user can read, and wins over the profile. The adapter tries the profile
+  before each review and does not start Codex when it does not hold.
 
 ## The schema that worked
 
@@ -311,22 +312,37 @@ Tried on 2026-12-27 with Codex 0.179.0 on Linux, where the sandbox is
 
 - Codex starts itself again inside the sandbox. Without read access to its
   own program every command fails (`bwrap: execvp <path of codex>: No such
-  file or directory`), and the model can then judge the prompt alone. The
-  adapter therefore names one more folder: the package that Codex installs
-  itself as (`bin/codex` beside `codex-package.json`, with `rg` in
-  `codex-path/`), or else the folder of the resolved program. It names none
-  when that folder is one the home folder is in, `CODEX_HOME`, or holds an
-  `auth.json`.
+  file or directory`, exit 1). The adapter therefore names one more folder,
+  and only one that is Codex's package: `codex-package.json` with the
+  program in `bin/`, `rg` in `codex-path/` and `bwrap` in
+  `codex-resources/`. Two installations were seen:
+
+  | Installed | Program on `PATH` resolves to | The package |
+  |---|---|---|
+  | By Codex itself | `~/.codex/packages/standalone/releases/<version>-<target>/bin/codex` | the folder above `bin/` |
+  | `npm install @openai/codex@0.179.0` (into a scratch folder) | `node_modules/@openai/codex/bin/codex.js`, a launcher; its `package.json` names `@openai/codex` | `node_modules/@openai/codex-linux-x64/vendor/<target>/`, beside the launcher's package |
+
+  A package is not named when the home folder is in it, when it is
+  `CODEX_HOME`, or when it holds an `auth.json`.
+- **The try before each review.** `codex sandbox -P clued-review -c <the two
+  profile settings> -C <folder> -- /bin/cat <file>` runs twice in a temporary
+  folder, without a model: a file in `<folder>` must be printed and one
+  beside it must not. Seen with both installations: it holds with the
+  package named, fails without it (no command runs), and fails with
+  `":root"="read"` (the file beside the folder is printed). A profile name
+  that the settings do not define gives `Error: default_permissions requires
+  a [permissions] table`, exit 1. The two runs took 0.6 s together.
 - A folder in the list that does not exist is accepted.
 - In a git worktree the commands can not read the main repository's `.git`,
   so `git` fails there; reading files works.
 - A real review of design 0043-r7l with this command took 20 s and gave a
   valid answer.
-- Not observed: macOS and Windows; an installation through npm or Homebrew,
-  where the program on `PATH` is a launcher and the native program is in
-  another folder (the commands would fail, as above); a version of Codex
-  that does not know `default_permissions`, which would fall back to its
-  default sandbox and read every file. Record again when the version moves.
+- Not observed: macOS and Windows (there the try runs `cmd.exe /d /c type`);
+  an installation through Homebrew or another package manager; a version of
+  Codex that does not know `default_permissions`, which would fall back to
+  its default sandbox and read every file. In each of them the try decides:
+  when it does not hold, Codex is not started. Record again when the
+  version moves.
 
 ## The open questions of plan 0069-8a8, section 1.1
 
