@@ -3,12 +3,13 @@ id: 0338-hpo
 title: Claude Code's task notifications are stored and embedded as prompts the user wrote
 purpose: Stop the harness's background-task notifications from counting as the user's prompts, so they are not embedded, summarised or shown as conversation.
 type: bugs
-status: in_progress
+status: complete
 priority: "2"
 effort: S
 created: "2026-12-27T21:01:42.444Z"
-updated: "2026-12-27T21:20:17.672Z"
+updated: "2026-12-27T21:45:34.728Z"
 started: "2026-12-27T21:08:44.818Z"
+completed: "2026-12-27T21:45:34.728Z"
 tags:
   - session-capture
   - claude-code
@@ -87,3 +88,7 @@ Run the audit program (the enricher's own `EmbedText` over an export of the acco
 ### 2026-12-27T21:02:00.000Z - Raised from the embedding audit of 2026-12-27 (session 089e1e84-a5b2-404f-bae4-49ae15abeeb6): 2,200 of 11,238 embeddable lines, 43% of the bytes, are task notifications; the audit program is in that session's scratchpad and reads an export of `transcript_lines` with `enrichers.EmbedText`.
 
 ### 2026-12-27T21:12:13.151Z - Fix on branch fix/task-notifications-injected (worktree ~/clued-wt-0338): `harnessTurn` in claudecode.go marks a user line injected when promptSource is system, turnOrigin is task_notification or origin.kind is task-notification; three fixture lines in testdata/extra.jsonl (two notifications, one typed prompt with an origin) and TestATaskNotificationIsInjectedAndAHumanPromptIsNot, watched failing first; goldens accepted (user.txt gains the three records); PROTOCOL.md embedding passage and docs/session-capture.md enricher row name the rule. Step 4 measured with the audit program over the 2026-12-26 export: EmbedText now selects 9,015 lines and 5.5 MB (was 11,238 and 10.0 MB), no task-notification text remains, exact duplicates fall from 876 to 420 lines (3.6% to 2.6% of bytes), prompts with promptSource typed/queued/sdk still selected. Lines already embedded on clued.cloud keep their vectors until re-indexed.
+
+### 2026-12-27T21:31:24.104Z - PR robbiebyrd/clued#200 merged at 21:29Z (19 checks green after one rerun of a daemon-test timing flake unrelated to the change). Follow-ups: clued-cloud re-pin to the merged main so the server stops embedding task notifications, then clear enrichments.embedding on lines whose promptSource is system or origin.kind is task-notification, after the new server is live (earlier, the old adapter would re-embed them).
+
+### 2026-12-27T21:45:33.114Z - clued-cloud PR #60 pins the merged clued main; released as v0.2.40 and rolled out at 21:44Z (startup line hosted=true semantic=true embed_rpm=0, no errors). Then the embeddings already written on task-notification lines were cleared: 579 lines (463 when counted at 21:33Z; the old server kept embedding them until the rollout) had enrichments.embedding unset, none left, compaction summaries untouched. The new adapter does not select them, so nothing re-embeds them.
