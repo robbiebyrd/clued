@@ -98,6 +98,7 @@ are CLI subcommands (`mind-palace plan|story set-due-date|add-tag|…`).
 | `clued-context` | Answers a question about the working tree, git state, open pull requests, project config files, toolchain or what clued captured, through the context collector rather than ad-hoc shell commands | you |
 | `clued-remember` | Writes the handoff note for the next session on this project: what was done, what is half-done, what to do next | you or the user |
 | `clued-link` | Asks the user which tickets, pull requests, documents and designs the session is about, and links them to it | you or the user |
+| `clued-brainstorm` | Interviews the user from an idea to a complete design and saves it as a plan of type `dsgn` | you or the user |
 | `plan-storage` | Routes a design (a plan of type `dsgn`) or an implementation plan through the `mind-palace` tools instead of files under `docs/superpowers/` | you, whenever you write or read a plan |
 | `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only), offers the block in `AGENTS.md` or `CLAUDE.md` | the user only |
 | `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, takes the block out of `AGENTS.md` or `CLAUDE.md`, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
