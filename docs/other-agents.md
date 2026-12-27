@@ -195,10 +195,11 @@ standard input and output.
 
 clued's slash commands are also [Agent Skills](https://agentskills.io): the
 folders under [`skills/`](../skills) (`clued-setup`, `clued-uninstall`,
-`clued-prime`, `clued-remember`, `clued-link`, `plan-storage`, and `clued-context`), each
-with a `SKILL.md`. An agent that supports Agent Skills picks them up when each
-folder is copied or symlinked into one of its skills locations (or when the
-agent is pointed at the `skills/` folder, where it has a setting for that).
+`clued-prime`, `clued-remember`, `clued-link`, `clued-brainstorm`,
+`plan-storage`, and `clued-context`), each with a `SKILL.md`. An agent that
+supports Agent Skills picks them up when each folder is copied or symlinked
+into one of its skills locations (or when the agent is pointed at the
+`skills/` folder, where it has a setting for that).
 Skill locations, read 2026-12-21:
 
 | Agent | Skill folders it reads |

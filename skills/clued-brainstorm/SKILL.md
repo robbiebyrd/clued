@@ -27,7 +27,7 @@ Read before you ask. $ARGUMENTS holds the idea or the id of a draft; with neithe
 1. `render_context` with `{"template": "work"}`: the branch, active stories and plans, linked tickets, the newest note.
 2. `plan_list` and `story_list`: titles that overlap with the idea. `plan_list` with `{"type": "drft"}` finds drafts. Read the closest one or two with `plan_get`.
 3. `search_memory` with `{"pattern": "word1|word2", "project": "github.com/owner/repo"}`, then `search_transcripts` with `{"query": "word1 word2", "git_origin": "owner/repo"}`. Leave private notes out: the plan is shared.
-4. `session_links`: the tickets, pull requests and documents of this session. Open one only if you have a tool for it and it is about the idea.
+4. `session_links`: the tickets, pull requests and documents of this session. In Codex give it the `session_id` (from `find_sessions`), since Codex does not say which session calls. Open a linked item only if you have a tool for it and it is about the idea.
 5. The code the idea touches: `code_context` with `{"task": "…"}` when it is served, your usual file search otherwise.
 
 A lookup that fails or finds nothing is no reason to stop.
@@ -133,7 +133,8 @@ Run each as `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" <command>`. `--input` and `--
 | `plan_get`, `plan_getContent` | `plan get <id>`, `plan get <id> --content` |
 | `search_memory` | `session search-memory 'word1' --project github.com/owner/repo`, once for each word |
 | `search_transcripts` | `session search word1 word2 --git-origin owner/repo` |
-| `session_links` | `session links` |
+| `find_sessions` | `session find --agent codex --live-state working` |
+| `session_links` | `session links`, or `session links <session id>` in Codex |
 | `code_context` | none: search the files as you usually do |
 | `plan_getSchema`, `plan_getTemplate` | `plan schema`, `plan template get` |
 | `plan_create` | `plan create --input -` |

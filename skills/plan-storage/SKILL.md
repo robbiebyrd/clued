@@ -65,10 +65,13 @@ Dates are `YYYY-MM-DD`.
 
 ## Writing a design
 
-A design is a plan of type `dsgn`, not a file. When `superpowers:brainstorming`
-(or anything else) reaches the step that writes the design document, save
-it with `plan_create` instead of writing
-`docs/superpowers/specs/<date>-<topic>-design.md`:
+A design is a plan of type `dsgn`, not a file. To get from an idea to a
+design, use the `clued-brainstorm` skill: it interviews the user and saves the
+plan itself. The rules below are for a design that comes from elsewhere:
+another brainstorming skill that already leads the task, or a document that
+exists. When `superpowers:brainstorming` (or anything else) reaches the step
+that writes the design document, save it with `plan_create` instead of
+writing `docs/superpowers/specs/<date>-<topic>-design.md`:
 
 1. Fetch the layout with `plan_getTemplate` and the input shape with
    `plan_getSchema`. A `dsgn` plan fills `summary` and Part 1, `design`
