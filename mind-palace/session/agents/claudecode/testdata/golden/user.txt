@@ -22,3 +22,9 @@ empty-message-beside-summary
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"text beside an empty message"}}]}
 media-in-the-address
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"image"}}]}}]}
+task-notification
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"system","content":[{"type":"text","text":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"go test ./...\" completed (exit code 0)</summary>\n</task-notification>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"},"string_content":true}}}}]}
+task-notification-by-origin-alone
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"system","content":[{"type":"text","text":"<task-notification>\n<task-type>queued-remote-notifications</task-type>\n<status>pending</status>\n</task-notification>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"}}}}}]}
+prompt-typed-with-origin
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":"Is the build green?"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}

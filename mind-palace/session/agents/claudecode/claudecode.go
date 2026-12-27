@@ -124,6 +124,19 @@ func lineText(line session.Doc) string {
 	return strings.Join(texts, "\n")
 }
 
+// harnessTurn reports whether the harness wrote the line as a turn of the
+// user without marking it isMeta: the end of a background task, which Claude
+// Code writes as a user message with promptSource "system" and an origin of
+// kind "task-notification" (turnOrigin "task_notification"). A prompt the
+// user typed, queued or sent through the SDK has an origin of kind "human"
+// and another promptSource, and is none.
+func harnessTurn(line session.Doc) bool {
+	if value.Str(line, "promptSource") == "system" || value.Str(line, "turnOrigin") == "task_notification" {
+		return true
+	}
+	return value.Str(value.Object(line["origin"]), "kind") == "task-notification"
+}
+
 // readMessage reads a message: a step for the text and the calls between
 // two results, and an action for each result, in the order of the blocks. It
 // reports whether there was a result, the first of which has the line's
@@ -140,7 +153,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (
 	default:
 		r.Notes = append(r.Notes, "the role of the message is unknown")
 	}
-	meta := line["isMeta"] == true
+	meta := line["isMeta"] == true || harnessTurn(line)
 	summary := line["isCompactSummary"] == true && role == "user" && !meta
 	if meta || summary {
 		source, facts.Injected = record.SourceSystem, &record.Injected{Role: role}
