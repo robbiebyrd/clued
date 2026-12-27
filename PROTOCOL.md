@@ -2582,7 +2582,9 @@ pass in one call (`EnrichBatch`), with input type `document`. The meter,
 when given, is called once per account of the batch before anything is
 sent, with that account's number of lines; an error marks those lines
 `embedding_skipped` (`session.ErrSkip`), so `RequeueSkipped` puts them
-back later. An embedder failure is recorded as `embedding_failed`.
+back later. An embedder failure is recorded as `embedding_failed`, except
+a transient one (`session.ErrTransient`: Voyage's 429 and a transport
+error), which leaves the lines pending for the next pass.
 `Store.SearchVectors` ranks the account's lines with an embedding of the
 query's model and length by cosine similarity, at most 100: the in-memory
 store scans; MongoDB reads a cursor over the index `{account_id,
@@ -2594,7 +2596,12 @@ https://api.voyageai.com/v1/embeddings` with `input`, `model` (default
 (default 512), `output_dtype: "int8"` and `truncation: true`, the key as a
 bearer token. A 401 or 403 is the fixed `voyage.ErrUnauthorized` and a 429
 `voyage.ErrRateLimited`; another status reports only its code, so no
-error carries the key or the request's text.
+error carries the key or the request's text. `ErrRateLimited` and a
+transport error are transient (`session.ErrTransient`). With
+`RequestsPerMinute` set the embedder spaces its requests a minute divided
+by it apart, waiting within the context; after a 429 it holds the next
+request for the answer's `Retry-After` (seconds or an HTTP date), or one
+interval, or 20 seconds when unpaced.
 
 #### 6.1.7 The code tools
 

@@ -621,3 +621,59 @@ func TestEnrichBatchPolicyRefusalSkipsBeforeTheBatch(t *testing.T) {
 		t.Fatalf("batch saw %v", seen)
 	}
 }
+
+func TestATransientErrorLeavesTheDocumentPendingAndRetriesItNextPass(t *testing.T) {
+	var calls atomic.Int32
+	// Each enricher refuses every document on its first call and enriches on
+	// the next, as a provider that was rate limited for a moment would.
+	single := echoEnricher("single", 0, matchAll)
+	single.Enrich = func(context.Context, session.Doc, session.Lookup) (any, error) {
+		if calls.Add(1) <= 2 {
+			return nil, fmt.Errorf("provider busy: %w", session.ErrTransient)
+		}
+		return session.Doc{"ok": true}, nil
+	}
+	batch := session.Enricher{Name: "batch", Collection: hookEvents, Enabled: true, Matches: matchAll,
+		EnrichBatch: func(_ context.Context, docs []session.Doc, _ session.Lookup) ([]any, []error) {
+			out, errs := make([]any, len(docs)), make([]error, len(docs))
+			first := calls.Add(1) == 1
+			for i := range docs {
+				if first {
+					errs[i] = session.Transient(errors.New("provider busy"))
+				} else {
+					out[i] = session.Doc{"ok": true}
+				}
+			}
+			return out, errs
+		},
+	}
+	for _, e := range []session.Enricher{single, batch} {
+		t.Run(e.Name, func(t *testing.T) {
+			calls.Store(0)
+			store := memsession.New()
+			seedEvents(t, store, "s1", "Bash", "Read")
+			var log bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&log, nil))
+			if err := Pass(context.Background(), store, []session.Enricher{e}, logger); err != nil {
+				t.Fatalf("a transient error must not be returned: %v", err)
+			}
+			for _, ev := range storedEvents(t, store, "s1") {
+				enr := ev.Map("enrichments")
+				if enr[e.Name] != nil || enr[e.Name+"_failed"] != nil || enr[e.Name+"_skipped"] != nil {
+					t.Fatalf("a transient error must leave nothing on the document: %v", enr)
+				}
+			}
+			if !strings.Contains(log.String(), "will retry") || strings.Contains(log.String(), "level=ERROR") {
+				t.Fatalf("log = %q, want a warning that says it will retry", log.String())
+			}
+			if err := Pass(context.Background(), store, []session.Enricher{e}, discardLogger()); err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range storedEvents(t, store, "s1") {
+				if ev.Map("enrichments").Map(e.Name)["ok"] != true {
+					t.Fatalf("not enriched on the next pass: %v", ev.Map("enrichments"))
+				}
+			}
+		})
+	}
+}
