@@ -280,6 +280,28 @@ func TestReviewerThatIsNotReadyIsNotContacted(t *testing.T) {
 	}
 }
 
+func TestUsageOfBothTriesIsAdded(t *testing.T) {
+	f := &fake{name: "a", review: func(_ context.Context, call int) (Answer, error) {
+		u := Usage{InputTokens: 1, CacheReadInputTokens: 20, CacheWriteInputTokens: 300, OutputTokens: 4000}
+		if call == 1 {
+			return Answer{Usage: u}, &InvalidAnswerError{Text: "Hm.", Problem: "not JSON"}
+		}
+		return Answer{Verdict: VerdictReady, Usage: u}, nil
+	}}
+	r := mustRun(t, []Reviewer{f}, input, Options{}).Reviews[0]
+	want := Usage{InputTokens: 2, CacheReadInputTokens: 40, CacheWriteInputTokens: 600, OutputTokens: 8000}
+	if r.Status != StatusOK || r.Usage != want {
+		t.Errorf("review = %+v, want usage %+v", r, want)
+	}
+	raw, _ := json.Marshal(r.Usage)
+	if string(raw) != `{"input_tokens":2,"cache_read_input_tokens":40,"cache_write_input_tokens":600,"output_tokens":8000}` {
+		t.Errorf("usage JSON = %s", raw)
+	}
+	if raw, _ := json.Marshal(Usage{InputTokens: 1, OutputTokens: 2}); string(raw) != `{"input_tokens":1,"output_tokens":2}` {
+		t.Errorf("usage without cache tokens = %s", raw)
+	}
+}
+
 func TestCostOfAReview(t *testing.T) {
 	var asked []string
 	cost := func(model string, u Usage) (float64, bool) {

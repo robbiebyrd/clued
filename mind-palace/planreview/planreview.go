@@ -232,8 +232,7 @@ func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration)
 	if errors.Is(err, ErrInvalidAnswer) && ctx.Err() == nil {
 		first := answer.Usage
 		answer, err = ask(ctx, r, req)
-		answer.Usage.InputTokens += first.InputTokens
-		answer.Usage.OutputTokens += first.OutputTokens
+		answer.Usage.add(first)
 	}
 	out := Review{
 		Reviewer:   r.Name(),

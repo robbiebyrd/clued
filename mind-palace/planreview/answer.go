@@ -44,9 +44,26 @@ type Finding struct {
 }
 
 // Usage counts the tokens of a review; zero when the provider does not say.
+// The three input counters do not overlap, as in Anthropic's usage: an
+// adapter whose provider counts cached tokens within the input (OpenAI)
+// takes them out of InputTokens.
 type Usage struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
+	// InputTokens are the input tokens that were neither read from a cache
+	// nor written to one.
+	InputTokens int64 `json:"input_tokens"`
+	// CacheReadInputTokens were read from the provider's prompt cache.
+	CacheReadInputTokens int64 `json:"cache_read_input_tokens,omitzero"`
+	// CacheWriteInputTokens were written to it.
+	CacheWriteInputTokens int64 `json:"cache_write_input_tokens,omitzero"`
+	OutputTokens          int64 `json:"output_tokens"`
+}
+
+// add adds the tokens of o.
+func (u *Usage) add(o Usage) {
+	u.InputTokens += o.InputTokens
+	u.CacheReadInputTokens += o.CacheReadInputTokens
+	u.CacheWriteInputTokens += o.CacheWriteInputTokens
+	u.OutputTokens += o.OutputTokens
 }
 
 // Answer is what a reviewer returns. ParseAnswer fills everything but Model
