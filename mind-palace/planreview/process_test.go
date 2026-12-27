@@ -44,7 +44,9 @@ type fakeConfig struct {
 	SignedIn bool
 	// Status replaces the output of the login check.
 	Status string
-	Review fakeAnswer
+	// StatusSpew is how many bytes more the login check prints.
+	StatusSpew int
+	Review     fakeAnswer
 }
 
 // fakeCall is what the fake CLI received; a line of calls.jsonl.
@@ -103,6 +105,7 @@ func fakeMain(name string) int {
 			signedIn = signedIn || hasKey
 			fmt.Print(orElse(cfg.Status, fmt.Sprintf(`{"loggedIn": %t, "email": "someone@example.com"}`, signedIn)))
 		}
+		fmt.Print(strings.Repeat("x", cfg.StatusSpew))
 		if signedIn {
 			return 0
 		}

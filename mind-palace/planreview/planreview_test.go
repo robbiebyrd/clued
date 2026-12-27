@@ -633,3 +633,51 @@ func TestWhatAReviewerAnswersIsMasked(t *testing.T) {
 		t.Errorf("%+v", f)
 	}
 }
+
+// A reviewer that reads the plan file sees its private spans, and what it
+// quotes of them must not come back in the clear: the answer is printed where
+// a session is captured.
+func TestPrivateTextIsMaskedInAnAnswer(t *testing.T) {
+	in := input
+	in.Content = "# Plan\n\nGoal.\n<private>the merger with Initech\nis planned for March</private>\nMore.\nAn open one: <private>codename Bluebird rises\nThe end.\n"
+	in.Focus = "Mind <private>our pricing floor</private> too."
+	quoting := func(context.Context, int) (Answer, error) {
+		return Answer{
+			Verdict: VerdictNeedsChanges,
+			Summary: "It hides the merger with Initech and our pricing floor.",
+			Findings: []Finding{{
+				Severity: SeverityMinor, Section: "Goal", Title: "A date", Problem: "It  is planned\tfor March, they say.",
+				Evidence: "the merger   with Initech\nis planned for March", Suggestion: "Say less about codename Bluebird rises.",
+			}},
+			Questions: []string{"Is the end near?"},
+		}, nil
+	}
+	res := mustRun(t, []Reviewer{&fake{name: "a", review: quoting}}, in, Options{})
+	raw, err := json.Marshal(res.Reviews)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"Initech", "March", "pricing floor", "Bluebird"} {
+		if strings.Contains(string(raw), private) {
+			t.Errorf("the review holds %q: %s", private, raw)
+		}
+	}
+	r := res.Reviews[0]
+	if !strings.Contains(r.Summary, "[PRIVATE]") || r.Questions[0] != "Is the end near?" {
+		t.Errorf("%+v", r)
+	}
+}
+
+// The text of an answer that is not in the format can be JSON, in which a
+// secret may be written with escapes that the rules do not see.
+func TestAnEscapedSecretInAnAnswerIsMasked(t *testing.T) {
+	escaped := `{"verdict":"perhaps","summary":"The key is sk\u002dabcdefghijklmnopqrstuvwxyz123456."}`
+	res := mustRun(t, []Reviewer{&fake{name: "a", review: failing(&InvalidAnswerError{Text: escaped, Problem: "the verdict is unknown"})}}, input, Options{})
+	var decoded map[string]string
+	if err := json.Unmarshal([]byte(res.Reviews[0].Answer), &decoded); err != nil {
+		t.Fatalf("%v: %s", err, res.Reviews[0].Answer)
+	}
+	if strings.Contains(decoded["summary"], secretKey) || !strings.Contains(decoded["summary"], "[REDACTED:") {
+		t.Errorf("summary = %q", decoded["summary"])
+	}
+}

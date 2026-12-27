@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // DefaultTimeout is how long a reviewer may take when Options does not say.
@@ -206,7 +204,7 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	wg.Wait()
 	for i := range res.Reviews {
 		r := &res.Reviews[i]
-		r.mask(prompt.redactor)
+		r.mask(prompt)
 		// One after the other: Cost need not be safe for concurrent use.
 		if opts.Cost != nil && r.Usage != (Usage{}) {
 			if usd, ok := opts.Cost(r.Model, r.Usage); ok {
@@ -217,13 +215,16 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	return res, nil
 }
 
-// mask masks what the reviewer wrote, with the rules that masked the prompt. A
-// reviewer that reads files can quote a secret, and its answer is printed and
-// may be saved in the plan.
-func (r *Review) mask(redactor *redact.Redactor) {
-	text := func(s *string) { *s, _ = redactor.String(*s) }
-	for _, s := range []*string{&r.Reason, &r.Summary, &r.Answer} {
+// mask masks what the reviewer wrote, as the prompt was masked. A reviewer
+// that reads files can quote a secret or a private span, and its answer is
+// printed and may be saved in the plan.
+func (r *Review) mask(p Prompt) {
+	text := func(s *string) { *s = p.maskAnswer(*s) }
+	for _, s := range []*string{&r.Reason, &r.Summary} {
 		text(s)
+	}
+	if r.Answer != "" {
+		r.Answer = p.maskAnswerText(r.Answer)
 	}
 	for i := range r.Findings {
 		f := &r.Findings[i]

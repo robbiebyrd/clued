@@ -4726,9 +4726,9 @@ not accepted, a rate limit, and a plan too large for the model); `timeout`;
 `refused` (by the model); or `invalid_answer` (twice not in the asked format;
 `answer` holds the text). Any status but `ok` has a `reason` and no `verdict`,
 `summary`, `findings` or `questions`. What a reviewer wrote (`summary`, the
-texts of `findings`, `questions`, `answer`) is masked with the rules that
-masked the plan before it is printed: a reviewer that reads files can quote a
-secret. `model` is left out when it is not
+texts of `findings`, `questions`, `answer`) is masked before it is printed,
+with the rules that masked the plan and against what the plan's private spans
+hold: a reviewer that reads files can quote a secret or a private span. `model` is left out when it is not
 known, `usage` when no tokens were reported, and `cost_usd`, an estimate in US
 dollars, when the model's price is not known. In `usage` the input, cache
 read and cache write counters do not overlap, and the two cache counters are

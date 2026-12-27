@@ -162,3 +162,19 @@ func TestCodexKeyIsRemovedWhenThereIsALogin(t *testing.T) {
 		}
 	}
 }
+
+// When the login can not be asked for, nothing says that the key is what the
+// user means to use: no review, and not ready.
+func TestCodexFailsClosedWhenTheLoginIsUnknown(t *testing.T) {
+	dir := fakeCLI(t, NameCodex, fakeConfig{StatusSpew: maxCLIOutput + 1, Review: goodAnswer(t, NameCodex)})
+	t.Setenv("CODEX_API_KEY", "a-key")
+	if a := (codexReviewer{}).Check(t.Context()); a.Ready() || a.State != StateNoLogin {
+		t.Errorf("check: %+v", a)
+	}
+	if _, err := (codexReviewer{}).Review(t.Context(), request(t)); err == nil {
+		t.Error("a review ran")
+	}
+	if args := lastCall(t, dir).Args; !slices.Equal(args, []string{"login", "status"}) {
+		t.Errorf("the last call was %q", args)
+	}
+}

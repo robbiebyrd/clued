@@ -50,10 +50,12 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 	}
 	signedIn, err := codexSignedIn(ctx)
 	switch {
+	case err != nil:
+		// Not ready even with a key: a login may exist, and then the key is
+		// not what the user means to use.
+		return Availability{State: StateNoLogin, Reason: "`codex login status` gave no answer", Fix: "codex login"}
 	case signedIn, os.Getenv(codexAPIKey) != "":
 		return Availability{State: StateReady, Notice: codexNotice}
-	case err != nil:
-		return Availability{State: StateNoLogin, Reason: "`codex login status` gave no answer", Fix: "codex login"}
 	}
 	return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
 }
@@ -61,6 +63,16 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {
 	model := r.settings.model(NameCodex, req.Model, codexDefaultModel)
 	failed := Answer{Model: model}
+	// With a login the key stays behind: it is one secret less in the hands of
+	// the reviewer, and the login is what the user means to use.
+	signedIn, err := codexSignedIn(ctx)
+	if err != nil {
+		return failed, err
+	}
+	var keep []string
+	if !signedIn {
+		keep = []string{codexAPIKey}
+	}
 	tmp, err := os.MkdirTemp("", "clued-review-") // mode 0700
 	if err != nil {
 		return failed, errors.New("no temporary folder could be made")
@@ -69,12 +81,6 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 	schema, last := filepath.Join(tmp, "schema.json"), filepath.Join(tmp, "answer.json")
 	if err := os.WriteFile(schema, req.Schema, 0o600); err != nil {
 		return failed, errors.New("the temporary folder can not be written")
-	}
-	// With a login the key stays behind: it is one secret less in the hands of
-	// the reviewer, and the login is what the user means to use.
-	var keep []string
-	if signedIn, _ := codexSignedIn(ctx); !signedIn {
-		keep = []string{codexAPIKey}
 	}
 	res, err := runCLI(ctx, NameCodex, req.Dir, childEnv(os.Environ(), keep...), req.Prompt,
 		"exec", "-",
