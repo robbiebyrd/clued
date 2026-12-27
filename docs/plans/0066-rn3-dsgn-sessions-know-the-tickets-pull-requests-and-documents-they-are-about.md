@@ -2,10 +2,11 @@
 id: 0066-rn3
 title: Sessions know the tickets, pull requests and documents they are about
 type: dsgn
-status: pending
+status: complete
 priority: "2"
 created: "2026-12-27T19:59:16.420Z"
-updated: "2026-12-27T19:59:16.420Z"
+updated: "2026-12-27T20:21:32.900Z"
+completed: "2026-12-27T20:21:32.900Z"
 tags:
   - capture
   - context
