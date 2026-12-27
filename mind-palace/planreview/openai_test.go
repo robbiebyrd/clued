@@ -75,6 +75,8 @@ type provider struct {
 	cutOff  string
 	// tooLong is the message or the code of a prompt over the context window.
 	tooLong string
+	// notice is what Check tells the user before the first use, if anything.
+	notice string
 }
 
 func quoted(s string) string {
@@ -105,7 +107,7 @@ var openAITest = provider{
 	tooLong: `{"error":{"message":"Your input exceeds the context window of this model.","type":"invalid_request_error","param":"input","code":"context_length_exceeded"}}`,
 }
 
-var apiProviders = []provider{openAITest, anthropicTest}
+var apiProviders = []provider{openAITest, geminiTest, anthropicTest}
 
 func eachProvider(t *testing.T, test func(t *testing.T, p provider)) {
 	for _, p := range apiProviders {
@@ -184,29 +186,44 @@ func TestAPIGoodAnswer(t *testing.T) {
 }
 
 // Cached tokens are counted apart from the input, whichever way the provider
-// counts them: OpenAI within its input_tokens, Anthropic beside them.
+// counts them: OpenAI and Google within their input tokens, Anthropic beside
+// them. Google counts no tokens written to the cache.
 func TestAPICachedTokens(t *testing.T) {
-	want := Usage{InputTokens: 20, CacheReadInputTokens: 90, CacheWriteInputTokens: 10, OutputTokens: 34}
 	for name, tc := range map[string]struct {
-		p     provider
-		usage string
+		p            provider
+		plain, usage string
+		want         Usage
 	}{
-		"openai":    {openAITest, `"usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":90,"cache_write_tokens":10},"output_tokens":34,`},
-		"anthropic": {anthropicTest, `"usage":{"input_tokens":20,"cache_creation_input_tokens":10,"cache_read_input_tokens":90,"output_tokens":34}`},
+		"openai": {
+			openAITest,
+			`"input_tokens":120,"output_tokens":34,`,
+			`"input_tokens":120,"input_tokens_details":{"cached_tokens":90,"cache_write_tokens":10},"output_tokens":34,`,
+			Usage{InputTokens: 20, CacheReadInputTokens: 90, CacheWriteInputTokens: 10, OutputTokens: 34},
+		},
+		"gemini": {
+			geminiTest,
+			`"total_cached_tokens":0,`,
+			`"total_cached_tokens":90,`,
+			Usage{InputTokens: 30, CacheReadInputTokens: 90, OutputTokens: 34},
+		},
+		"anthropic": {
+			anthropicTest,
+			`"input_tokens":120,"output_tokens":34}`,
+			`"input_tokens":20,"cache_creation_input_tokens":10,"cache_read_input_tokens":90,"output_tokens":34}`,
+			Usage{InputTokens: 20, CacheReadInputTokens: 90, CacheWriteInputTokens: 10, OutputTokens: 34},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			const plain = `"usage":{"input_tokens":120,"output_tokens":34`
 			body := tc.p.answer(validAnswer)
-			if strings.Count(body, plain) != 1 {
-				t.Fatalf("the good answer no longer holds %s", plain)
+			if strings.Count(body, tc.plain) != 1 {
+				t.Fatalf("the good answer no longer holds %s", tc.plain)
 			}
-			end := map[string]string{"openai": ",", "anthropic": "}"}[name]
-			a, err, _ := tc.p.ask(t, 200, strings.Replace(body, plain+end, tc.usage, 1))
+			a, err, _ := tc.p.ask(t, 200, strings.Replace(body, tc.plain, tc.usage, 1))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if a.Usage != want {
-				t.Errorf("usage %+v, want %+v", a.Usage, want)
+			if a.Usage != tc.want {
+				t.Errorf("usage %+v, want %+v", a.Usage, tc.want)
 			}
 		})
 	}
@@ -382,7 +399,7 @@ func TestAPIModelChoice(t *testing.T) {
 				t.Errorf("model %v, want %s", last.body["model"], tc[1])
 			}
 			// Another model may not take the effort of the default one.
-			if strings.Contains(last.raw, `"effort"`) {
+			if strings.Contains(last.raw, `"effort"`) || strings.Contains(last.raw, `"thinking_level"`) {
 				t.Errorf("%s is sent an effort", tc[1])
 			}
 		}
@@ -396,13 +413,13 @@ func TestAPICheck(t *testing.T) {
 		if r.Name() != p.name || r.Company() != p.company {
 			t.Errorf("%s of %s", r.Name(), r.Company())
 		}
-		if got := r.Check(t.Context()); got != (Availability{State: StateReady}) {
+		if got := r.Check(t.Context()); got != (Availability{State: StateReady, Notice: p.notice}) {
 			t.Errorf("with a key: %+v", got)
 		}
 		r = p.at(Settings{}, srv.URL)
 		got := r.Check(t.Context())
 		if got.State != StateNoKey || !strings.Contains(got.Reason, p.company) || !strings.Contains(got.Reason, p.env) ||
-			got.Fix != "mind-palace plan review-key set "+p.name {
+			got.Fix != "mind-palace plan review-key set "+p.name || got.Notice != p.notice {
 			t.Errorf("without a key: %+v", got)
 		}
 		if _, err := r.Review(t.Context(), apiRequest()); !errors.Is(err, ErrUnauthorized) {
@@ -471,6 +488,9 @@ func TestAPIAddresses(t *testing.T) {
 	if got := newOpenAI(Settings{}).base; got != "https://api.openai.com" {
 		t.Error(got)
 	}
+	if got := newGemini(Settings{}).base; got != "https://generativelanguage.googleapis.com" {
+		t.Error(got)
+	}
 	if got := newAnthropic(Settings{}).base; got != "https://api.anthropic.com" {
 		t.Error(got)
 	}
@@ -479,7 +499,7 @@ func TestAPIAddresses(t *testing.T) {
 		names = append(names, r.Name())
 	}
 	list := strings.Join(names, " ")
-	if !strings.Contains(list, NameOpenAI) || !strings.HasSuffix(list, NameAnthropic) {
+	if !strings.HasSuffix(list, NameOpenAI+" "+NameGemini+" "+NameAnthropic) {
 		t.Errorf("listed: %s", list)
 	}
 }

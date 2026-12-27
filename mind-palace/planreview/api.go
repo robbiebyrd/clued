@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ import (
 
 const (
 	// apiMaxOutputTokens leaves room for the reasoning, which counts too, and a
-	// long list of findings. Every current model of both providers accepts it.
+	// long list of findings. The default models of all providers accept it.
 	apiMaxOutputTokens = 64_000
 	// apiMaxResponse caps what is read of a response, in bytes.
 	apiMaxResponse = 4 << 20
@@ -60,15 +61,48 @@ func parseSpent(text string, spent Answer) (Answer, error) {
 	return a, err
 }
 
-// apiError is the error object of both providers.
+// apiError is the error object of all providers. Google has two: one with a
+// code, and one with a number for the code, a status and a list of details.
 type apiError struct {
-	Type    string `json:"type"`
-	Code    string `json:"code"` // OpenAI
-	Message string `json:"message"`
-	Details struct {
-		ErrorCode string `json:"error_code"` // Anthropic
-	} `json:"details"`
+	Type    string     `json:"type"`
+	Code    apiCode    `json:"code"`   // OpenAI, Google
+	Status  string     `json:"status"` // Google
+	Message string     `json:"message"`
+	Details apiDetails `json:"details"`
 }
+
+// apiCode is an error code. A number is left out: it repeats the HTTP status.
+type apiCode string
+
+func (c *apiCode) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*c = apiCode(text)
+	}
+	return nil
+}
+
+// apiDetails holds Anthropic's error code. Details of another form are left out.
+type apiDetails struct {
+	ErrorCode string
+}
+
+func (d *apiDetails) UnmarshalJSON(raw []byte) error {
+	var details struct {
+		ErrorCode string `json:"error_code"`
+	}
+	if json.Unmarshal(raw, &details) == nil {
+		d.ErrorCode = details.ErrorCode
+	}
+	return nil
+}
+
+// blocked are Google's codes for a prompt or an answer that a filter stopped.
+var blocked = []string{"safety", "jailbreak", "prohibited_content", "blocklist", "content_blocked", "spii", "recitation", "language"}
+
+// rateLimited are the codes for a rate limit that comes without its HTTP
+// status: OpenAI's and Google's.
+var rateLimited = []string{"rate_limit_exceeded", "quota_exceeded", "too_many_requests", "RESOURCE_EXHAUSTED"}
 
 // apiCall is one request to a provider, with what its errors must not show.
 type apiCall struct {
@@ -128,24 +162,30 @@ func (c *apiCall) post(ctx context.Context, address string, header http.Header, 
 // failure is the error for what a provider reports: with an HTTP status, or
 // with 0 inside a response.
 func (c *apiCall) failure(what string, status int, e apiError) error {
-	code := cmp.Or(e.Code, e.Details.ErrorCode, e.Type)
+	code := cmp.Or(string(e.Code), e.Details.ErrorCode, e.Status, e.Type)
+	message := strings.ToLower(e.Message)
+	// Google answers a wrong key with HTTP status 400 and no code of its own.
+	badKey := status == http.StatusUnauthorized ||
+		strings.Contains(message, "api key not valid") || strings.Contains(message, "api key expired")
 	details := what
 	if s := c.safe(code); s != "" {
 		details += ", " + s
 	}
 	// Told of a wrong key, a provider may quote parts of it.
-	if s := c.safe(e.Message); s != "" && status != http.StatusUnauthorized {
+	if s := c.safe(e.Message); s != "" && !badKey {
 		details += ": " + s
 	}
 	switch {
 	case status == http.StatusRequestEntityTooLarge, code == "context_length_exceeded",
-		strings.HasPrefix(strings.ToLower(e.Message), "prompt is too long"): // Anthropic has no code for it
+		strings.HasPrefix(message, "prompt is too long"),                  // Anthropic has no code for it
+		strings.Contains(message, "exceeds the maximum number of tokens"): // nor has Google
 		return fmt.Errorf("%w: %s", ErrTooLarge, details)
-	case strings.Contains(code, "_policy"): // OpenAI's cyber_policy, bio_policy, misalignment_policy_violation
+	case strings.Contains(code, "_policy"), // OpenAI's cyber_policy, bio_policy, misalignment_policy_violation
+		slices.Contains(blocked, code):
 		return fmt.Errorf("%w: %s", ErrRefused, details)
-	case status == http.StatusUnauthorized, status == http.StatusForbidden:
+	case badKey, status == http.StatusForbidden:
 		return fmt.Errorf("%w: %s. %s", ErrUnauthorized, details, c.replaceKey())
-	case status == http.StatusTooManyRequests, code == "rate_limit_exceeded":
+	case status == http.StatusTooManyRequests, slices.Contains(rateLimited, code):
 		return fmt.Errorf("%w: %s", ErrRateLimited, details)
 	}
 	return errors.New(details)
