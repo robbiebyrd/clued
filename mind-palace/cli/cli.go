@@ -33,6 +33,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/planreview"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
 	"github.com/robbiebyrd/clued/mind-palace/service"
@@ -96,11 +97,18 @@ type App struct {
 	// mode: `mcp` started inside a Codex plugin cache opens the cache's
 	// palace only to describe its tools.
 	localOnly bool
+	// reviewers lists the reviewers of `plan review`; tests put fakes in.
+	reviewers func(planreview.Settings) []planreview.Reviewer
+	// terminalSecret returns how to read a line from the terminal on stdin
+	// without echo, nil when stdin is no terminal; tests replace it.
+	terminalSecret func() func() ([]byte, error)
 }
 
 // New returns an App bound to the standard streams.
 func New() *App {
-	return &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All()}
+	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All(), reviewers: planreview.All}
+	a.terminalSecret = a.stdinSecret
+	return a
 }
 
 // Main runs the mind-palace CLI and returns the exit code.
@@ -435,6 +443,9 @@ func (a *App) kindGroup(k *kind.Kind) *cobra.Command {
 	}
 	if k.WorkLog {
 		c.AddCommand(kc.logCmd())
+	}
+	if k.Reviewable {
+		c.AddCommand(kc.planReviewCmd(), kc.planReviewersCmd(), kc.planReviewKeyCmd())
 	}
 	return c
 }

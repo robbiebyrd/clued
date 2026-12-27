@@ -371,7 +371,7 @@ The block writes the whole file anew. It keeps the settings of an earlier setup 
 mkdir -p ~/.claude/plugins/data/clued
 CFG=~/.claude/plugins/data/clued/config.json
 OLD=$(jq -c 'with_entries(select(.key | IN("codexCapture", "codexSessionsDir", "excludePaths", "captureLinks", "ticketProjects", "modelPrices", "otelEndpoint", "otelHeaders",
-  "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
+  "planReview", "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
 cat > "$CFG" << 'EOF'
 {
   "mongoUrl": "<chosen URL>",
@@ -407,7 +407,7 @@ If it already names a `serverUrl` other than the one about to be written (a clue
 cp -p ~/.claude/plugins/data/clued/config.json ~/.claude/plugins/data/clued/config.json.bak-$(date +%Y%m%d%H%M%S)
 ```
 
-The block below keeps these keys of the old file: `codexCapture`, `codexSessionsDir`, `excludePaths`, `captureLinks`, `ticketProjects`, `modelPrices`, `otelEndpoint`, `otelHeaders`, `redactPatterns`, `retentionDays`, `socketPath`, `statusLine` and `walPath`. Run it as one command. If the old file set any other key that the heredoc does not, add it back to the new file.
+The block below keeps these keys of the old file: `codexCapture`, `codexSessionsDir`, `excludePaths`, `captureLinks`, `ticketProjects`, `modelPrices`, `otelEndpoint`, `otelHeaders`, `planReview` (it can hold API keys: never print it), `redactPatterns`, `retentionDays`, `socketPath`, `statusLine` and `walPath`. Run it as one command. If the old file set any other key that the heredoc does not, add it back to the new file.
 
 **One machine, two servers.** A developer can run the clued server stack (8443) and a clued cloud (8080) side by side; they do not share ports, Compose projects, containers or MongoDB volumes. Only the client config is shared. To point one shell, or one test, at the other server without touching the file, set `CLUED_SERVER_URL` and `CLUED_SERVER_TOKEN` (and `CLUED_SERVER_CA_FILE`) in that shell; they override the file. To switch the plugin for good, restore the backup or rerun this step.
 
@@ -418,7 +418,7 @@ mkdir -p ~/.claude/plugins/data/clued
 umask 077
 CFG=~/.claude/plugins/data/clued/config.json
 OLD=$(jq -c 'with_entries(select(.key | IN("codexCapture", "codexSessionsDir", "excludePaths", "captureLinks", "ticketProjects", "modelPrices", "otelEndpoint", "otelHeaders",
-  "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
+  "planReview", "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
 cat > "$CFG" << 'EOF'
 {
   "mongoUrl": "mongodb://localhost:27018",

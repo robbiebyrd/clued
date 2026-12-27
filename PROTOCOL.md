@@ -4686,6 +4686,99 @@ log <doc> <entry>                                claim <doc> <provider:handle> [
 ready [--limit n] [--milestone m] [--tag t] [--unassigned]                         remove-progress <doc> <section>
 ```
 
+Plans only, for a review by other AI models:
+
+```
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--dry-run]
+plan reviewers
+plan review-key set|remove openai|anthropic|gemini
+```
+
+They are commands only: no operation, MCP tool or route does the same. Which
+reviewers, models, keys, limits, prices and masking patterns apply comes from
+the plugin config (`planReview`, `redactPatterns` and `modelPrices`, section
+11.1), never from `mind-palace.config.yaml`. The `plan` wrapper takes
+`plan review` for the top-level `review`, which lists finished documents
+whose status is still open; write `mind-palace plan review`.
+
+`plan review` sends a design (type `dsgn` or `drft`; any other is
+`BadRequest`) to the named reviewers at the same time, masked with the
+built-in rules, the `<private>` spans and `redactPatterns`. `--reviewer`
+takes a name that `plan reviewers` lists (`codex`, `claude`, `gemini-cli`,
+`antigravity`, `openai`, `gemini`, `anthropic`), with an optional model that
+wins over `planReview.models`. `--focus` says what to look at most.
+`--timeout` is the time limit of each reviewer (default
+`planReview.timeoutSeconds`). It prints:
+
+```json
+{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "masked": ["<masking rule that fired>"],
+ "reviews": [
+  {"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 41200, "usage": {"input_tokens": 9000, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1200}, "cost_usd": 0.02,
+   "verdict": "ready|needs_changes|rethink", "summary": "…",
+   "findings": [{"severity": "blocker|major|minor", "section": "…", "title": "…", "problem": "…", "evidence": "…", "suggestion": "…"}],
+   "questions": ["…"]},
+  {"reviewer": "openai", "status": "failed", "reason": "…", "duration_ms": 0}]}}
+```
+
+`reviews` is in the order asked for. `status` is `ok`; `failed` (also a
+reviewer that is not ready, which is not contacted, a login or key that is
+not accepted, a rate limit, and a plan too large for the model); `timeout`;
+`refused` (by the model); or `invalid_answer` (twice not in the asked format;
+`answer` holds the text). Any status but `ok` has a `reason` and no `verdict`,
+`summary`, `findings` or `questions`. `model` is left out when it is not
+known, `usage` when no tokens were reported, and `cost_usd`, an estimate in US
+dollars, when the model's price is not known. In `usage` the input, cache
+read and cache write counters do not overlap, and the two cache counters are
+left out when zero. The estimate uses `modelPrices` and the built-in price
+table, never the price of a long prompt.
+
+The exit code is 0 when at least one review is `ok`. When none is, the same
+result is printed on stdout with `"ok": false`, an error of the kind
+`NoReview` on stderr, and the exit code is 1. What stops the command before
+anyone is contacted prints only the error: `BadRequest` (exit 2) for no
+`--reviewer` (the message lists the ready ones), an unknown reviewer, an
+invalid masking pattern or a plugin config file that can not be read, and
+`NotFound` (exit 4) for an unknown plan.
+
+`--dry-run` contacts nobody, needs no `--reviewer` and prints the exact text a
+run would send. `bytes` is the size of `prompt`; `reviewers` are the
+`--reviewer` values as typed:
+
+```json
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "prompt": "…", "bytes": 21874, "masked": []}}
+```
+
+`plan reviewers` contacts nobody and exits 0:
+
+```json
+{"ok": true, "result": {"reviewers": [
+  {"name": "codex", "company": "OpenAI", "kind": "cli", "state": "not_installed", "reason": "…", "fix": "<command>", "preselected": false},
+  {"name": "openai", "company": "OpenAI", "kind": "api", "state": "ready", "notice": "…", "preselected": true, "key_source": "OPENAI_API_KEY"}],
+ "unknown_preselected": ["<name in planReview.reviewers that no reviewer has>"]}}
+```
+
+`kind` is `cli` for a reviewer that runs on this machine and can read the
+repository, `api` for one that sees only the text sent. `state` is `ready`,
+`not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
+user before the first use), `key_source` (the provider's variable or
+`config.json`, for an `api` reviewer with a key) and `unknown_preselected` are
+left out when empty. `preselected`: the name is in `planReview.reviewers`.
+
+`plan review-key set` reads the key from the terminal without echo, or the
+first line of stdin when that is no terminal, and stores it in the plugin
+config file; a key given as an argument is `BadRequest`. `remove` deletes the
+stored key; `removed` says whether there was one. Neither prints a key:
+
+```json
+{"ok": true, "result": {"provider": "openai", "stored": true}}
+{"ok": true, "result": {"provider": "openai", "stored": false, "removed": true, "overridden_by": "OPENAI_API_KEY", "note": "…"}}
+```
+
+`stored` says whether the file now holds a key for the provider.
+`overridden_by` and `note` are there when the provider's own variable is set,
+which wins over a stored key. Bad arguments and an empty key exit 2, a config
+file that can not be read or written 10.
+
 Cross-kind: `sync --from <store> --to <store> [--on-conflict error|skip|overwrite|newer]` (aliases: `fail`, `abort`; `report`; `force`, `source`; `latest`),
 `call <operation> [--kind plan|story] [--params '{…}'|file|-]`, `ops`,
 `config`, `schema [--kind]`, `stores`, `serve [--addr] [--no-http] [--no-ws] [--no-mcp] [--allow-any-origin] [--mcp-tool-prefix] [--no-session-tools]` (the plan and story

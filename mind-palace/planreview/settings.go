@@ -18,6 +18,23 @@ const (
 	NameAnthropic   = "anthropic"
 )
 
+// Kinds of a reviewer.
+const (
+	KindCLI = "cli" // runs on this machine and can read the repository
+	KindAPI = "api" // sees only the text it is sent
+)
+
+// Kind is the kind of the reviewer with this name, "" for an unknown name.
+func Kind(name string) string {
+	switch name {
+	case NameCodex, NameClaude, NameGeminiCLI, NameAntigravity:
+		return KindCLI
+	case NameOpenAI, NameGemini, NameAnthropic:
+		return KindAPI
+	}
+	return ""
+}
+
 // Companies that a reviewer sends the plan to, as shown to the user.
 const (
 	CompanyOpenAI    = "OpenAI"
