@@ -1,0 +1,393 @@
+package planreview
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestMain lets the test binary stand in for a CLI: started under the name
+// codex or claude it answers as its fake.json says, and runs no test.
+func TestMain(m *testing.M) {
+	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
+	case NameCodex, NameClaude:
+		os.Exit(fakeMain(name))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeAnswer is what the fake CLI does in a review.
+type fakeAnswer struct {
+	Stdout, Stderr string
+	// Last goes to the file that -o names, which exists in any case.
+	Last string
+	Code int
+	// Spew is how many bytes more go to stdout, and SpewErr to stderr.
+	Spew, SpewErr int
+	// Child starts a process that keeps the pipes open; Detached puts it in a
+	// process group of its own. Hang then waits for the end.
+	Child, Detached, Hang bool
+}
+
+// fakeConfig is the fake.json beside the fake CLI.
+type fakeConfig struct {
+	// SignedIn is what the login check says.
+	SignedIn bool
+	// Status replaces the output of the login check.
+	Status string
+	Review fakeAnswer
+}
+
+// fakeCall is what the fake CLI received; a line of calls.jsonl.
+type fakeCall struct {
+	Args  []string
+	Env   []string
+	Dir   string
+	Stdin string
+	// Schema and SchemaMode are the --output-schema file and the mode of its
+	// folder, TempDir.
+	Schema, TempDir string
+	SchemaMode      os.FileMode
+	ChildPID        int
+}
+
+func (c fakeCall) env(name string) (string, bool) {
+	for _, kv := range c.Env {
+		if k, v, _ := strings.Cut(kv, "="); k == name {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func fakeMain(name string) int {
+	if len(os.Args) == 2 && os.Args[1] == "sleep" {
+		time.Sleep(time.Minute)
+		return 0
+	}
+	dir := filepath.Dir(os.Args[0])
+	var cfg fakeConfig
+	raw, err := os.ReadFile(filepath.Join(dir, "fake.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &cfg)
+	}
+	if err != nil {
+		panic(err)
+	}
+	call := fakeCall{Args: os.Args[1:], Env: os.Environ()}
+	call.Dir, _ = os.Getwd()
+	record := func() {
+		line, _ := json.Marshal(call)
+		f, err := os.OpenFile(filepath.Join(dir, "calls.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			panic(err)
+		}
+		defer f.Close()
+		fmt.Fprintf(f, "%s\n", line)
+	}
+
+	if slices.Contains(call.Args, "status") {
+		record()
+		signedIn := cfg.SignedIn
+		if name == NameClaude {
+			_, hasKey := os.LookupEnv("ANTHROPIC_API_KEY") // as the real one does
+			signedIn = signedIn || hasKey
+			fmt.Print(orElse(cfg.Status, fmt.Sprintf(`{"loggedIn": %t, "email": "someone@example.com"}`, signedIn)))
+		}
+		if signedIn {
+			return 0
+		}
+		return 1
+	}
+
+	stdin, _ := io.ReadAll(os.Stdin)
+	call.Stdin = string(stdin)
+	if i := slices.Index(call.Args, "--output-schema"); i >= 0 {
+		schema, _ := os.ReadFile(call.Args[i+1])
+		call.Schema, call.TempDir = string(schema), filepath.Dir(call.Args[i+1])
+		if info, err := os.Stat(call.TempDir); err == nil {
+			call.SchemaMode = info.Mode().Perm()
+		}
+	}
+	if i := slices.Index(call.Args, "-o"); i >= 0 {
+		if err := os.WriteFile(call.Args[i+1], []byte(cfg.Review.Last), 0o600); err != nil {
+			panic(err)
+		}
+	}
+	if cfg.Review.Child {
+		child := exec.Command(os.Args[0], "sleep")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if cfg.Review.Detached {
+			detach(child)
+		}
+		if err := child.Start(); err != nil {
+			panic(err)
+		}
+		call.ChildPID = child.Process.Pid
+	}
+	record()
+	fmt.Print(cfg.Review.Stdout, strings.Repeat("x", cfg.Review.Spew))
+	fmt.Fprint(os.Stderr, cfg.Review.Stderr, strings.Repeat("x", cfg.Review.SpewErr))
+	if cfg.Review.Hang {
+		time.Sleep(time.Minute)
+	}
+	return cfg.Review.Code
+}
+
+func orElse(s, other string) string {
+	if s == "" {
+		return other
+	}
+	return s
+}
+
+// fakeCLI makes the test binary the only program on PATH, under that name,
+// and returns the folder it is in. The provider keys are not set.
+func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		raw, readErr := os.ReadFile(self)
+		err = errors.Join(readErr, os.WriteFile(filepath.Join(dir, name+".exe"), raw, 0o700))
+	} else {
+		err = os.Symlink(self, filepath.Join(dir, name))
+	}
+	raw, jsonErr := json.Marshal(cfg)
+	if err := errors.Join(err, jsonErr, os.WriteFile(filepath.Join(dir, "fake.json"), raw, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // with -race each fake would end a second late
+	for _, key := range []string{"CODEX_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"} {
+		t.Setenv(key, "") // restores it after the test
+		os.Unsetenv(key)
+	}
+	return dir
+}
+
+func calls(t *testing.T, dir string) []fakeCall {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "calls.jsonl"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	var all []fakeCall
+	for line := range strings.Lines(string(raw)) {
+		var c fakeCall
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, c)
+	}
+	return all
+}
+
+// lastCall is the last thing the fake received: the review.
+func lastCall(t *testing.T, dir string) fakeCall {
+	t.Helper()
+	all := calls(t, dir)
+	if len(all) == 0 {
+		t.Fatal("the CLI was not started")
+	}
+	return all[len(all)-1]
+}
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+const secretPrompt = "Review this plan: the prompt."
+
+func request(t *testing.T) Request {
+	return Request{Prompt: secretPrompt, Dir: t.TempDir(), Schema: Schema()}
+}
+
+func goodAnswer(t *testing.T, name string) fakeAnswer {
+	if name == NameCodex {
+		return fakeAnswer{Stdout: fixture(t, "codex/good.jsonl"), Last: fixture(t, "codex/good.last.json")}
+	}
+	return fakeAnswer{Stdout: fixture(t, "claude/good.json")}
+}
+
+func cliReviewers() []Reviewer { return []Reviewer{codexReviewer{}, claudeReviewer{}} }
+
+func TestProcessEnvironmentAndInput(t *testing.T) {
+	gone := []string{
+		"CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
+		"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+		"CLAUDE_CODE_PERSONS_COREDUMP_FILTER", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT",
+		"CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
+		"CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+		"CLUED_SERVER_TOKEN", "CLUED_SERVER_TOKENS", "CLUED_SERVER_KEY", "CLUED_MONGO_URL",
+		"GEMINI_API_KEY", "github_token", "My_Secret_Thing", "DB_PASSWORD", "GOOGLE_APPLICATION_CREDENTIALS", "AWS_ACCESS_KEY_ID",
+	}
+	stay := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "HTTPS_PROXY", "SOMETHING_ELSE"}
+	own := map[string][]string{
+		NameCodex:  {"CODEX_API_KEY", "OPENAI_API_KEY"},
+		NameClaude: {"ANTHROPIC_API_KEY"},
+	}
+	for _, r := range cliReviewers() {
+		t.Run(r.Name(), func(t *testing.T) {
+			dir := fakeCLI(t, r.Name(), fakeConfig{Review: goodAnswer(t, r.Name())})
+			for _, name := range slices.Concat(gone, stay, own[NameCodex], own[NameClaude]) {
+				t.Setenv(name, "value-of-"+name)
+			}
+			t.Setenv("CLUED_NO_CAPTURE", "0")
+			req := request(t)
+			if _, err := r.Review(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			call := lastCall(t, dir)
+			if v, _ := call.env("CLUED_NO_CAPTURE"); v != "1" {
+				t.Errorf("CLUED_NO_CAPTURE = %q", v)
+			}
+			absent := slices.Clone(gone)
+			for other, names := range own {
+				if other != r.Name() {
+					absent = append(absent, names...)
+				}
+			}
+			for _, name := range absent {
+				if _, ok := call.env(name); ok {
+					t.Errorf("the child sees %s", name)
+				}
+			}
+			for _, name := range slices.Concat(stay, own[r.Name()]) {
+				if v, _ := call.env(name); v != "value-of-"+name {
+					t.Errorf("%s = %q", name, v)
+				}
+			}
+			if call.Stdin != secretPrompt {
+				t.Errorf("stdin = %q", call.Stdin)
+			}
+			if args := strings.Join(call.Args, " "); strings.Contains(args, "the prompt") || strings.Contains(args, "value-of-") {
+				t.Errorf("arguments = %q", args)
+			}
+			want, _ := filepath.EvalSymlinks(req.Dir)
+			if got, _ := filepath.EvalSymlinks(call.Dir); got != want {
+				t.Errorf("folder = %q, want %q", got, want)
+			}
+			if pwd, _ := call.env("PWD"); pwd != req.Dir {
+				t.Errorf("PWD = %q, want %q", pwd, req.Dir)
+			}
+		})
+	}
+}
+
+func TestProcessOutputIsCapped(t *testing.T) {
+	for _, r := range cliReviewers() {
+		for _, a := range []fakeAnswer{{Spew: maxCLIOutput + 1, Hang: true}, {SpewErr: maxCLIOutput + 1}} {
+			fakeCLI(t, r.Name(), fakeConfig{SignedIn: true, Review: a})
+			_, err := r.Review(t.Context(), request(t))
+			if err == nil || !strings.Contains(err.Error(), "more than 4 MiB") {
+				t.Errorf("%s: %v", r.Name(), err)
+			}
+		}
+	}
+	// The answer file has the same limit.
+	fakeCLI(t, NameCodex, fakeConfig{Review: fakeAnswer{Last: strings.Repeat("x", maxCLIOutput+1)}})
+	if _, err := (codexReviewer{}).Review(t.Context(), request(t)); err == nil || !strings.Contains(err.Error(), "more than 4 MiB") {
+		t.Errorf("answer file: %v", err)
+	}
+	// Exactly the limit is not too much.
+	fakeCLI(t, NameCodex, fakeConfig{Review: fakeAnswer{Spew: maxCLIOutput}})
+	if _, err := (codexReviewer{}).Review(t.Context(), request(t)); !errors.Is(err, ErrInvalidAnswer) {
+		t.Errorf("4 MiB: %v", err)
+	}
+}
+
+func TestProcessStartErrorNamesNoPath(t *testing.T) {
+	for _, r := range cliReviewers() {
+		fakeCLI(t, r.Name(), fakeConfig{SignedIn: true})
+		req := request(t)
+		req.Dir = filepath.Join(req.Dir, "gone")
+		_, err := r.Review(t.Context(), req)
+		if err == nil || strings.Contains(err.Error(), req.Dir) || !strings.Contains(err.Error(), "could not be started") {
+			t.Errorf("%s: %v", r.Name(), err)
+		}
+	}
+}
+
+func TestNotInstalled(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CODEX_API_KEY", "k")
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	for _, r := range cliReviewers() {
+		if a := r.Check(t.Context()); a.State != StateNotInstalled || a.Reason == "" {
+			t.Errorf("%s: %+v", r.Name(), a)
+		}
+		if _, err := r.Review(t.Context(), request(t)); err == nil {
+			t.Errorf("%s: a review without the CLI is no error", r.Name())
+		}
+	}
+}
+
+func TestReviewsOfTheCLIsThroughRun(t *testing.T) {
+	for _, name := range []string{NameCodex, NameClaude} {
+		dir := fakeCLI(t, name, fakeConfig{SignedIn: true, Review: goodAnswer(t, name)})
+		r, err := Find(All(Settings{}), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := input
+		in.Dir = t.TempDir()
+		got := mustRun(t, []Reviewer{r}, in, Options{}).Reviews[0]
+		if got.Status != StatusOK || got.Verdict != VerdictNeedsChanges || len(got.Findings) == 0 || got.Model == "" || got.Usage.OutputTokens == 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if prompt, _ := BuildPrompt(in, nil); lastCall(t, dir).Stdin != prompt.Text {
+			t.Errorf("%s got another prompt", name)
+		}
+
+		// An answer in another format is asked for once more.
+		dir = fakeCLI(t, name, fakeConfig{SignedIn: true, Review: fakeAnswer{
+			Last: "I like it.", Stdout: `{"is_error": false, "result": "I like it."}`,
+		}})
+		got = mustRun(t, []Reviewer{r}, in, Options{}).Reviews[0]
+		if got.Status != StatusInvalidAnswer || got.Answer != "I like it." {
+			t.Errorf("%s: %+v", name, got)
+		}
+		reviews := 0
+		for _, c := range calls(t, dir) {
+			if c.Stdin != "" {
+				reviews++
+			}
+		}
+		if reviews != 2 {
+			t.Errorf("%s was asked %d times", name, reviews)
+		}
+	}
+}
+
+func TestCLIMessage(t *testing.T) {
+	for in, want := range map[string]string{
+		"Error: it broke\nmore":                      "it broke",
+		"can not read /home/me/x/y.json, sorry":      "can not read <path>, sorry",
+		`in "/repo dir/sub" and (/usr/lib/z)`:        `in "<path>/sub" and (<path>)`,
+		`at C:\Users\me\x.txt`:                       "at <path>",
+		"see https://example.com/a/b and run /login": "see https://example.com/a/b and run /login",
+		strings.Repeat("é", 1000):                    strings.Repeat("é", maxCLIMessage/2) + "…",
+	} {
+		if got := cliMessage(in, "/repo dir"); got != want {
+			t.Errorf("cliMessage(%.40q) = %q, want %q", in, got, want)
+		}
+	}
+}

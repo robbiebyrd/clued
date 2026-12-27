@@ -82,7 +82,7 @@ schema's text as an argument.
 ```
 codex exec - --sandbox read-only --ephemeral --ignore-user-config
   --disable hooks --disable apps --disable plugins --disable remote_plugin
-  -c approval_policy="never" --model <model> --json
+  -c 'approval_policy="never"' --skip-git-repo-check --model <model> --json
   --output-schema <file> -o <file>
 ```
 
@@ -97,6 +97,7 @@ Folder: the repository. Prompt: stdin.
 | `--disable hooks` | A second lock: with trust bypassed, hooks ran under `--ignore-user-config` and did not with this flag |
 | `--disable apps`, `plugins`, `remote_plugin` | Without them a run fetched the account's app tools and **updated an installed remote plugin** under `~/.codex/plugins/cache`. With them only `models_cache.json` changed. The three were tried together, not one by one |
 | `-c approval_policy="never"` | Removes the approval warning on stderr. `exec` rejects approval requests in any case. `-c` is called deprecated in `--help`, and works |
+| `--skip-git-repo-check` | A plan can live outside a git repository, where Codex refuses to run without it. It does not trust the folder: a project's `.codex/config.toml` stayed unread and its MCP server did not start, with and without a repository (`Untrusted project-local configuration is disabled.` on stderr). Not tried: a project that the user's `config.toml` trusts |
 | `--model` | `--json` never names the model, so the adapter has to know it. The default was `gpt-6.3-astra` |
 | `--json` | Token usage by kind, and errors as events. Without it stderr has one total only |
 | `-o` | The last message alone, so the answer need not be searched in the events |
@@ -105,7 +106,9 @@ Set `CLUED_NO_CAPTURE=1`. Remove the variables listed under Claude Code
 (`CLAUDE_CODE_MESSAGING_TOKEN` among them is a secret that Codex's commands
 would inherit). `CODEX_SANDBOX_NETWORK_DISABLED` is the one variable
 `codex sandbox` adds to a child; whether it changes a nested `codex` was not
-observed.
+observed. The binary also holds the names `CODEX_SANDBOX`, `CODEX_THREAD_ID`,
+`CODEX_CI` and `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`; they were not seen in an
+environment, and the adapter removes them too.
 
 ### Check, offline
 
@@ -135,14 +138,18 @@ observed.
 | Good answer, the design's command (no `--json`, `--model` or `--disable`) | 0 | 35.2 s | stdout, `-o` file, log on stderr | `good-plain.stdout.json`, `good-plain.stderr.txt` |
 | No login (empty `CODEX_HOME`, no `--json`) | 1 | 0.5 s | stderr: ``Error: Not logged in. Run `codex login` or set CODEX_API_KEY.``; stdout empty. The warning before it comes from the scratch folder being under `/tmp` | `no-login.stderr.txt` |
 | Rejected key (`CODEX_API_KEY` invalid, no `--json`) | 1 | 15 s, after its own retries | stderr: `unexpected status 401 Unauthorized` | `invalid-key.stderr.txt` |
+| Rejected key, with `--json` | 1 | 18 s | stdout: `error` events for each retry, then `turn.failed`, `unexpected status 401 Unauthorized: …`. The message quotes a part of the key | `invalid-key.jsonl` |
+| No login, with `--json` | 1 | not timed | as without it: stderr only, stdout empty | none |
 | Unknown model | 1 | 1.4 s | stdout: events `error` and `turn.failed`, `The '…' model is not supported when using Codex with a ChatGPT account.` | `unknown-model.jsonl` |
 | Schema refused | 1 | 1.6 s | stdout: `turn.failed`, whose `message` is itself a JSON string with `code` `invalid_json_schema` | `schema-refused.jsonl` |
-| Not a git repository | 1 | 0.2 s | stderr; `--skip-git-repo-check` is the flag it names, not tried | `not-a-repository.stderr.txt` |
+| Not a git repository | 1 | 0.2 s | stderr, also with `--json`. With `--skip-git-repo-check` the run went on to the API | `not-a-repository.stderr.txt` |
 | Ended by SIGTERM (offline) | killed by the signal (143 in a shell) | | stdout empty | none |
-| Refusal by the model | not observed | | | none |
+| Rate or usage limit | not observed. The binary holds `hit your usage limit`, `quota exceeded` and `exceeded retry limit, last status: ` | | | none |
+| Refusal by the model | not observed. The binary holds `Incomplete response returned, reason: ` and `content_filter` | | | none |
 
 After a failure the `-o` file exists and is **empty** (it is absent only when
-the schema file could not be read). Look at the exit code first.
+the schema file could not be read, or when Codex refused the folder). Look at
+the exit code first.
 
 ### Hooks and MCP servers
 

@@ -1,0 +1,241 @@
+package planreview
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+const (
+	// maxCLIOutput is how much a CLI may print on stdout, and on stderr.
+	maxCLIOutput = 4 << 20
+	// maxCLIMessage caps what an error quotes of a CLI's own message, in bytes.
+	maxCLIMessage = 300
+	// cliWaitDelay is how long a CLI's pipes may stay open once it has ended
+	// or was killed. It is well below stopGrace.
+	cliWaitDelay = 2 * time.Second
+	// cliCheckTimeout is the time a CLI has to say whether it is signed in.
+	cliCheckTimeout = 10 * time.Second
+)
+
+// outerSession are the variables by which an agent marks its own session.
+// They describe another session than the reviewer's, and one is a token. The
+// first fifteen are Claude Code's, seen in its environment. Of Codex's only
+// CODEX_SANDBOX_NETWORK_DISABLED was seen; the others are names in its binary
+// (testdata/README.md). CLAUDE_CONFIG_DIR and CODEX_HOME are not among them:
+// they say where the login is.
+var outerSession = []string{
+	"CLAUDECODE",
+	"CLAUDE_CODE_BRIDGE_SESSION_ID",
+	"CLAUDE_CODE_CHILD_NOTES_DIR",
+	"CLAUDE_CODE_CHILD_SESSION",
+	"CLAUDE_CODE_ENTRYPOINT",
+	"CLAUDE_CODE_EXECPATH",
+	"CLAUDE_CODE_MESSAGING_SOCKET",
+	"CLAUDE_CODE_MESSAGING_TOKEN",
+	"CLAUDE_CODE_PERSONS_COREDUMP_FILTER",
+	"CLAUDE_CODE_SESSION_ATTENDED",
+	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_CODE_SSE_PORT",
+	"CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+	"CLAUDE_EFFORT",
+	"CLAUDE_PID",
+	"CODEX_CI",
+	"CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+	"CODEX_SANDBOX",
+	"CODEX_SANDBOX_NETWORK_DISABLED",
+	"CODEX_THREAD_ID",
+}
+
+// cluedSecrets are clued's own credentials. The address of the database can
+// hold a password.
+var cluedSecrets = []string{"CLUED_SERVER_TOKEN", "CLUED_SERVER_TOKENS", "CLUED_SERVER_KEY", "CLUED_MONGO_URL"}
+
+// secretWords mark a variable as a secret when its name contains one.
+var secretWords = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"}
+
+// childEnv is the environment of a CLI reviewer: the parent's, without what
+// marks an outer agent session and without everything that looks like a secret
+// except the variables in keep, the reviewer's own provider keys. A reviewer
+// can run commands such as `env`, also in Codex's read-only sandbox, and what
+// it sees can end up in its answer at the provider.
+func childEnv(parent []string, keep ...string) []string {
+	env := make([]string, 0, len(parent)+1)
+	for _, kv := range parent {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name) // Windows ignores the case of names
+		secret := slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(name, word) })
+		switch {
+		case name == session.NoCaptureEnv, slices.Contains(outerSession, name), slices.Contains(cluedSecrets, name):
+		case secret && !slices.Contains(keep, name):
+		default:
+			env = append(env, kv)
+		}
+	}
+	return append(env, session.NoCaptureEnv+"=1")
+}
+
+// cliResult is what a CLI that ran to its end left behind.
+type cliResult struct {
+	stdout, stderr []byte
+	// code is the exit code; -1 when a signal ended it.
+	code int
+}
+
+// failure is the error for a CLI that did not succeed: message is its own
+// text, already made fit by cliMessage, or empty.
+func (r cliResult) failure(name, message string) error {
+	how := fmt.Sprintf("exit %d", r.code)
+	if r.code < 0 {
+		how = "ended by a signal"
+	}
+	if message == "" {
+		return fmt.Errorf("%s failed (%s) and did not say why", name, how)
+	}
+	return fmt.Errorf("%s failed (%s): %s", name, how, message)
+}
+
+// findCLI returns the path of an installed CLI. One that PATH finds only in
+// the current folder does not count: that can be anybody's repository.
+func findCLI(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("`%s` is not on PATH", name)
+	}
+	return path, nil
+}
+
+// runCLI runs a CLI to its end, with stdin as its input and never through a
+// shell. An exit code other than 0 is no error here. When ctx is done, the
+// CLI's whole process group is ended and the error is ctx's. No error text
+// holds a path, an argument, the input or the output.
+func runCLI(ctx context.Context, name, dir string, env []string, stdin string, args ...string) (cliResult, error) {
+	path, err := findCLI(name)
+	if err != nil {
+		return cliResult{}, err
+	}
+	if filepath.IsAbs(dir) {
+		env = append(slices.Clip(env), "PWD="+dir)
+	}
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stdout, stderr := cappedBuffer{full: cancel}, cappedBuffer{full: cancel}
+	cmd := exec.CommandContext(run, path, args...)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, env, strings.NewReader(stdin)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = cliWaitDelay
+	ownGroup(cmd)
+	cmd.Cancel = func() error { return endGroup(cmd) }
+	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return cliResult{}, ctx.Err()
+		}
+		var pathErr *fs.PathError // its text holds the path or the folder
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return cliResult{}, fmt.Errorf("%s could not be started: %w", name, err)
+	}
+	err = cmd.Wait()
+	endLeftBehind(cmd)
+	var exit *exec.ExitError
+	switch {
+	case stdout.over || stderr.over:
+		return cliResult{}, tooMuchOutput(name)
+	case err == nil, errors.Is(err, exec.ErrWaitDelay): // it succeeded; something it started held the pipes
+	case ctx.Err() != nil:
+		return cliResult{}, ctx.Err()
+	case !errors.As(err, &exit):
+		return cliResult{}, fmt.Errorf("%s could not be run: %w", name, err)
+	}
+	return cliResult{stdout: stdout.buf.Bytes(), stderr: stderr.buf.Bytes(), code: cmd.ProcessState.ExitCode()}, nil
+}
+
+func tooMuchOutput(name string) error {
+	return fmt.Errorf("%s printed more than %d MiB", name, maxCLIOutput>>20)
+}
+
+// cappedBuffer keeps up to maxCLIOutput bytes. More than that calls full.
+// The buffer is a field of its own: embedded, its ReadFrom would let io.Copy go
+// past Write.
+type cappedBuffer struct {
+	buf  bytes.Buffer
+	full func()
+	over bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.over || b.buf.Len()+len(p) > maxCLIOutput {
+		b.over = true
+		b.full()
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+// aPath matches a URL, which stays, or an absolute path of at least two parts
+// after the character before it. "/login" is a command, not a path.
+var aPath = regexp.MustCompile("(https?://\\S+)|(^|[\\s\"'`(=<\\[:])(?:~|[A-Za-z]:)?(?:[/\\\\][^\\s/\\\\\"'`:;,()<>]+){2,}[/\\\\]?")
+
+// cliMessage makes a CLI's own message fit for an error: its first line,
+// short, without the paths of this machine.
+func cliMessage(text, dir string) string {
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	for _, prefix := range []string{"Error: ", "ERROR: "} {
+		text = strings.TrimPrefix(text, prefix)
+	}
+	home, _ := os.UserHomeDir()
+	for _, folder := range []string{dir, home} { // these may hold spaces
+		if len(folder) > 1 {
+			text = strings.ReplaceAll(text, folder, "<path>")
+		}
+	}
+	text = strings.TrimSpace(aPath.ReplaceAllStringFunc(text, func(found string) string {
+		m := aPath.FindStringSubmatch(found)
+		if m[1] != "" {
+			return found
+		}
+		return m[2] + "<path>"
+	}))
+	text = strings.ReplaceAll(text, "\x00", "")
+	if len(text) > maxCLIMessage {
+		text = strings.ToValidUTF8(text[:maxCLIMessage], "") + "…"
+	}
+	return text
+}
+
+// lastProblem is the line of a CLI's stderr that says why it failed: the last
+// one marked as an error, else the last one that is not a warning.
+func lastProblem(stderr []byte) string {
+	var marked, other string
+	for line := range strings.Lines(string(stderr)) {
+		line = strings.TrimSpace(line)
+		switch lower := strings.ToLower(line); {
+		case line == "", strings.HasPrefix(lower, "warning:"):
+		case strings.HasPrefix(lower, "error:"):
+			marked = line
+		default:
+			other = line
+		}
+	}
+	return cmp.Or(marked, other)
+}
+
+// containsAny reports whether s contains one of the parts, which are in lower
+// case, in any case.
+func containsAny(s string, parts ...string) bool {
+	s = strings.ToLower(s)
+	return slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(s, part) })
+}
