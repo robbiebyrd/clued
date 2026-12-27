@@ -162,7 +162,7 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **any file you can read**, in the repository and outside it, the unmasked plan file included | `gpt-6.3-astra` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included; outside it only the system folders and Codex's own program (seen with Codex 0.179.0 on Linux) | `gpt-6.3-astra` |
 | `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file included | `claude-opus-5-6` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
@@ -176,7 +176,9 @@ without its front matter. Masking covers only this text. What `codex` or
 an API reviewer when a file must not get there. Both are started so that they
 change no files, and without the variables of your environment that look like
 a secret by name or by value; the commands that `codex` runs see only `HOME`,
-`PATH` and the like. `plan reviewers` prints these warnings as `notice`.
+`PATH` and the like. Neither reads your files outside the repository: the
+plugin's config file with its stored keys is out of their reach. `plan
+reviewers` prints these warnings as `notice`.
 
 For `gemini` the notice is about Google's terms:
 

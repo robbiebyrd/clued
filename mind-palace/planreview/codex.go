@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // codexDefaultModel was the default of Codex CLI 0.179.0 itself on 2026-12-27.
@@ -28,10 +30,73 @@ type codexReviewer struct{ settings Settings }
 func (codexReviewer) Name() string    { return NameCodex }
 func (codexReviewer) Company() string { return CompanyOpenAI }
 
-// codexNotice is what the user is told before Codex reviews: its sandbox
-// stops writes and the network, not reads (testdata/README.md).
-const codexNotice = "Codex runs in the repository and can read any file that you can read, in it and outside it, " +
-	"the plan file as it is among them. Masking covers only the text that is sent. What Codex reads can go to OpenAI."
+// codexNotice is what the user is told before Codex reviews: what its
+// commands can read (testdata/README.md).
+const codexNotice = "Codex runs in the repository and can read every file in it, the plan file as it is among them. " +
+	"Masking covers only the text that is sent. What Codex reads can go to OpenAI. " +
+	"clued starts Codex so that its commands see no file outside the repository, apart from the system folders " +
+	"and Codex's own program. That was seen to hold with Codex 0.179.0 on Linux."
+
+// codexProfile names the permission profile that a review runs under.
+const codexProfile = "clued-review"
+
+// codexFolder is the folder that Codex's commands must be able to read
+// besides the repository: Codex starts itself again inside its sandbox, and
+// without its own program no command runs. It is the package that Codex
+// installs itself as, where rg is beside the program, or else the folder of
+// the program. It is nothing when that folder holds more than programs: one
+// that the home folder is in, Codex's own folder, or one with a login in it.
+// The commands of Codex then fail, and it reviews the text alone.
+func codexFolder(program string) string {
+	resolved, err := filepath.EvalSymlinks(program)
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(resolved)
+	if root := filepath.Dir(dir); filepath.Base(dir) == "bin" && isFile(filepath.Join(root, "codex-package.json")) {
+		dir = root
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" || within(home, dir) || within(cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")), dir) ||
+		isFile(filepath.Join(dir, "auth.json")) {
+		return ""
+	}
+	return dir
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// within reports whether path is dir or in it, with links followed.
+func within(path, dir string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(filepath.Join(".", rel))
+}
+
+// codexFilesystem is what the commands of Codex may read, as the value of a
+// filesystem table: the system folders (":minimal"), the working folder and
+// folder, when there is one. Nothing may be written.
+func codexFilesystem(folder string) string {
+	entries := `":minimal"="read",":workspace_roots"="read"`
+	if key := tomlString(folder); folder != "" && key != "" {
+		entries += "," + key + `="read"`
+	}
+	return "{" + entries + "}"
+}
+
+// tomlString writes s as a TOML basic string, and nothing when s holds a
+// character that needs another escape than those of a quote and a backslash.
+func tomlString(s string) string {
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
+		return ""
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
 
 // codexSignedIn asks `codex login status`, which reads the stored login and
 // contacts nobody. It does not look at CODEX_API_KEY.
@@ -82,9 +147,9 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 	if err := os.WriteFile(schema, req.Schema, 0o600); err != nil {
 		return failed, errors.New("the temporary folder can not be written")
 	}
+	program, _ := findCLI(NameCodex)
 	res, err := runCLI(ctx, NameCodex, req.Dir, childEnv(os.Environ(), keep...), req.Prompt,
 		"exec", "-",
-		"--sandbox", "read-only",
 		"--ephemeral",
 		"--ignore-user-config",
 		"--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
@@ -92,6 +157,13 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 		// The commands that Codex runs get HOME, PATH and the like, and
 		// nothing else of this environment.
 		"-c", `shell_environment_policy.inherit="core"`,
+		// The commands read the system folders, the working folder and Codex
+		// itself, write nothing and have no network. There is no --sandbox:
+		// it wins over the profile, and its read-only mode reads every file
+		// that the user can read.
+		"-c", `default_permissions="`+codexProfile+`"`,
+		"-c", "permissions."+codexProfile+".filesystem="+codexFilesystem(codexFolder(program)),
+		"-c", "permissions."+codexProfile+".network={enabled=false}",
 		// A plan can live outside a git repository. The flag does not make
 		// Codex trust the folder: its .codex/config.toml stays unread.
 		"--skip-git-repo-check",

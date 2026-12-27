@@ -4766,7 +4766,10 @@ run would send. `bytes` is the size of `prompt`; `reviewers` are the
 repository, `api` for one that sees only the text sent. A `cli` reviewer runs
 without the variables of the environment that look like a secret by name or
 by value, apart from its own provider's key when it has no login; the
-commands that Codex runs get only `HOME`, `PATH` and the like. `state` is `ready`,
+commands that Codex runs get only `HOME`, `PATH` and the like, and read
+nothing outside the repository but the system folders and Codex's own
+program (a permission profile, seen to hold with Codex 0.179.0 on Linux).
+`state` is `ready`,
 `not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
 user before the first use), `key_source` (the provider's variable or
 `config.json`, for an `api` reviewer with a key) and `unknown_preselected` are

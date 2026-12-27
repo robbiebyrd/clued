@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -197,51 +198,56 @@ func (p Prompt) maskAnswer(s string) string {
 
 // maskAnswerText is maskAnswer for the text of an answer that did not fit the
 // format. It is shown, not parsed again, so it need not stay as it was: a
-// secret can be written with JSON escapes, which the rules do not see. The
-// text is masked as it is written first, and then once more as it reads
-// decoded; the decoded form is shown only when it held something more.
+// secret can be written with JSON escapes, which the rules do not see.
+//
+// JSON is written out again from its decoded values, each string masked as it
+// reads. Other text is masked as it is written and as it reads with its
+// escapes decoded, and there are two ways to the second: mask and decode, or
+// decode and mask. Where they differ, one form cut or hid a match of the
+// other, and nothing of the text is shown.
 func (p Prompt) maskAnswerText(s string) string {
-	masked := p.maskAnswer(s)
-	decoder := json.NewDecoder(strings.NewReader(masked))
+	if value, ok := decodeJSON(s); ok {
+		var out bytes.Buffer
+		encoder := json.NewEncoder(&out)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(p.maskValue(value)) != nil {
+			return privateMask
+		}
+		return p.maskAnswer(strings.TrimSuffix(out.String(), "\n"))
+	}
+	written := p.maskAnswer(s)
+	decoded := unescapeJSON(s)
+	if decoded == s {
+		return written
+	}
+	writtenFirst := p.maskAnswer(unescapeJSON(written))
+	switch {
+	case writtenFirst != p.maskAnswer(decoded):
+		return privateMask
+	case writtenFirst == unescapeJSON(written):
+		return written // decoding brought nothing to light
+	}
+	return writtenFirst
+}
+
+// decodeJSON decodes s when it is one JSON value and nothing else. A number
+// stays as it is written.
+func decodeJSON(s string) (any, bool) {
+	decoder := json.NewDecoder(strings.NewReader(s))
 	decoder.UseNumber()
 	var value any
-	if decoder.Decode(&value) == nil && !decoder.More() && onlySpace(decoder.Buffered()) {
-		var before, after bytes.Buffer
-		for out, v := range map[*bytes.Buffer]func() any{&before: func() any { return value }, &after: func() any { return p.maskValue(value) }} {
-			encoder := json.NewEncoder(out)
-			encoder.SetEscapeHTML(false)
-			if encoder.Encode(v()) != nil {
-				return privateMask
-			}
-		}
-		if before.String() == after.String() {
-			return masked
-		}
-		return p.maskAnswer(strings.TrimSuffix(after.String(), "\n"))
+	if decoder.Decode(&value) != nil {
+		return nil, false
 	}
-	decoded := unescapeJSON(masked)
-	if again := p.maskAnswer(decoded); again != decoded {
-		return again
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
 	}
-	return masked
+	return value, true
 }
 
-// onlySpace reports whether nothing but white space is left to read.
-func onlySpace(rest interface{ Read([]byte) (int, error) }) bool {
-	var buf [512]byte
-	for {
-		n, err := rest.Read(buf[:])
-		if strings.TrimSpace(string(buf[:n])) != "" {
-			return false
-		}
-		if err != nil {
-			return true
-		}
-	}
-}
-
-// maskValue masks every string of a decoded JSON value, the names of an
-// object included, and a number that the rules take for a secret.
+// maskValue gives a decoded JSON value with every string masked, the names
+// of an object included, and with a number that the rules take for a secret
+// masked too. It leaves value as it is.
 func (p Prompt) maskValue(value any) any {
 	switch v := value.(type) {
 	case string:
@@ -251,9 +257,11 @@ func (p Prompt) maskValue(value any) any {
 			return masked
 		}
 	case []any:
+		masked := make([]any, len(v))
 		for i := range v {
-			v[i] = p.maskValue(v[i])
+			masked[i] = p.maskValue(v[i])
 		}
+		return masked
 	case map[string]any:
 		masked := make(map[string]any, len(v))
 		for name, member := range v {

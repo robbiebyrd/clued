@@ -772,6 +772,42 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 		}
 	})
 
+	t.Run("an escaped secret in an array, every time", func(t *testing.T) {
+		for range 40 { // the order of a map once decided whether it was masked
+			r := ask(t, input, Options{}, invalid(`{"verdict":"perhaps","notes":["fine","key sk\u002dabcdefghijklmnopqrstuvwxyz123456"]}`))
+			if strings.Contains(r.Answer, secretKey) || strings.Contains(unescapeJSON(r.Answer), secretKey) || !strings.Contains(r.Answer, "fine") {
+				t.Fatalf("answer = %q", r.Answer)
+			}
+		}
+	})
+
+	t.Run("a secret with an escape after the part that a rule already takes", func(t *testing.T) {
+		const tail = "vwxyz123456"
+		for _, text := range []string{
+			`The key is sk-abcdefghijklmnopqrst\u0075` + tail + ` I think`,
+			`{"verdict":"perhaps","summary":"sk-abcdefghijklmnopqrst\u0075` + tail + `"}`,
+		} {
+			r := ask(t, input, Options{}, invalid(text))
+			if strings.Contains(r.Answer, tail) || r.Answer == "" {
+				t.Errorf("answer = %q", r.Answer)
+			}
+		}
+	})
+
+	t.Run("a private span of two lines, quoted with an escaped line break", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>the price of the merger is\n4 bn</private>\n"
+		for _, text := range []string{
+			`It says the price of the merger is\n4 bn there.`,
+			`{"verdict":"perhaps","summary":"the price of the merger is\n4 bn"}`,
+		} {
+			r := ask(t, in, Options{}, invalid(text))
+			if strings.Contains(r.Answer, "4 bn") || strings.Contains(r.Answer, "merger") || r.Answer == "" {
+				t.Errorf("answer = %q", r.Answer)
+			}
+		}
+	})
+
 	t.Run("an answer without anything to mask stays as it is", func(t *testing.T) {
 		const text = "I can not answer in <JSON> & \\n more."
 		if r := ask(t, input, Options{}, invalid(text)); r.Answer != text {

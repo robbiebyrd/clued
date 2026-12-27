@@ -24,8 +24,11 @@ Durations are single runs.
 - Leave `$schema` out of the findings schema: `claude` refuses the 2020-12 one.
 - Read `is_error`, not `subtype`, from `claude`: a failure also says
   `"subtype": "success"`.
-- Neither CLI is kept from the unmasked plan file. Codex can read any file the
-  user can read; `claude --restricted` any file in the repository.
+- Neither CLI is kept from the unmasked plan file: both can read any file in
+  the repository. Outside it, `claude --restricted` refuses, and Codex sees
+  only the system folders and its own program, but only under a permission
+  profile and without `--sandbox`: `--sandbox read-only` reads every file the
+  user can read, and wins over the profile.
 
 ## The schema that worked
 
@@ -80,9 +83,12 @@ schema's text as an argument.
 ### Recommended command
 
 ```
-codex exec - --sandbox read-only --ephemeral --ignore-user-config
+codex exec - --ephemeral --ignore-user-config
   --disable hooks --disable apps --disable plugins --disable remote_plugin
   -c 'approval_policy="never"' -c 'shell_environment_policy.inherit="core"'
+  -c 'default_permissions="clued-review"'
+  -c 'permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read","<folder of Codex>"="read"}'
+  -c 'permissions.clued-review.network={enabled=false}'
   --skip-git-repo-check --model <model> --json --output-schema <file> -o <file>
 ```
 
@@ -91,7 +97,9 @@ Folder: the repository. Prompt: stdin.
 | Part | Why |
 |---|---|
 | `-` | The prompt comes from stdin |
-| `--sandbox read-only` | Commands can not write and have no network. They **can read outside the repository**: `codex sandbox` in this mode read a file in the home folder and listed `~/.codex` |
+| No `--sandbox` | `--sandbox read-only` stops writes and the network, **not reads**: `codex sandbox` in this mode read a file in the home folder and listed `~/.codex`. Given together with the profile below, the flag won: a run of `codex exec` read a file beside the working folder and saw `~/.profile` |
+| `-c default_permissions="clued-review"` with `-c permissions.clued-review.filesystem={…}` | The commands read the system folders (`:minimal`: `/usr`, `/bin`, `/lib`, `/etc`), the working folder (`:workspace_roots`) and the one folder named, and write nothing (`Read-only file system`). See [What Codex's commands can read](#what-codexs-commands-can-read) |
+| `-c permissions.clued-review.network={enabled=false}` | No network for the commands, which is also what the profile does without it (`CODEX_SANDBOX_NETWORK_DISABLED=1`) |
 | `--ephemeral` | No rollout file. The same failing run in a scratch `CODEX_HOME` left one rollout without the flag and none with it; the good runs added nothing under `~/.codex/sessions` |
 | `--ignore-user-config` | `config.toml` is not read: no user MCP servers, and no hook trust, so user hooks do not run. The login is still used |
 | `--disable hooks` | A second lock: with trust bypassed, hooks ran under `--ignore-user-config` and did not with this flag |
@@ -288,6 +296,37 @@ so for Codex the evidence is that no rollout file was written.
 - Claude Code: one run without `CLUED_NO_CAPTURE` (`outside-folder`) was not
   captured either, because `--restricted` loads no plugin. Keep the variable
   as a second lock.
+
+### What Codex's commands can read
+
+Tried on 2026-12-27 with Codex 0.179.0 on Linux, where the sandbox is
+`bwrap`. The working folder held `inside.txt`, the folder above it
+`outside.txt`.
+
+| Run | `cat inside.txt` | `cat ../outside.txt` | `test -r ~/.profile` |
+|---|---|---|---|
+| `codex sandbox -P clued-review -c <profile>` (no model) | printed | `No such file or directory` | not readable; `~/.codex/auth.json` and the plugin's data folder neither |
+| `codex exec` with the profile, a model running the three commands | printed | `No such file or directory` | not readable |
+| `codex exec` with the profile **and** `--sandbox read-only` | printed | printed | readable |
+
+- Codex starts itself again inside the sandbox. Without read access to its
+  own program every command fails (`bwrap: execvp <path of codex>: No such
+  file or directory`), and the model can then judge the prompt alone. The
+  adapter therefore names one more folder: the package that Codex installs
+  itself as (`bin/codex` beside `codex-package.json`, with `rg` in
+  `codex-path/`), or else the folder of the resolved program. It names none
+  when that folder is one the home folder is in, `CODEX_HOME`, or holds an
+  `auth.json`.
+- A folder in the list that does not exist is accepted.
+- In a git worktree the commands can not read the main repository's `.git`,
+  so `git` fails there; reading files works.
+- A real review of design 0043-r7l with this command took 20 s and gave a
+  valid answer.
+- Not observed: macOS and Windows; an installation through npm or Homebrew,
+  where the program on `PATH` is a launcher and the native program is in
+  another folder (the commands would fail, as above); a version of Codex
+  that does not know `default_permissions`, which would fall back to its
+  default sandbox and read every file. Record again when the version moves.
 
 ## The open questions of plan 0069-8a8, section 1.1
 
