@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
 )
 
@@ -270,6 +271,7 @@ func (s *Service) FindSessions(ctx context.Context, args FindSessionsArgs) ([]se
 			return nil, err
 		}
 		addHotness(d, now)
+		withLinks(d)
 		kept = append(kept, d)
 	}
 	return kept, nil
@@ -684,6 +686,9 @@ func sessionSummary(stored session.Doc) session.Doc {
 			out[k] = v
 		}
 	}
+	if found := links.Of(stored); len(found) > 0 {
+		out["links"] = found
+	}
 	return out
 }
 
@@ -722,6 +727,7 @@ func (s *Service) FullSession(ctx context.Context, sessionID string) (session.Do
 	if err != nil {
 		return nil, fmt.Errorf("session %s: %w", sessionID, err)
 	}
+	withLinks(doc)
 	return doc, nil
 }
 

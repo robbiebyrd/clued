@@ -86,6 +86,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 )
 
 // Prefix is the root every route is registered under.
@@ -553,10 +554,16 @@ func (a *api) setSessionMeta(w http.ResponseWriter, r *http.Request, account str
 	if !idOrInvalid(w, "session id", id) || !a.decode(w, r, &body) {
 		return
 	}
-	for k := range body.Fields {
+	for k, v := range body.Fields {
 		if !sessionMetaFields[k] {
 			invalid(w, fmt.Sprintf("field %q is not session metadata", k))
 			return
+		}
+		if k == session.LinksField || k == session.UserLinksField {
+			if err := links.Check(v); err != nil {
+				invalid(w, fmt.Sprintf("field %q: %v", k, err))
+				return
+			}
 		}
 	}
 	if err := a.store.SetSessionMeta(writeCtx(r), account, id, body.Fields); err != nil {
@@ -568,7 +575,7 @@ func (a *api) setSessionMeta(w http.ResponseWriter, r *http.Request, account str
 
 // sessionMetaFields are the session fields SetSessionMeta may set over
 // the transport.
-var sessionMetaFields = map[string]bool{"memory": true, "title": true, "title_kind": true, "slug": true, "permission_mode": true, "pr_link": true, "worktree": true, "entrypoint": true, "claude_version": true}
+var sessionMetaFields = map[string]bool{"memory": true, "title": true, "title_kind": true, "slug": true, "permission_mode": true, "pr_link": true, "worktree": true, "entrypoint": true, "claude_version": true, session.LinksField: true, session.UserLinksField: true}
 
 func (a *api) stateChanges(w http.ResponseWriter, r *http.Request, account string) {
 	var q session.ActivityQuery

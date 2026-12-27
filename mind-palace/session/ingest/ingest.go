@@ -17,6 +17,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
@@ -54,6 +55,10 @@ type Service struct {
 	// account of the token, and refuses for good an event whose session id is
 	// not a single path element.
 	Remote bool
+
+	// Links, when set, finds the tickets, pull requests and documents that an
+	// event names, which are then kept on its session.
+	Links *links.Scanner
 
 	// Detach, when set, runs the session bookkeeping that need not finish
 	// before the event is stored (the first-sight upsert, a late git fill and
@@ -156,6 +161,9 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		}
 		if off, _ := event.String(MemoryOffField); off == "off" && sessionID != "" {
 			s.run(ctx, func(ctx context.Context) { s.markMemoryOff(ctx, s.AccountID, sessionID) })
+		}
+		if found := s.linksOf(tr.Event); len(found) > 0 && sessionID != "" {
+			s.run(ctx, func(ctx context.Context) { s.link(ctx, s.AccountID, sessionID, found, came) })
 		}
 		return tr, nil
 	}
@@ -362,6 +370,27 @@ func (s *Service) markMemoryOff(ctx context.Context, account, sessionID string) 
 	defer cancel()
 	if err := s.Store.SetSessionMeta(sctx, account, sessionID, session.Doc{"memory": "off"}); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
 		s.logger().Error("record memory off failed", "session_id", sessionID, "err", err)
+	}
+}
+
+// linksOf are the artifacts the event names, none without a scanner.
+func (s *Service) linksOf(decoded *agenthook.Event) []links.Link {
+	if s.Links == nil {
+		return nil
+	}
+	return s.Links.Event(decoded)
+}
+
+// link keeps on the session what an event of the time at names, after the
+// session's first-sight upsert. A session the store does not have is handled
+// as markMemoryOff does; a server from before the links keeps none.
+func (s *Service) link(ctx context.Context, account, sessionID string, found []links.Link, at time.Time) {
+	s.awaitStored(ctx, account, sessionID)
+	sctx, cancel := context.WithTimeout(ctx, s.timeout())
+	defer cancel()
+	err := s.Store.SetSessionMeta(sctx, account, sessionID, links.Fields(found, at))
+	if err != nil && !errors.Is(err, session.ErrNotFound) && !errors.Is(err, session.ErrLinksUnsupported) && ctx.Err() == nil {
+		s.logger().Error("record session links failed", "session_id", sessionID, "err", err)
 	}
 }
 

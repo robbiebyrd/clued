@@ -1,11 +1,12 @@
 // Package sessionsource implements prime.SessionSource, prime.MemorySource,
-// prime.TouchSource, prime.CheckSource, prime.BudgetSource and
-// prime.PeerSource over the captured session store: the most recent session
+// prime.TouchSource, prime.CheckSource, prime.BudgetSource,
+// prime.PeerSource and prime.LinkSource over the captured session store: the most recent session
 // captured for a working directory, with its most recent distinct Bash
 // commands, the memory bundle (session/memory) of that directory's
 // project, the sessions of its git origin that edited a branch's files,
 // the build and test checks its sessions ran, the current session's and
-// account's budget, and the other agents working in its git origin.
+// account's budget, the other agents working in its git origin, and the
+// tickets, pull requests and documents its sessions are linked to.
 package sessionsource
 
 import (
@@ -43,6 +44,7 @@ var (
 	_ prime.CheckSource   = (*Source)(nil)
 	_ prime.BudgetSource  = (*Source)(nil)
 	_ prime.PeerSource    = (*Source)(nil)
+	_ prime.LinkSource    = (*Source)(nil)
 )
 
 // now is the clock Budget reads today's start from, and Peers its window;
@@ -194,6 +196,37 @@ func (s *Source) Peers(ctx context.Context, cwd, self string, within time.Durati
 		})
 	}
 	out.SelfFiles = append(out.SelfFiles, r.SelfFiles...)
+	return out, nil
+}
+
+// Links returns the links of the sessions that started on branch in cwd's
+// git origin, in any worktree or clone, and of the session self; without a
+// branch or an origin, those of self and the newest other session whose
+// project path or working directory is exactly cwd (query.Service.WorkLinks).
+func (s *Source) Links(ctx context.Context, cwd, branch, self string) ([]ctxdata.Link, error) {
+	if cwd == "" {
+		return nil, nil
+	}
+	st, err := s.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args := query.WorkLinksArgs{Branch: branch, Dir: cwd, Self: self}
+	if branch != "" {
+		args.GitOrigin = Origin(ctx, cwd)
+	}
+	svc := &query.Service{Store: st, AccountID: s.accountID, Now: now}
+	found, err := svc.WorkLinks(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ctxdata.Link, 0, len(found))
+	for _, l := range found {
+		out = append(out, ctxdata.Link{
+			Kind: l.Kind, Provider: l.Provider, ID: l.ID, URL: l.URL, Title: l.Title, Source: l.Source,
+			SessionID: l.SessionID, SeenAt: l.SeenAt,
+		})
+	}
 	return out, nil
 }
 

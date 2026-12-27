@@ -399,7 +399,7 @@ func TestBudgetEndPrintsTheSectionFallbacks(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, m[name], want)
 		}
 	}
-	if len(r.Report.Sections) != 12 || !strings.HasPrefix(m["STORIES"], "0001-fvi") || r.SessionID != "sess-9" {
+	if len(r.Report.Sections) != 13 || !strings.HasPrefix(m["STORIES"], "0001-fvi") || r.SessionID != "sess-9" {
 		t.Errorf("the other sections must render: %v", m)
 	}
 }
@@ -462,7 +462,7 @@ func TestUnrenderablePrimeFallsBack(t *testing.T) {
 		return &ctxtmpl.Template{Name: "prime", Layer: ctxtmpl.LayerBuiltIn, Body: `{{section "ENV"}}{{template "missing"}}`}, nil
 	}
 	r := collector(t, repo(t)).CollectResult(context.Background(), Options{})
-	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "MEMORY", "BUILD"}
+	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "LINKS", "MEMORY", "BUILD"}
 	if len(r.Report.Sections) != len(want) {
 		t.Fatalf("sections = %d", len(r.Report.Sections))
 	}

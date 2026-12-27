@@ -1029,8 +1029,11 @@ func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 		return nil
 	}
 	set := bson.D{}
-	for k, v := range fields {
-		set = append(set, bson.E{Key: k, Value: v})
+	session.EachMetaPath(fields, func(path []string, v any) {
+		set = append(set, bson.E{Key: strings.Join(path, "."), Value: v})
+	})
+	if len(set) == 0 {
+		return nil
 	}
 	res, err := s.coll(sessions).UpdateOne(ctx, key("session_id", sessionID, "account_id", accountID), key("$set", set))
 	if err != nil {
@@ -1358,7 +1361,7 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 		limit = maxSessions
 	}
 	projection := key("_id", 0, "session_id", 1, "project_path", 1, "git_origin", 1, "git_branch", 1, "agent", 1, "project_slug", 1, "cwd", 1, "model", 1, "live_state", 1, "live_state_at", 1, "live_state_reason", 1,
-		"host.hostname", 1, "title", 1, "title_kind", 1, "slug", 1, "permission_mode", 1, "pr_link", 1, "worktree", 1, "entrypoint", 1, "claude_version", 1, "started_at", 1, "last_seen", 1)
+		"host.hostname", 1, "title", 1, "title_kind", 1, "slug", 1, "permission_mode", 1, "pr_link", 1, "worktree", 1, "entrypoint", 1, "claude_version", 1, session.LinksField, 1, session.UserLinksField, 1, "started_at", 1, "last_seen", 1)
 	return s.find(ctx, sessions, filter, projection, key("last_seen", -1), 0, limit)
 }
 

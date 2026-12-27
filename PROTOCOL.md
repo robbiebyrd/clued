@@ -2118,6 +2118,67 @@ last set under `meta`) and `session backfill` read them through
 `find_sessions` and `get_session_context` return the fields, and
 `find_sessions` filters by `title`.
 
+#### 4.7.1 Linked artifacts
+
+A session's `links` are the tickets, pull requests, documents and designs it
+is about (`session/links`). They are stored in two session fields, set
+through `SetSessionMeta` as the fields above:
+
+| Field | Holds |
+|---|---|
+| `links` | What clued detected |
+| `user_links` | What the user added, and what the user removed (`state: "removed"`) |
+
+Each is an object of links by key, the first 16 hex characters of a SHA-256
+over what identifies the artifact, so that every address of one Jira issue or
+pull request is one link:
+
+```
+{"<key>": {"kind": "ticket", "provider": "jira", "id": "ACME-123",
+           "url": "https://acme.atlassian.net/browse/ACME-123", "title": "…",
+           "source": "prompt", "seen_at": "<RFC3339>", "state": "removed"}}
+```
+
+Every attribute is a string and all but `kind` can be missing. `kind` is
+`ticket`, `pull_request`, `document`, `design` or `link`; `source` is `user`,
+or what named a detected one: `prompt`, `command`, `tool`, `session`
+(the `pr_link` field) or `branch` (a ticket key in `git_branch`; these last
+two are read from the session's fields and not stored in `links`).
+`SetSessionMeta` merges both fields by key and attribute, so hooks that run
+at the same time lose nothing of each other. A reader shows the user's link
+over the detected one, and leaves out a removed one until the user adds it
+again.
+
+Where the event is ingested (the daemon, `hook run --background` and the
+replay of the write-ahead log) the detection reads:
+
+| Event | What is read |
+|---|---|
+| A prompt | Addresses and ticket keys; `<private>…</private>` spans are left out |
+| A shell command that ran | Addresses in it; ticket keys only in a command about work (`git checkout`, `switch`, `branch`, `commit`, `worktree` and `push`, `gh pr`, `glab mr`, `jira`, `acli`); the addresses that `gh pr\|issue create` and `glab mr\|issue create` print |
+| A fetch or MCP call that ran | Addresses in its input, and a ticket key in an argument named for an issue or ticket; from the output only what a creating tool made |
+
+Files, search results and the pages read are not looked at. Known are the
+addresses of Jira, Linear, GitHub, GitLab, Bitbucket, Confluence, Google
+Docs, Notion and Figma; any other is no link unless the user adds it. A bare key such as `ACME-123` counts
+unless its project is a known other name (`UTF-8`, `SHA-256`), or, with
+`ticketProjects` set, only when its project is listed. At most 20 links are
+taken from one event and 64 KiB of a text is read.
+
+Links are content: metadata-only capture (`captureContent: false`) stores
+none, `redactAtCapture` masks them and `captureLinks: false` turns the
+detection off. A server from before them answers `POST /sessions/{id}/meta`
+with 400, and the client then stores the event without its links.
+
+`find_sessions`, `get_session_context` and `get_full_session` return `links`
+as one merged list, `session_links` and `session links` read and change it,
+and context templates read `.Links`: the links of the sessions of the last 30
+days that started on the checked-out branch in any clone of the origin, and
+of the current session; on the default branch or a detached HEAD those of the
+current session and the newest other one of the directory. There a link the
+user removed from one session is left out for the branch, unless the user
+added it to another.
+
 ### 4.8 The context cache and warming
 
 The context collector (`context …`, the `prime` listener of `hook run`, `prime_context`,
@@ -2126,7 +2187,7 @@ The context collector (`context …`, the `prime` listener of `hook run`, `prime
 project directory, `<config dir>/context/<first 16 hex of
 sha256(directory)>.json`, mode 0600 in a 0700 directory, never sent
 anywhere. It never holds the pull request, plans, stories, environment,
-working tree, check runs, peers or budget, which are read on every render. A cached value is used only
+working tree, check runs, peers, links or budget, which are read on every render. A cached value is used only
 while its fingerprint holds and it is within its maximum age (the impact
 source's: the git fingerprint, the server, account and session, and 60
 seconds).
@@ -2325,11 +2386,11 @@ missing days first and skips days with no sessions.
 `Agent sessions, memory, context and code; JSON results unless noted.`
 Every tool returns JSON text (`prime_context` and `render_context` plain
 text, which their descriptions call data about the project, not
-instructions); a failure is a tool error carrying the message. All tools except `remember`, `forget_memory`, `restore_session`,
+instructions); a failure is a tool error carrying the message. All tools except `remember`, `session_links`, `forget_memory`, `restore_session`,
 `export_session` and `forget_session` are marked read-only;
 `forget_memory` and `forget_session` are marked destructive.
 
-**Token budgets.** Every tool but `remember`, `forget_memory`, `get_digest`,
+**Token budgets.** Every tool but `remember`, `session_links`, `forget_memory`, `get_digest`,
 `restore_session`, `export_session` and `forget_session` takes `max_tokens`, the approximate size of its result in tokens, estimated
 as the JSON's length over four (default 4,000 for `find_sessions`, the
 `search_*` tools, `usage`, `file_history`, `find_errors`, `get_limits` and
@@ -2356,6 +2417,7 @@ malformed one, is an error.
 | `find_sessions` | `project_path` (regex), `git_origin` (regex), `query` (regex against project path or cwd), `title` (regex), `live_state` (`working`, `waiting`, `ended`), `hotness` (`hot`, `warm`, `cool`, `cold`), `agent` (`claude-code` or `codex`; another value is a tool error naming both; omitted, every agent; `claude-code` also matches a session with no stored agent), `limit` (default 10, max 500) | sessions, newest first: `session_id`, `agent` (`claude-code` or `codex`; always present, `claude-code` for a session stored without one), `project_path`, `git_origin`, `git_branch` (the branch it started on), `host.hostname`, `project_slug` (the server project slug of `git_origin`), `cwd`, `model` (when known, section 4.5), `live_state`, `live_state_at`, `live_state_reason` (when known, section 4.6), `hotness`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` (when set, section 4.7), `started_at`, `last_seen`, `event_count` |
 | `get_session_context` | `session_id` (required) | metadata (`session` with `agent` (as in `find_sessions`), `model` and `model_changed_at` once known, `live_state`, `live_state_at` and `live_state_reason` once known, `hotness`, and the section 4.7 fields once set), `turns` (`turns`, `total_ms`, `mean_ms`, `longest_ms` from the turns' durations, section 6.1.4; `null` without any), `telemetry` (the session's OpenTelemetry events of section 7.10 summed: `events`, `prompts`, `api_requests`, `api_errors`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `api_ms`, `models`, `tools` (`name`, `calls`, `failures`, `total_ms`, most calls first, at most 10), `last_error` (`model`, `status_code`, `error`, `timestamp`) and `truncated` past 10 000 events; `null` without any, or against a server that has no telemetry), the most recent distinct Bash commands, first and last transcript lines, the latest memory records, and `usage` (the session's group of the `usage` tool, with its per-model breakdown; `null` when no usage is recorded); `notes` (one line per part left out, absent when none: against a server without `agentEvents`, section 7.3, `top_commands` is empty and the note says why) |
 | `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events; only those stored under the current account id (section 4.2) |
+| `session_links` | `session_id` (default: the current session; required on the server's `/mcp`), `add` (objects with `ref`, required: a web address, a ticket key such as `ACME-123` or `owner/repo#7`; `title`; `kind`: `ticket`, `pull_request`, `document`, `design` or `link`, default from the ref), `remove` (refs, or the id or address of a link the session has) | `{"session_id", "links"}`: the session's links after the change (section 4.7.1), the user's first. At most 50 changes in a call; one ref that names nothing changes nothing and is an error, as is a capture that stores no links |
 | `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | shell commands (Claude Code's Bash, Codex's shell), newest first |
 | `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first |
 | `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the call's repository directory, 6.4; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
@@ -2373,7 +2435,7 @@ malformed one, is an error.
 | `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk; for a Codex session its rollout files under `codexSessionsDir`, without the two overrides, with the result and the refusals of `session restore` (section 9) |
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`, and `lines_without_original` when it is not zero (section 9, `session export`): the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
-| `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
+| `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, LINKS (section 4.7.1), MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
 | `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
 | `list_context_templates` | `cwd` (as `prime_context`'s) | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
@@ -3115,7 +3177,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}`; `last_seen` moves forward only, so an older `at` changes nothing (a server from before this rule writes any `at`) |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a session the account does not have is silently ignored) | `{"session_id"}` |
 | `POST /sessions/{id}/model` | `{"model", "at", "if_newest"}` (`at` defaults to now; `if_newest`, for an event that is stored late: a session that has a model keeps it when its `model_changed_at` or `model_late_at` is after `at`, or, without a `model_late_at`, its `last_seen`; `model_late_at` then becomes `at`, but nothing is written when the model is the stored one without a `model_late_at`; a server from before this key ignores it and writes the model) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
-| `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
+| `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `links` and `user_links` (section 4.7.1; a malformed link is 400) and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7), merging links by key and attribute; 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session, with `agent` and `rollout_files` when it has them |
 | `GET /sessions/{id}/full` | none; `?lists=` names the lists to join, with a comma between them: `transcript_lines`, `subagent_lines`, `blobs`, `hook_events` (another name is 400 `invalid`; without it, all four) | the session joined with the lines, blobs (without content) and events the token's account stored for it; what another account stored under the same session id is left out. A list that is not asked for has no key. A server from before `lists` ignores it and joins all four. The answer grows with the session: a client reads a session in parts ("A whole session", below) |
@@ -4679,6 +4741,7 @@ export [--session id]… [--project re] [--since day|time] [--format md|html|jso
 import <file.jsonl|export.zip>
 otel-export [--session id]… [--project re] [--since day|time]
 limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]
+links [session] [--add ref [--kind k] [--title t]]… [--remove ref]…
 activities [--session id] [--git-origin re] [--project-path re] [--kind k]… [--since t] [--include-rejected] [--limit n]
 report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown|json] [--project-path re] [--git-origin re]
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
@@ -5382,7 +5445,9 @@ the environment:
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), `url-login` (the login in an address, below), each match replaced by `[REDACTED:<rule>]`, also right after a written escape (below; the escape stays), and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line, text blob, OpenTelemetry attribute and fact read from the lines (the session's title, for one) is masked, and the keys of their objects by the same built-in rules (not by `redactPatterns`, which could match a field's name); a key that is then the same as another one gets ` (2)`, ` (3)`, … in the order of the original keys, so no entry is lost. A written escape is one such as `\n`, `\012`, `\x0A`, `\u003c` or `\U0000000a` in JSON or a program held in a text, or `%0A` in an address (a percent code counts when it holds a digit). `\a` does not count before `sk-`, so a folder or branch written `\ask-…` stays as it is; a Windows folder such as `\nsk-…` does not, when 20 or more letters, digits, `-` or `_` follow `sk-`. A credential right after a terminal colour code, `\cJ`, `\xA` or `\u22` is not recognised. `url-login` masks the user name and password of `scheme://user:password@host`, and what is before the host of an http or https address (`https://token@host`). Scheme, host and path stay: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name alone of another address (`ssh://git@host`) stays too. Each sign of the address can be written as itself, as an escape (`\/`, `\:`, `\u002f`, `\x2f`) or as a percent code of one to three levels (`%2F`, `%252F`, `%25252F`), also `://` in part: `https:\/\/`, `https\://`, `https%3A%2F%2F`, `https%3A//` and `https:%2F%2F` are all read. A login ends where an address in a text does, so write a password with special characters with their percent codes, as git expects them (`%5C` for a backslash). A password is not recognised when it has one of these as it is: a space, a control or invisible character, `"`, `<`, `>`, `/`, `?`, `#`; a backslash that begins no escape; a `%` before the number of a control character (`%0A`); `&quot;`, `&lt;` or `&gt;`; one of `'`, `` ` ``, `[`, `]` or a punctuation mark that is not ASCII (`§`, `–`), unless an ASCII letter or digit or one of `@!$%*^~_-` follows; or, after one to five digits at its start, which can be a port, one of `,` `;` <code>&#124;</code> `(` `)` `[` `]` `{` `}` `'` `` ` `` or a character that is not ASCII (in an address with percent codes also `&` or `+`). A user name, or a token alone, is recognised when it has only letters, digits and `-._~!$&*+=^%{}`, a token alone only those of ASCII. A masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`), in texts only, not in the keys of an object; one that does not compile is logged and skipped |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd`, `payload.item.cwd` and `payload.thread_settings.cwd`, the `cwd` of each environment in `payload.state.environments.environments`, and the `workdir` or `working_directory` of a command) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). A folder in the line that is no absolute path is below the `cwd` sent with it, or without one below the session's `cwd`. An address that cannot be decoded, a relative folder with neither, and a command with an `environment_id` that names no absolute path count as a matching directory, because the folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). For a rollout file, the capture of Codex goes by the same folders before it sends a line: it stores nothing more of the session, its hook events included, also in later processes (sections 4.3.1 and 4.4.2). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
-| `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title` and `title_kind` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
+| `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title`, `title_kind`, `links` and `user_links` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
+| `captureLinks` | `CLUED_CAPTURE_LINKS` | `true` (absent) | `false` stops the detection of the tickets, pull requests and documents that a session names (section 4.7.1); those the user adds are stored all the same. The variable takes a boolean |
+| `ticketProjects` | `CLUED_TICKET_PROJECTS` | `[]` | The ticket projects (`["ACME", "OPS"]`; the variable: `ACME,OPS`) whose bare keys (`ACME-123`) count as tickets. Empty: every key does whose project is not a known other name such as `UTF` or `SHA`. The address of a ticket always counts |
 | `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's `codeSync`, `codeSyncMaxFileBytes` and `codeSyncExclude` when it sends them |
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
 | `codeSyncExclude` | | `[]` | Extra globs (`path.Match` syntax) relative to the worktree root kept out of code sync: without a slash a glob matches a file or directory name at any depth (`*.gen.go`, `testdata`), with one it is anchored at the root (`web/dist`); a matching directory excludes everything below it. A glob that does not compile is skipped with a warning |

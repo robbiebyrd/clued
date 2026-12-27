@@ -621,9 +621,18 @@ func (s *Store) SetSessionMeta(_ context.Context, accountID, sessionID string, f
 	if d == nil {
 		return session.ErrNotFound
 	}
-	for k, v := range fields {
-		d[k] = deepCopy(v)
-	}
+	session.EachMetaPath(fields, func(path []string, v any) {
+		at := d
+		for _, name := range path[:len(path)-1] {
+			next, ok := at[name].(session.Doc)
+			if !ok {
+				next = session.Doc{}
+				at[name] = next
+			}
+			at = next
+		}
+		at[path[len(path)-1]] = deepCopy(v)
+	})
 	return nil
 }
 
@@ -799,7 +808,7 @@ func (s *Store) FindSessions(_ context.Context, q session.SessionQuery) ([]sessi
 	out := []session.Doc{}
 	for _, d := range page(found, 0, limit) {
 		p := project(d, "session_id", "project_path", "git_origin", "git_branch", "agent", "project_slug", "cwd", "model", "live_state", "live_state_at", "live_state_reason",
-			"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen")
+			"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", session.LinksField, session.UserLinksField, "started_at", "last_seen")
 		if hostname, ok := d.Map("host")["hostname"]; ok {
 			p["host"] = session.Doc{"hostname": hostname}
 		}

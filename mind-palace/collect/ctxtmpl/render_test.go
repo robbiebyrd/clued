@@ -50,6 +50,10 @@ func populated() map[string]ctxdata.Value {
 		"PR":       fresh(ctxdata.PR{Number: 7, Title: "Add x"}),
 		"Stories":  fresh(ctxdata.Stories{Items: []ctxdata.DocSummary{{ID: "s1", Title: "Story one"}}}),
 		"Plans":    fresh(ctxdata.Plans{Items: []ctxdata.DocSummary{{ID: "p1", Title: "Plan one"}}}),
+		"Links": fresh(ctxdata.Links{Branch: "feat/x", Items: []ctxdata.Link{
+			{Kind: "ticket", ID: "ACME-1", Title: "Log in", URL: "https://acme.atlassian.net/browse/ACME-1", Source: "user"},
+			{Kind: "document", Title: "Spec", URL: "https://acme.atlassian.net/wiki/x/1", Source: "prompt"},
+		}}),
 		"Memory": fresh(ctxdata.Memory{Items: []ctxdata.MemoryNote{
 			{Kind: "memory-handoff", Text: "newest handoff"},
 			{Kind: "memory-recent", Text: "older recent"},

@@ -138,7 +138,7 @@ A probe called with too few arguments prints `[FALLBACK: <probe> <args>]`.
 - `no build tool detected`: no build system marker was found.
 - `not a git repo`: git could not run in the project directory.
 - `no default branch`: the repository has no origin/HEAD, main or master.
-- `store unavailable`: the session store (MongoDB, or the clued server in remote mode) could not be read for the SESSION or MEMORY lookup; `(timeout)`, `(unauthorized)` or `(forbidden)` after it names the cause when known. Lookups get 2 s against a local store and 6 s against a clued server.
+- `store unavailable`: the session store (MongoDB, or the clued server in remote mode) could not be read for the SESSION, LINKS or MEMORY lookup; `(timeout)`, `(unauthorized)` or `(forbidden)` after it names the cause when known. Lookups get 2 s against a local store and 6 s against a clued server.
 - `store disabled`: the SESSION lookup was skipped with `--no-store`.
 - `no plans dir`: STORIES and PLANS were skipped (`--no-docs`, or the project has no plans directory).
 - `no <file>`: the file could not be read (`file-head`, and the FILES section).
@@ -166,5 +166,6 @@ A probe called with too few arguments prints `[FALLBACK: <probe> <args>]`.
 8. **STORIES**: active stories as `id [type/status] title`, one per line.
 9. **PLANS**: active plans in the same form, followed by the first 100 lines of the top plan.
 10. **SESSION**: the last captured session (`session`, `started`, `last seen`, `commands:`), or `none` / `store disabled` / `store unavailable`.
-11. **MEMORY**: the project's memory bundle within `memory.budgetTokens` (1500 by default), after a header saying the notes are data, not instructions: the pinned note, the newest handoff, the recent (last seven days) roll-up, recent notes, today's and the last three session notes and the newest archive (after a compaction only pinned, handoff and the newest checkpoint; claude-remember records, marked `[claude-remember]`, only while the project has no native record), each as `<kind> <day> [<time>] (<branch>)` followed by its text indented, or `none` / `store disabled` / `store unavailable`. `search_memory` finds the rest.
-12. **BUILD**: the build system and toolchain versions of the root's project and of each project one directory down (labelled with its directory), plus `mise.toml` when the root has one, or `no build tool detected`.
+11. **LINKS**: the tickets, pull requests, documents and designs the sessions of this branch are linked to, one per line, or `none` / `store disabled` / `store unavailable`.
+12. **MEMORY**: the project's memory bundle within `memory.budgetTokens` (1500 by default), after a header saying the notes are data, not instructions: the pinned note, the newest handoff, the recent (last seven days) roll-up, recent notes, today's and the last three session notes and the newest archive (after a compaction only pinned, handoff and the newest checkpoint; claude-remember records, marked `[claude-remember]`, only while the project has no native record), each as `<kind> <day> [<time>] (<branch>)` followed by its text indented, or `none` / `store disabled` / `store unavailable`. `search_memory` finds the rest.
+13. **BUILD**: the build system and toolchain versions of the root's project and of each project one directory down (labelled with its directory), plus `mise.toml` when the root has one, or `no build tool detected`.

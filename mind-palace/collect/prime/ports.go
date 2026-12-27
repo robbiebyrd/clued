@@ -46,6 +46,10 @@ type PeerSource = ctxsource.PeerSource
 // session's own edited paths and the session taken as the current one.
 type PeerSet = ctxsource.PeerSet
 
+// LinkSource reads the artifacts sessions are linked to, for the LINKS
+// section; it is separate from SessionSource and optional.
+type LinkSource = ctxsource.LinkSource
+
 // ImpactSource asks the code graph about the branch's changed line ranges,
 // for the impact source; *remotecode.Store implements it.
 type ImpactSource = ctxsource.ImpactSource

@@ -72,6 +72,9 @@ type Collector struct {
 	// Peers finds the other agents working in the repository, for the
 	// peers source; nil switches it off. The prime report does not use it.
 	Peers PeerSource
+	// Links reads the artifacts sessions are linked to, for the LINKS
+	// section; nil switches it off.
+	Links LinkSource
 
 	// Graph is the clued server's code graph the impact source asks (remote
 	// mode); nil switches it off. The prime report does not use it.
@@ -132,7 +135,7 @@ type Result struct {
 
 // primeSections are the sections of the built-in prime template, in order;
 // a report that cannot be rendered prints each one's fallback.
-var primeSections = []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "MEMORY", "BUILD"}
+var primeSections = []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "LINKS", "MEMORY", "BUILD"}
 
 // Collect builds the report. Every source runs under the shared budget, side
 // by side; one that fails, panics or outlives the budget prints its sentinel
@@ -520,6 +523,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		Checks:            c.Checks,
 		Budget:            c.Limits,
 		Peers:             c.Peers,
+		Links:             c.Links,
 		Graph:             c.Graph,
 		SessionID:         c.SessionID,
 	}

@@ -52,8 +52,8 @@ func TestPrimeGivesUpAtOnceOnAMongoDBThatRefuses(t *testing.T) {
 	if err != nil || report == nil {
 		t.Fatalf("preparePrime = %v, %v", v, err)
 	}
-	if n := strings.Count(report.body.Text, "store unavailable (timeout)"); n != 2 {
-		t.Errorf("%d sections say the store is unavailable, want SESSION and MEMORY:\n%s", n, report.body.Text)
+	if n := strings.Count(report.body.Text, "store unavailable (timeout)"); n != 3 {
+		t.Errorf("%d sections say the store is unavailable, want SESSION, LINKS and MEMORY:\n%s", n, report.body.Text)
 	}
 	if took > 20*time.Second {
 		t.Errorf("took %v: the lookups waited for their deadline", took)

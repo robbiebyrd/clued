@@ -399,9 +399,38 @@ var HookContentFields = []string{"prompt", "tool_response", "message", "last_ass
 
 // SessionContentFields are the session-record fields that carry content:
 // the title (the one Claude Code generated from the conversation, or the
-// user's own) and its kind. Metadata-only capture does not set them and
+// user's own) and its kind, and the links, which prompts and commands named.
+// Metadata-only capture does not set them and
 // PurgeContent removes them; the other session metadata stays.
-var SessionContentFields = []string{"title", "title_kind"}
+var SessionContentFields = []string{"title", "title_kind", LinksField, UserLinksField}
+
+// LinksField and UserLinksField are the session fields with the tickets, pull
+// requests and documents a session is linked to: what clued detected and what
+// the user said (package session/links). Each is an object of links by key, a
+// link an object of texts.
+const (
+	LinksField     = "links"
+	UserLinksField = "user_links"
+)
+
+// EachMetaPath calls set with each value that SetSessionMeta writes and the
+// path it goes to. A field replaces the stored one, but the links are merged
+// into the stored ones, attribute by attribute: hooks of one session run at
+// the same time, and each knows only the links that it found.
+func EachMetaPath(fields Doc, set func(path []string, value any)) {
+	for field, value := range fields {
+		entries := asDoc(value)
+		if field != LinksField && field != UserLinksField || entries == nil {
+			set([]string{field}, value)
+			continue
+		}
+		for key, entry := range entries {
+			for name, v := range asDoc(entry) {
+				set([]string{field, key, name}, v)
+			}
+		}
+	}
+}
 
 // HookContentEnrichments are the hook-event enrichments that copy content
 // (privacy-redact-memory holds a memory record's text, redacted); they go
@@ -550,6 +579,11 @@ var ErrUnsupported = errors.New("operation not supported by this store")
 // that part out on it; file_history and search_commands report it.
 var ErrAgentEventsUnsupported = errors.New("the server has no agent events")
 
+// ErrLinksUnsupported is what SetSessionMeta returns (by errors.Is) for links
+// from a store that does not know them, as the remote adapter does against a
+// server from before them.
+var ErrLinksUnsupported = errors.New("the server does not store session links")
+
 // HookEventFillField is the one hook event field HookEventsWithout and
 // SetHookEventFieldIfAbsent accept: the neutral projection of the event.
 const HookEventFillField = "agent_event"
@@ -661,12 +695,15 @@ type Store interface {
 	// not have is ErrNotFound. Where the store is local it also takes
 	// agent and project_path, which session migrate session-agents
 	// (ingest.Relabel) writes; the server's transport does not.
+	// LinksField and UserLinksField are merged into the stored ones
+	// (EachMetaPath), each write in one atomic step. A remote store whose
+	// server does not know them returns ErrLinksUnsupported.
 	SetSessionMeta(ctx context.Context, accountID, sessionID string, fields Doc) error
 	// FindSessions projects session_id, project_path, git_origin,
 	// git_branch, host.hostname (only the host name of host), cwd, model,
 	// live_state, live_state_at, live_state_reason, title, title_kind,
 	// slug, permission_mode, pr_link, worktree, entrypoint, claude_version,
-	// started_at and last_seen, sorted by last_seen descending.
+	// links, user_links, started_at and last_seen, sorted by last_seen descending.
 	FindSessions(ctx context.Context, q SessionQuery) ([]Doc, error)
 	// InsertHookEvent stores one event as given. A MemorySaved event whose
 	// memory.hash the account already holds is dropped without error. An

@@ -32,6 +32,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlp"
@@ -241,6 +242,7 @@ func New(opts Options) *Daemon {
 		WALPath:   opts.Config.WalPath,
 		Timeout:   opts.StoreTimeout,
 		Remote:    opts.Config.Remote(),
+		Links:     links.ScannerFor(opts.Config),
 		// Session bookkeeping runs on tracked goroutines under the daemon's
 		// own context, so a slow store never stalls a hook and shutdown waits
 		// for the writes in flight.

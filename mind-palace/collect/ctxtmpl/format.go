@@ -57,6 +57,18 @@ func sessionBody(s *ctxdata.Session) string {
 	return SessionBody(&s.SessionSnapshot)
 }
 
+// LinkLine is one link on a line: its kind, then its id, title and address
+// as far as it has them.
+func LinkLine(l ctxdata.Link) string {
+	parts := []string{strings.ReplaceAll(l.Kind, "_", " ") + ":"}
+	for _, s := range []string{l.ID, l.Title, l.URL} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
 // MemoryBody renders memory notes as the MEMORY section does: the header,
 // then a line per note (its kind, day, time and branch) and its text
 // indented; no notes is "none".

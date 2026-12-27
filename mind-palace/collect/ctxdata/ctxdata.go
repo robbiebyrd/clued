@@ -248,6 +248,27 @@ type Peers struct {
 	Note string
 }
 
+// Link is one ticket, pull request, document or design that a session is
+// linked to. Kind is ticket, pull_request, document, design or link; ID what
+// people call it (ACME-123, owner/repo#7), "" without such a name; URL is ""
+// for a ticket named by its key alone. Source is user when the user added it,
+// else what named it (prompt, command, tool, session, branch).
+type Link struct {
+	Kind, Provider, ID, URL, Title, Source string
+	SessionID                              string // the session it is from
+	SeenAt                                 time.Time
+}
+
+// Links is what the current work is linked to, the user's own links first,
+// then the ones named last, at most twenty. Branch is the branch whose
+// sessions they are from; "" when they are the current session's and the
+// newest other one's of the directory.
+type Links struct {
+	Meta
+	Branch string
+	Items  []Link
+}
+
 // LimitWindow is one usage limit: the share used and when it resets (zero
 // when the sample did not say).
 type LimitWindow struct {

@@ -599,7 +599,7 @@ func TestRootGainsOnlySessionGroup(t *testing.T) {
 	if !reflect.DeepEqual(groups["story"], wantStory) {
 		t.Errorf("story group = %v", groups["story"])
 	}
-	wantSession := []string{"activities", "backfill", "code-sync", "config-pull", "context", "daemon", "digest", "export", "find", "forget", "full", "import", "limits", "login", "logout", "mcp", "memory", "memory-ingest", "migrate", "otel-export", "otlp-env", "otlp-trust", "report", "restore", "search", "search-commands", "search-memory", "status", "transcript", "usage", "whoami"}
+	wantSession := []string{"activities", "backfill", "code-sync", "config-pull", "context", "daemon", "digest", "export", "find", "forget", "full", "import", "limits", "links", "login", "logout", "mcp", "memory", "memory-ingest", "migrate", "otel-export", "otlp-env", "otlp-trust", "report", "restore", "search", "search-commands", "search-memory", "status", "transcript", "usage", "whoami"}
 	if !reflect.DeepEqual(groups["session"], wantSession) {
 		t.Errorf("session group = %v, want %v", groups["session"], wantSession)
 	}
@@ -880,7 +880,7 @@ func toolNames(t *testing.T, ctx context.Context, cs *mcp.ClientSession) []strin
 	return names
 }
 
-var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "render_context", "list_context_templates", "remember", "forget_memory"}
+var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "render_context", "list_context_templates", "remember", "forget_memory", "session_links"}
 
 func TestSessionMCPListsTheSixteenTools(t *testing.T) {
 	sessionEnv(t, seedSessions(t))

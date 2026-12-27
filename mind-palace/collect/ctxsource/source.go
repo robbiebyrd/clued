@@ -170,6 +170,15 @@ type PeerSource interface {
 	Peers(ctx context.Context, cwd, self string, within time.Duration) (PeerSet, error)
 }
 
+// LinkSource reads the artifacts sessions are linked to. It is optional and
+// separate from SessionSource; nil switches the links source off.
+type LinkSource interface {
+	// Links returns the links of the sessions that started on branch in
+	// cwd's git origin, and of the session self; without a branch or an
+	// origin, those of self and the newest other session of cwd.
+	Links(ctx context.Context, cwd, branch, self string) ([]ctxdata.Link, error)
+}
+
 // ImpactSource asks the code graph which symbols a set of changed line
 // ranges touches and which callers each has outside the changed files
 // (graph/impact); *remotecode.Store implements it. It is set only in
@@ -284,6 +293,9 @@ type Deps struct {
 	// Peers finds the other agents working in the repository the peers
 	// source shows; nil switches it off.
 	Peers PeerSource
+	// Links reads the artifacts sessions are linked to, for the links
+	// source; nil switches it off.
+	Links LinkSource
 	// Graph is the clued server's code graph, which the impact source
 	// asks; nil (local mode) switches it off.
 	Graph ImpactSource

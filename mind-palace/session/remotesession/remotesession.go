@@ -294,7 +294,14 @@ func (s *Store) SetSessionMeta(ctx context.Context, _ string, sessionID string, 
 	if len(fields) == 0 {
 		return nil
 	}
-	return s.do(ctx, "POST", sessionPath(sessionID, "/meta"), map[string]any{"fields": fields}, nil)
+	err := s.do(ctx, "POST", sessionPath(sessionID, "/meta"), map[string]any{"fields": fields}, nil)
+	var refused *remote.Error
+	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest && (fields[session.LinksField] != nil || fields[session.UserLinksField] != nil) {
+		// The writers make only fields that the server's check takes, so it
+		// is one that does not know them.
+		return fmt.Errorf("%w: %w", session.ErrLinksUnsupported, err)
+	}
+	return err
 }
 
 func (s *Store) SetLiveState(ctx context.Context, _ string, sessionID, state, reason string, at time.Time) (string, bool, error) {

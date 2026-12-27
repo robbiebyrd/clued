@@ -110,6 +110,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		c.Checks = src
 		c.Limits = src
 		c.Peers = src
+		c.Links = src
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {
@@ -404,7 +405,7 @@ func (a *App) primeCmd() *cobra.Command {
 	var noSnapshot bool
 	c := &cobra.Command{
 		Use:   "prime",
-		Short: "The composite report: ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY, BUILD",
+		Short: "The composite report: ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, LINKS, MEMORY, BUILD",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()

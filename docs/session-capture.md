@@ -100,7 +100,36 @@ all; `session forget` takes back what was, and `retentionDays` bounds how
 long MongoDB keeps the rest. With `captureContent` set to `false` only
 metadata is written: sessions, which events and tools ran, file paths,
 timestamps, models and usage, but no transcript, prompt, tool input or
-output, or title.
+output, title or link.
+
+## Linked artifacts
+
+clued links each session to the tickets, pull requests, documents and designs
+it is about. It detects them in your prompts, in the commands and the fetch
+and MCP calls that run, in the branch name and in the pull request Claude
+Code records: addresses of Jira, Linear, GitHub, GitLab, Bitbucket,
+Confluence, Google Docs, Notion and Figma, and bare ticket keys such as
+`ACME-123`. Files and pages that are only read are left out.
+
+`/clued-link` asks you for what is missing or wrong. You can also do it from
+a shell:
+
+```bash
+scripts/clued session links                         # what the current session is linked to
+scripts/clued session links --add ACME-123 --title "Log in with a passkey"
+scripts/clued session links --add https://acme.atlassian.net/wiki/spaces/ENG/pages/123456
+scripts/clued session links --remove OPS-7
+```
+
+What you add stays apart from what was detected, and what you remove stays
+off the session even when it is detected again. The links are part of the
+session's metadata (`links` in `find_sessions` and `get_session_context`), the
+prime report shows those of the branch in its LINKS section, and
+[context templates](context-templates.md) read them as `.Links`.
+
+If other names in your prompts look like ticket keys, list your projects in
+`ticketProjects`; `captureLinks: false` turns the detection off. With
+`captureContent` set to `false` no links are stored.
 
 ## Enrichers
 
@@ -161,6 +190,7 @@ These read only Claude Code's lines and skip or find nothing in Codex's:
 | `find_sessions` | Find previous sessions, newest first; regex filters on project path, cwd and git origin, or one `live_state` (`working`, `waiting`, `ended`) or `hotness` (`hot`: active in the last 30 minutes, `warm`: the last hour, `cool`: earlier today, `cold`: before); or a `title` regex, or an `agent` (`claude-code`, `codex`); each session carries its `agent`, current `model`, `live_state` and `hotness` once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set |
 | `get_session_context` | Metadata, the most recent distinct Bash commands, the first and last transcript lines, the session's latest memory records, and its token usage and estimated cost; with the session's model, state, title and pull request link once known, and its turns (count, total, mean and longest duration) |
 | `get_full_session` | The record: metadata, transcript, subagent lines, blob metadata and hook events, or only the `sections` asked for; only what was stored under the current account id |
+| `session_links` | The tickets, pull requests, documents and designs a session is linked to; `add` and `remove` change them first (see [Linked artifacts](#linked-artifacts)) |
 | `search_commands` | Search the shell commands run in previous sessions (Claude Code's Bash, Codex's shell tool: events whose `agent_event.tool.kind` is `shell`); rejected calls left out unless `include_rejected` |
 | `search_memory` | Search clued's memory across every session and machine of the account (session notes, day, recent and archive roll-ups, notes, handoffs, pinned notes, checkpoints, digests, and the claude-remember records captured before native memory): regex over the text, optional `kind`, `project` (a project key), `include_private`, `session_id`, `git_origin` or `project_path` scope (see [Native memory](#native-memory)) |
 | `remember` | Write a note, a `handoff` for the next sessions or the project's `pinned` note; `private` keeps it out of every bundle and export; `project` defaults to the server's working directory's |
@@ -210,6 +240,7 @@ prints JSON.
 | `session forget [--session id]... [--project re] [--before day] [--limit n]` | Delete captured sessions from the store (local MongoDB or the server) with everything stored for them; at least one criterion; `--limit` deletes the oldest n and reports `more` when others match |
 | `session usage [--by session\|model\|day] [--session id] [--git-origin re] [--project re] [--since day] [--until day] [--limit n]` | Token usage and estimated cost (what `usage` does) |
 | `session limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]` | The context and usage-limit samples (what `get_limits` does) |
+| `session links [session] [--add ref [--kind k] [--title t]] [--remove ref]` | The tickets, pull requests and documents a session is linked to, and your changes to them (what `session_links` does); the session defaults to the current one |
 | `session activities [--session id] [--git-origin re] [--project-path re] [--kind k]... [--since t] [--include-rejected] [--limit n]` | What the agent did, newest first, repeats collapsed (what `get_activities` does) |
 | `session report [--day d \| --from d --to d] [--include kinds] [--format markdown\|json] [--project-path re] [--git-origin re]` | The activity report of a day or a range: one section per session, one `[HH:MM] <icon> <label>: <detail>` row per activity, sub-agents with what they returned, the size in tokens |
 | `session digest [--day d \| --from d --to d] [--engine claude\|none] [--model m] [--force] [--show]` | The first-person retro of a day or a range, written by `claude -p` from the report and kept as a memory record of kind `digest` (`get_digest`, `search_memory`, the prime report's MEMORY section); `--engine none` prints the report and the prompt |
@@ -285,7 +316,9 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)). `/clued-setup` asks when Codex is installed |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored; restart the daemon after you change it |
-| `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
+| `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles or links. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
+| `captureLinks` | `true` | `CLUED_CAPTURE_LINKS` | `false` stops the detection of [linked artifacts](#linked-artifacts); you can still add them |
+| `ticketProjects` | `[]` | `CLUED_TICKET_PROJECTS` | The projects whose bare keys count as tickets (`["ACME", "OPS"]`); empty: any key that is not a known other name such as `UTF-8` |
 | `codeSync` | off | `CLUED_CODE_SYNC` | Remote mode only: `true` uploads the source of every git repository Claude Code works in to the server's code store; see [Code sync](code-sync.md) |
 | `codeSyncMaxFileBytes` | `1048576` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | Files larger than this are sent as path and size only |
 | `codeSyncExclude` | `[]` | | Globs relative to the repository root kept out of code sync (`["*.gen.go", "web/dist"]`) |
