@@ -1,0 +1,55 @@
+---
+id: 0323-zlc
+title: The Voyage embedder paces its requests and honors Retry-After
+purpose: Keep embedding under the provider's request limit instead of discovering it through 429s.
+type: feat
+status: in_progress
+priority: "2"
+created: "2026-12-27T20:14:46.583Z"
+updated: "2026-12-27T20:16:50.972Z"
+started: "2026-12-27T20:16:50.972Z"
+tags:
+  - embedding
+  - voyage
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued.git
+    local: ~/clued
+    files:
+      - mind-palace/session/embed/voyage/voyage.go
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+---
+
+# The Voyage embedder paces its requests and honors Retry-After
+
+## Problem Statement
+
+The Voyage client sends every request at once. Each enrichment pass sends one request per account with pending lines, and semantic-search queries send one each, so under a low limit (3 requests a minute on a key without a payment method) most calls are refused. Even with the refusal made transient, the loop would then retry at every pass and burn the whole allowance on refusals.
+
+**Impact:** Embedding stalls under a low limit, and the log fills with refusals.
+
+## Steps
+
+### 1: A request pacer on the embedder
+
+`voyage.Embedder` gets `RequestsPerMinute` (0: unpaced). Before a call it waits, within the context, until the minimum interval since the last call has passed. A 429 holds the next call for the `Retry-After` the answer carries, or for one interval (or `DefaultRetryAfter` when unpaced) without one.
+
+### 2: The operator sets it
+
+In robbiebyrd/clued-cloud: `--embed-rpm` / `CLUED_CLOUD_EMBED_RPM` on `cmd/clued-cloud/ai.go`, README table row, and `CLUED_CLOUD_EMBED_RPM=3` in Keeping-History/infra while the key has no payment method.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: cd mind-palace && go test -race ./session/embed/...
+- [ ] [MANUAL] With `CLUED_CLOUD_EMBED_RPM=3` on clued.cloud, the log shows no `voyage: rate limited` over an hour of capture and `embed_lines` in `llm_usage` keeps growing.
+
+## Work Log
