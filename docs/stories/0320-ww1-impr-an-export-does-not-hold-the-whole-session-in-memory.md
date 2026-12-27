@@ -3,10 +3,11 @@ id: 0320-ww1
 title: An export does not hold the whole session in memory
 purpose: The export of a session of 840 MB takes 8 GB of memory on the machine that asks for it.
 type: impr
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-26T20:09:25.779Z"
-updated: "2026-12-26T20:09:26.558Z"
+updated: "2026-12-27T13:06:13.567Z"
+started: "2026-12-26T20:18:28.385Z"
 tags:
   - export
   - memory
@@ -17,11 +18,11 @@ planned_end: ""
 order: 0
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # An export does not hold the whole session in memory
@@ -48,8 +49,12 @@ See whether `session import` can read a large `session.json` part by part as wel
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/export`: the files of an export are the same as before, and a released import reads them
-- [ ] VERIFY: A synthetic session of 800 MB is exported with less than 1 GB of memory; the numbers are in the work log
+- [x] VERIFY: `cd mind-palace && go test -race ./session/export`: the files of an export are the same as before, and a released import reads them
+- [x] VERIFY: A synthetic session of 800 MB is exported with less than 1 GB of memory; the numbers are in the work log
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T20:18:28.927Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-27T13:06:13.567Z - The export reads each list through the new Store.EachPart and writes it as it comes; answers without parts are decoded as they arrive. Measured over HTTP with a synthetic session of the reported counts (32,626 lines, 43,261 subagent lines, 34,700 events, 1,059 blobs; session.json 977 MB), peak memory before and after: zip 6,421 to 413 MB, md 2,236 to 370, html 2,069 to 311, jsonl 2,868 to 81; as a Codex session zip 10,849 to 384, jsonl 5,195 to 91. Every file is byte for byte the same, and the previous build imports the new zip. session import reads session.json part by part too: 4,910 to 85 MB.

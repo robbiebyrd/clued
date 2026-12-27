@@ -215,7 +215,11 @@ func (s *Store) do(ctx context.Context, method, path string, in, out any) error 
 	if session.IsReplay(ctx) {
 		h = http.Header{replayHeader: {"1"}}
 	}
-	err := s.c.DoHeader(ctx, method, path, h, in, out)
+	return sentinel(s.c.DoHeader(ctx, method, path, h, in, out))
+}
+
+// sentinel maps an error of the client to the port's.
+func sentinel(err error) error {
 	switch {
 	case err == nil:
 		return nil
@@ -350,7 +354,7 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, li
 	wants := func(list string) bool { return slices.Contains(lists, list) }
 	joined := session.Doc{}
 	if wants(session.ListHookEvents) {
-		events, err := s.allHookEvents(ctx, sessionID)
+		events, err := collect(func(fn partFunc) error { return s.eachHookEvents(ctx, sessionID, fn) })
 		if errors.Is(err, session.ErrUnsupported) {
 			return s.inOneAnswer(ctx, sessionID, "", lists)
 		}
@@ -370,17 +374,83 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, li
 		return nil, err
 	}
 	if wants(session.ListTranscript) {
-		if joined[session.ListTranscript], err = s.allTranscriptLines(ctx, sessionID); err != nil {
+		joined[session.ListTranscript], err = collect(func(fn partFunc) error { return s.eachTranscriptLine(ctx, sessionID, fn) })
+		if err != nil {
 			return nil, err
 		}
 	}
 	if wants(session.ListSubagents) {
-		if joined[session.ListSubagents], err = s.allSubagentLines(ctx, accountID, sessionID); err != nil {
+		joined[session.ListSubagents], err = collect(func(fn partFunc) error { return s.eachSubagentLine(ctx, accountID, sessionID, fn) })
+		if err != nil {
 			return nil, err
 		}
 	}
 	maps.Copy(full, joined)
 	return full, nil
+}
+
+// partFunc takes a part of a list, as session.Store.EachPart gives it.
+type partFunc = func(at int, docs []session.Doc) error
+
+// collect is the list whose parts read gives.
+func collect(read func(fn partFunc) error) ([]session.Doc, error) {
+	all := []session.Doc{}
+	err := read(func(at int, docs []session.Doc) error {
+		all = append(all[:at], docs...)
+		return nil
+	})
+	return all, err
+}
+
+// EachPart asks for lines and hook events page by page. The lines of one
+// subagent, the blobs, and what an older server has only in the full session
+// come in one answer, which is decoded as it arrives.
+func (s *Store) EachPart(ctx context.Context, accountID, sessionID, list string, fn func(at int, docs []session.Doc) error) error {
+	switch list {
+	case session.ListTranscript:
+		return s.eachTranscriptLine(ctx, sessionID, fn)
+	case session.ListSubagents:
+		return s.eachSubagentLine(ctx, accountID, sessionID, fn)
+	case session.ListBlobs:
+		parts := session.NewParts(fn)
+		if err := s.stream(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID}, "", parts.Add); err != nil {
+			return err
+		}
+		return parts.Flush()
+	case session.ListHookEvents:
+		given := false
+		err := s.eachHookEvents(ctx, sessionID, func(at int, docs []session.Doc) error {
+			given = true
+			return fn(at, docs)
+		})
+		if !given && errors.Is(err, session.ErrUnsupported) {
+			return s.eachOfFull(ctx, sessionID, list, fn)
+		}
+		return err
+	}
+	return fmt.Errorf("%q is no list of a session", list)
+}
+
+// eachOfFull gives one list of the full session, which is one answer. A server
+// that does not know the lists of a query sends the others too; they are
+// skipped.
+func (s *Store) eachOfFull(ctx context.Context, sessionID, list string, fn partFunc) error {
+	parts := session.NewParts(fn)
+	if err := s.stream(ctx, "GET", sessionPath(sessionID, "/full")+"?lists="+list, nil, list, parts.Add); err != nil {
+		return err
+	}
+	return parts.Flush()
+}
+
+// stream gives the documents of a request whose answer has no parts one by one
+// (remote.Each), with their sizes.
+func (s *Store) stream(ctx context.Context, method, path string, in any, key string, fn func(d session.Doc, size int) error) error {
+	return sentinel(remote.Each(remote.WithTimeout(ctx, wholeTimeout), s.c, method, path, in, key, func(d session.Doc, size int) error {
+		if d == nil {
+			return nil
+		}
+		return fn(normalizeDoc(d), size)
+	}))
 }
 
 // inOneAnswer is the full session with lists as one answer. A server that does
@@ -448,22 +518,35 @@ func (p *pager) page(ctx context.Context, get func(ctx context.Context, limit in
 	}
 }
 
-// maxStepsBack is how often allTranscriptLines goes back before it asks for
+// maxStepsBack is how often eachTranscriptLine goes back before it asks for
 // all lines in one answer. One change far up in a very long transcript takes
 // four steps.
 const maxStepsBack = 10
 
-// allTranscriptLines reads the lines page by page. An offset counts the lines
+// eachTranscriptLine reads the lines page by page. An offset counts the lines
 // the store has at that moment, so every page starts with the last line of the
 // one before. When it does not, lines came in or went away further up: the
 // last ones read are dropped, more each time, and read again.
-func (s *Store) allTranscriptLines(ctx context.Context, sessionID string) ([]session.Doc, error) {
-	lines := []session.Doc{}
+func (s *Store) eachTranscriptLine(ctx context.Context, sessionID string, fn partFunc) error {
+	var seqs []any // of the lines read and not dropped
+	given := 0     // how many lines fn has
+	give := func(lines []session.Doc) error {
+		at := len(seqs)
+		if len(lines) == 0 && at == given {
+			return nil
+		}
+		for _, l := range lines {
+			seqs = append(seqs, l["seq"])
+			session.JoinedLine(l)
+		}
+		given = len(seqs)
+		return fn(at, lines)
+	}
 	p, drop := pager{s, sessionID, pageLines}, pageLines
 	for steps := 0; steps < maxStepsBack; {
 		q := session.LineQuery{SessionID: sessionID}
-		overlap := min(len(lines), 1)
-		q.Offset = len(lines) - overlap
+		overlap := min(len(seqs), 1)
+		q.Offset = len(seqs) - overlap
 		var page []session.Doc
 		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
 			q.Limit = limit + overlap
@@ -471,63 +554,56 @@ func (s *Store) allTranscriptLines(ctx context.Context, sessionID string) ([]ses
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if overlap > 0 && (len(page) == 0 || page[0]["seq"] != lines[q.Offset]["seq"]) {
-			lines = lines[:max(len(lines)-drop, 0)]
+		if overlap > 0 && (len(page) == 0 || page[0]["seq"] != seqs[q.Offset]) {
+			seqs = seqs[:max(len(seqs)-drop, 0)]
 			drop *= 8
 			steps++
 			continue
 		}
 		drop = pageLines
-		for _, l := range page {
-			session.JoinedLine(l)
+		if err := give(page[overlap:]); err != nil {
+			return err
 		}
-		lines = append(lines[:q.Offset], page...)
 		if len(page) < q.Limit {
-			return lines, nil
+			return nil
 		}
 	}
-	return s.oneList(ctx, sessionID, session.ListTranscript)
-}
-
-// oneList is a list of the full session, as one answer.
-func (s *Store) oneList(ctx context.Context, sessionID, list string) ([]session.Doc, error) {
-	full, err := s.inOneAnswer(ctx, sessionID, "?lists="+list, []string{list})
-	if err != nil {
-		return nil, err
+	seqs = seqs[:0]
+	if err := give(nil); err != nil {
+		return err
 	}
-	return full.Docs(list), nil
+	return s.eachOfFull(ctx, sessionID, session.ListTranscript, fn)
 }
 
-// allSubagentLines reads the lines of one subagent after the other. A subagent
+// eachSubagentLine reads the lines of one subagent after the other. A subagent
 // whose id the server takes from no client, which another program stored, is
 // only in the full session.
-func (s *Store) allSubagentLines(ctx context.Context, accountID, sessionID string) ([]session.Doc, error) {
+func (s *Store) eachSubagentLine(ctx context.Context, accountID, sessionID string, fn partFunc) error {
 	ids, err := s.SubagentIDs(ctx, accountID, sessionID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if slices.ContainsFunc(ids, func(id string) bool { return !session.SafeID(id) }) {
-		return s.oneList(ctx, sessionID, session.ListSubagents)
+		return s.eachOfFull(ctx, sessionID, session.ListSubagents, fn)
 	}
-	all := []session.Doc{}
+	parts := session.NewParts(fn)
 	for _, id := range ids {
-		lines, err := s.SubagentLines(ctx, accountID, sessionID, id)
+		body := map[string]string{"session_id": sessionID, "subagent_id": id}
+		err := s.stream(ctx, "POST", prefix+"/subagent-lines/query", body, "", func(l session.Doc, size int) error {
+			return parts.Add(session.JoinedLine(l), size)
+		})
 		if err != nil {
-			return nil, err
-		}
-		for _, l := range lines {
-			all = append(all, session.JoinedLine(l))
+			return err
 		}
 	}
-	return all, nil
+	return parts.Flush()
 }
 
-func (s *Store) allHookEvents(ctx context.Context, sessionID string) ([]session.Doc, error) {
-	all := []session.Doc{}
+func (s *Store) eachHookEvents(ctx context.Context, sessionID string, fn partFunc) error {
 	q, p := session.HookEventQuery{SessionID: sessionID}, pager{s, sessionID, pageLines}
-	for {
+	for at := 0; ; {
 		var page session.HookEventPage
 		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
 			q.Limit = limit
@@ -535,15 +611,20 @@ func (s *Store) allHookEvents(ctx context.Context, sessionID string) ([]session.
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		all = append(all, page.Events...)
+		if len(page.Events) > 0 {
+			if err := fn(at, page.Events); err != nil {
+				return err
+			}
+		}
 		if page.Next == "" {
-			return all, nil
+			return nil
 		}
 		if page.Next == q.After {
-			return nil, fmt.Errorf("the clued server at %s gives the same page of hook events again", s.c.BaseURL())
+			return fmt.Errorf("the clued server at %s gives the same page of hook events again", s.c.BaseURL())
 		}
+		at += len(page.Events)
 		q.After = page.Next
 	}
 }

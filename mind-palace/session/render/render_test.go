@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -130,5 +131,22 @@ func TestRedactedLinesAreNoted(t *testing.T) {
 	in.Lines[7]["redacted"] = []any{"api-key"}
 	if m := render.Build(in); !m.Redacted || !strings.Contains(string(render.Markdown(m)), "masked") {
 		t.Error("a redacted line is not noted")
+	}
+}
+
+// The lines after a truncation take the place of those dropped.
+func TestABuilderDropsLines(t *testing.T) {
+	said := func(text string) session.Doc {
+		return session.Doc{"line": map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}}}
+	}
+	var b render.Builder
+	for _, text := range []string{"one", "two", "three"} {
+		b.Add(said(text))
+	}
+	b.Truncate(1)
+	b.Add(said("four"))
+	want := render.Build(render.Input{Session: session.Doc{"session_id": "s"}, Lines: []session.Doc{said("one"), said("four")}})
+	if got := b.Model(session.Doc{"session_id": "s"}, nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("the model is %+v, want %+v", got, want)
 	}
 }

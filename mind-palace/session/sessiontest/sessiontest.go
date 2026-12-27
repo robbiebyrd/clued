@@ -139,6 +139,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"full session of a session with nothing else has empty arrays", fullSessionEmpty},
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
 		{"full session joins only the lists asked for", fullSessionLists},
+		{"the parts of a list are the list", partsAreTheList},
 		{"hook event pages follow each other, whatever comes in or goes", hookEventPages},
 		{"hook event pages start at an offset", hookEventOffsets},
 		{"hook event pages end at a size", hookEventPageSize},
@@ -1385,6 +1386,58 @@ func fullSessionEmpty(t *testing.T, s session.Store) {
 		if got := docList(t, doc, k); len(got) != 0 {
 			t.Errorf("%s = %#v, want empty", k, got)
 		}
+	}
+}
+
+func partsAreTheList(t *testing.T, s session.Store) {
+	seedTwoAccounts := func(account string, from int) {
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1-" + account, AccountID: account, LastSeen: t0}))
+		id := "s1-" + account
+		var lines []session.TranscriptLine
+		var subagent []session.SubagentLine
+		for i := range session.MaxPartDocs + 3 {
+			lines = append(lines, tl(id, from+i, "human", account))
+			subagent = append(subagent, session.SubagentLine{SessionID: id, SubagentID: fmt.Sprint("a", i%2), Seq: i, Line: map[string]any{"n": float64(i)}, AccountID: account})
+			must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": id, "hook_event_name": "Stop", "n": i, "account_id": account, "created_at": t0.Add(time.Duration(i) * time.Second)}))
+		}
+		must(t, s.UpsertTranscriptLines(ctx, lines))
+		must(t, s.UpsertSubagentLines(ctx, subagent))
+		for i := range 3 { // two of them are more than one part holds
+			must(t, s.UpsertBlob(ctx, blob(id, "tool-result", fmt.Sprint("b", 3-i), strings.Repeat("x", session.MaxPartBytes*2/3), account)))
+		}
+	}
+	seedTwoAccounts("acc", 0)
+	seedTwoAccounts("other", 7)
+	read := func(account, id, list string) []session.Doc {
+		got := []session.Doc{}
+		must(t, s.EachPart(ctx, account, id, list, func(at int, docs []session.Doc) error {
+			if at != len(got) {
+				t.Errorf("%s: a part at %d after %d documents", list, at, len(got))
+			}
+			got = append(got, docs...)
+			return nil
+		}))
+		return got
+	}
+	full := ok(s.FullSession(ctx, "acc", "s1-acc"))
+	for _, list := range session.FullLists {
+		want := docList(t, full, list)
+		if list == session.ListBlobs {
+			want = ok(s.Blobs(ctx, "acc", "s1-acc"))
+		}
+		if len(want) < 3 {
+			t.Fatalf("%s: %d documents are stored", list, len(want))
+		}
+		eq(t, list, read("acc", "s1-acc", list), want)
+		eq(t, list+" of a session the account does not have", read("acc", "s1-other", list), []session.Doc{})
+		stop := errors.New("stop")
+		calls := 0
+		if err := s.EachPart(ctx, "acc", "s1-acc", list, func(int, []session.Doc) error { calls++; return stop }); err != stop || calls != 1 {
+			t.Errorf("%s: %d calls, err = %v, want the error of the first", list, calls, err)
+		}
+	}
+	if err := s.EachPart(ctx, "acc", "s1-acc", "sessions", func(int, []session.Doc) error { return nil }); err == nil {
+		t.Error("a list that no session has is read")
 	}
 }
 

@@ -441,6 +441,10 @@ func (h *harness) FullSession(ctx context.Context, accountID, sessionID string, 
 	return h.as(accountID).FullSession(ctx, accountID, sessionID, lists...)
 }
 
+func (h *harness) EachPart(ctx context.Context, accountID, sessionID, list string, fn func(at int, docs []session.Doc) error) error {
+	return h.as(accountID).EachPart(ctx, accountID, sessionID, list, fn)
+}
+
 func (h *harness) HookEvents(ctx context.Context, q session.HookEventQuery) (session.HookEventPage, error) {
 	return h.as(q.AccountID).HookEvents(ctx, q)
 }

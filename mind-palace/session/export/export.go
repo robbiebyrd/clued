@@ -13,11 +13,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,9 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
-	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
-	"github.com/robbiebyrd/clued/mind-palace/session/render"
 )
 
 // Format names the bundle layout a zip holds.
@@ -48,47 +46,11 @@ type Bundle struct {
 	HookEvents      []session.Doc `json:"hook_events"`
 }
 
-// ID is the bundle's session id.
-func (b Bundle) ID() string {
-	id, _ := b.Session.String("session_id")
-	return id
-}
-
-// Load reads one of the account's sessions from the store.
-func Load(ctx context.Context, store session.Store, accountID, sessionID string) (Bundle, error) {
-	full, err := store.FullSession(ctx, accountID, sessionID, session.ListTranscript, session.ListSubagents, session.ListHookEvents)
-	if err != nil {
-		return Bundle{}, fmt.Errorf("session %s: %w", sessionID, err)
-	}
-	blobs, err := store.Blobs(ctx, accountID, sessionID)
-	if err != nil {
-		return Bundle{}, err
-	}
-	b := Bundle{Format: Format, Session: session.Doc{}, Blobs: blobs}
-	for k, v := range full {
-		switch k {
-		case "transcript_lines":
-			b.TranscriptLines = docs(v)
-		case "subagent_lines":
-			b.SubagentLines = docs(v)
-		case "hook_events":
-			b.HookEvents = docs(v)
-		case "blobs", "_id":
-		default:
-			b.Session[k] = v
-		}
-	}
-	for _, lines := range [][]session.Doc{b.TranscriptLines, b.SubagentLines} {
-		if err := addOriginals(ctx, store, accountID, sessionID, lines); err != nil {
-			return Bundle{}, err
-		}
-	}
-	return b, nil
-}
-
 // addOriginals puts the original text beside each line of another agent than
 // Claude Code. A store is not asked for the lines of Claude Code, which have
-// none: a server from before the texts still exports its sessions.
+// none: a server from before the texts still exports its sessions. The lines
+// are a part of the session's, so only the texts from the first to the last of
+// them are read.
 func addOriginals(ctx context.Context, store session.Store, accountID, sessionID string, lines []session.Doc) error {
 	files := map[string]map[int]session.Doc{} // by subagent, "" for the transcript
 	for _, l := range lines {
@@ -102,25 +64,24 @@ func addOriginals(ctx context.Context, store session.Store, accountID, sessionID
 		files[subagent][intOf(l["seq"])] = l
 	}
 	for subagent, bySeq := range files {
-		q := session.OriginalQuery{AccountID: accountID, SessionID: sessionID, SubagentID: subagent}
+		seqs := slices.Sorted(maps.Keys(bySeq))
+		last := seqs[len(seqs)-1]
+		q := session.OriginalQuery{AccountID: accountID, SessionID: sessionID, SubagentID: subagent, FromSeq: seqs[0], Limit: len(seqs)}
 		for {
 			page, err := store.OriginalLines(ctx, q)
 			if err != nil {
 				return fmt.Errorf("session %s: the original text of its lines: %w", sessionID, err)
-			}
-			if len(page) == 0 {
-				break
 			}
 			for _, o := range page {
 				if l := bySeq[o.Seq]; l != nil {
 					setOriginal(l, o.Original, o.OriginalBytes)
 				}
 			}
-			next := page[len(page)-1].Seq + 1
-			if next <= q.FromSeq { // past the largest int, or a server that ignores FromSeq
+			// The end, or a server that ignores FromSeq.
+			if len(page) == 0 || page[len(page)-1].Seq >= last || page[len(page)-1].Seq < q.FromSeq {
 				break
 			}
-			q.FromSeq = next
+			q.FromSeq = page[len(page)-1].Seq + 1
 		}
 	}
 	return nil
@@ -144,15 +105,11 @@ func setOriginal(l session.Doc, text string, length int) {
 	}
 }
 
-// withoutOriginal counts the lines of another agent than Claude Code that have
-// no original text: what is written of them is the decoded line.
-func withoutOriginal(lines []session.Doc) (n int) {
-	for _, l := range lines {
-		if original, _ := l.String("original"); original == "" && ofOtherAgent(l) {
-			n++
-		}
-	}
-	return n
+// lacksOriginal reports whether the line is one of another agent than Claude
+// Code without an original text: what is written of it is the decoded line.
+func lacksOriginal(l session.Doc) bool {
+	original, _ := l.String("original")
+	return original == "" && ofOtherAgent(l)
 }
 
 func docs(v any) []session.Doc {
@@ -194,68 +151,6 @@ func maskLine(r *redact.Redactor, l session.Doc) session.Doc {
 	return l
 }
 
-// Redact masks the bundle with r: every string of every document, and the
-// original text of a line in place.
-func (b Bundle) Redact(r *redact.Redactor) Bundle {
-	mask := func(list []session.Doc) []session.Doc {
-		out := make([]session.Doc, len(list))
-		for i, d := range list {
-			masked, _ := r.Value(d)
-			out[i] = masked.(session.Doc)
-		}
-		return out
-	}
-	masked, _ := r.Value(b.Session)
-	b.Session = masked.(session.Doc)
-	lines := func(list []session.Doc) []session.Doc {
-		out := make([]session.Doc, len(list))
-		for i, l := range list {
-			out[i] = maskLine(r, l)
-		}
-		return out
-	}
-	b.TranscriptLines = lines(b.TranscriptLines)
-	b.SubagentLines = lines(b.SubagentLines)
-	b.HookEvents = mask(b.HookEvents)
-	blobs := make([]session.Doc, len(b.Blobs))
-	for i, d := range b.Blobs {
-		if enc, _ := d.String("encoding"); enc == "base64" {
-			blobs[i] = d
-			continue
-		}
-		m, _ := r.Value(d)
-		blobs[i] = m.(session.Doc)
-	}
-	b.Blobs = blobs
-	return b
-}
-
-// Model is the bundle as session/render reads it, usage given.
-func (b Bundle) Model(usage *render.Usage) render.Model {
-	return render.Build(render.Input{Session: b.Session, Lines: b.TranscriptLines, Usage: usage})
-}
-
-// WriteJSONL writes the transcript as the agent did, one stored line per row,
-// by seq: the original text of a line that has one, else the decoded line, HTML
-// not escaped, as restore writes it. The lines of a session with several
-// rollouts follow each other in one file.
-func (b Bundle) WriteJSONL(w io.Writer) error {
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	for _, l := range b.TranscriptLines {
-		if original, _ := l.String("original"); original != "" {
-			if _, err := io.WriteString(w, original+"\n"); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := enc.Encode(l["line"]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // maxBundle is the largest session.json that import reads, in bytes, so that a
 // damaged zip cannot fill the memory. It holds a Codex line twice, decoded and
 // as it was written. Tests lower it.
@@ -266,45 +161,6 @@ func checkSize(n uint64) error {
 		return fmt.Errorf("session.json is too large: %d bytes, and session import reads at most %d", n, maxBundle)
 	}
 	return nil
-}
-
-// WriteZip writes the bundles into one zip: <id>/session.json (the bundle,
-// what import reads), <id>/<id>.jsonl and <id>/<id>.md. models gives the
-// rendered Markdown of each bundle, by id. A bundle that import would not read
-// back is an error.
-func WriteZip(w io.Writer, bundles []Bundle, models map[string]render.Model) error {
-	zw := zip.NewWriter(w)
-	for _, b := range bundles {
-		id := b.ID()
-		if !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) {
-			return fmt.Errorf("session id %q is not a single path element", id)
-		}
-		raw, err := json.MarshalIndent(session.JSONTimes(b), "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := checkSize(uint64(len(raw))); err != nil {
-			return fmt.Errorf("session %s: %w", id, err)
-		}
-		var jsonl bytes.Buffer
-		if err := b.WriteJSONL(&jsonl); err != nil {
-			return err
-		}
-		for name, content := range map[string][]byte{
-			id + "/session.json":     raw,
-			id + "/" + id + ".jsonl": jsonl.Bytes(),
-			id + "/" + id + ".md":    render.Markdown(models[id]),
-		} {
-			f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Now()})
-			if err != nil {
-				return err
-			}
-			if _, err := f.Write(content); err != nil {
-				return err
-			}
-		}
-	}
-	return zw.Close()
 }
 
 // Imported counts what Import wrote.
@@ -370,7 +226,7 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 				out.NotTried = len(names) - i
 				return out, fmt.Errorf("the import stopped before %s: %w", name, err)
 			}
-			b, err := readBundle(files[name])
+			b, err := scanBundle(files[name])
 			var stop error
 			if err == nil {
 				if err = importBundle(ctx, store, accountID, b, false, &out); err != nil {
@@ -378,7 +234,7 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 				}
 			}
 			if err != nil {
-				out.Failed = append(out.Failed, Failed{File: name, SessionID: b.ID(), Reason: err.Error()})
+				out.Failed = append(out.Failed, Failed{File: name, SessionID: b.id(), Reason: err.Error()})
 			}
 			if stop != nil {
 				out.NotTried = len(names) - i - 1
@@ -395,7 +251,7 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 	if err != nil {
 		return out, err
 	}
-	return out, importBundle(ctx, store, accountID, b, true, &out)
+	return out, importBundle(ctx, store, accountID, b.inParts(), true, &out)
 }
 
 // The codes with which MongoDB refuses a user: Unauthorized and
@@ -419,27 +275,6 @@ func everySession(ctx context.Context, store session.Store, accountID string, er
 		return err
 	}
 	return session.Answers(ctx, store, accountID)
-}
-
-// readBundle reads one session.json. Its size is checked in the header: the zip
-// reader ends with an error at content that is longer than that.
-func readBundle(f *zip.File) (Bundle, error) {
-	if err := checkSize(f.UncompressedSize64); err != nil {
-		return Bundle{}, err
-	}
-	rc, err := f.Open()
-	if err != nil {
-		return Bundle{}, err
-	}
-	defer rc.Close()
-	var b Bundle
-	if err := json.NewDecoder(rc).Decode(&b); err != nil {
-		return Bundle{}, err
-	}
-	if b.Format != Format {
-		return Bundle{}, fmt.Errorf("format %q is not %s", b.Format, Format)
-	}
-	return b, nil
 }
 
 // errRollout refuses the JSONL of a Codex session. Its lines would be stored
@@ -509,17 +344,13 @@ func bundleFromJSONL(path string) (Bundle, error) {
 
 // importBundle writes one session. jsonl is set for a JSONL transcript, which
 // names no agent.
-func importBundle(ctx context.Context, store session.Store, accountID string, b Bundle, jsonl bool, out *Imported) error {
-	id := b.ID()
+func importBundle(ctx context.Context, store session.Store, accountID string, b bundle, jsonl bool, out *Imported) error {
+	id := b.id()
 	if id == "" || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) {
 		return fmt.Errorf("session id %q is not a single path element", id)
 	}
-	for _, list := range [][]session.Doc{b.TranscriptLines, b.SubagentLines} {
-		for _, l := range list {
-			if !validSeq(l["seq"]) {
-				return fmt.Errorf("session %s: a line has the seq %v, which is not a whole number from 0 to %d", id, l["seq"], maxSeq)
-			}
-		}
+	if b.badSeq != nil {
+		return fmt.Errorf("session %s: a line has the seq %v, which is not a whole number from 0 to %d", id, *b.badSeq, maxSeq)
 	}
 	stored, err := store.GetSession(ctx, accountID, id)
 	existed := err == nil
@@ -530,20 +361,20 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		return fmt.Errorf("session %s is stored for the agent %s, and a JSONL is read as Claude Code's; import it from a zip export", id, agent)
 	}
 	s := session.Session{SessionID: id, AccountID: accountID}
-	s.ProjectPath, _ = b.Session.String("project_path")
-	s.Cwd, _ = b.Session.String("cwd")
-	s.TranscriptPath, _ = b.Session.String("transcript_path")
-	s.GitOrigin, _ = b.Session.String("git_origin")
-	s.GitBranch, _ = b.Session.String("git_branch")
-	s.Agent, _ = b.Session.String("agent")
-	s.RolloutFiles = rolloutFilesOf(b.Session["rollout_files"])
-	s.LastSeen = timeOf(b.Session["last_seen"])
+	s.ProjectPath, _ = b.session.String("project_path")
+	s.Cwd, _ = b.session.String("cwd")
+	s.TranscriptPath, _ = b.session.String("transcript_path")
+	s.GitOrigin, _ = b.session.String("git_origin")
+	s.GitBranch, _ = b.session.String("git_branch")
+	s.Agent, _ = b.session.String("agent")
+	s.RolloutFiles = rolloutFilesOf(b.session["rollout_files"])
+	s.LastSeen = timeOf(b.session["last_seen"])
 	if s.LastSeen.IsZero() {
 		s.LastSeen = time.Now()
 	}
 	// A store sets started_at from the first upsert's last_seen, so a new
 	// session is upserted at its start first.
-	if started := timeOf(b.Session["started_at"]); !existed && !started.IsZero() && started.Before(s.LastSeen) {
+	if started := timeOf(b.session["started_at"]); !existed && !started.IsZero() && started.Before(s.LastSeen) {
 		first := s
 		first.LastSeen = started
 		if err := store.UpsertSession(ctx, first); err != nil {
@@ -562,67 +393,23 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 			return err
 		}
 	}
-	lines := make([]session.TranscriptLine, 0, len(b.TranscriptLines))
-	for _, l := range b.TranscriptLines {
-		agent, cwd := agentOf(l, s.Cwd)
-		original, _ := l.String("original")
-		lines = append(lines, session.TranscriptLine{SessionID: id, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd,
-			Original: original, OriginalBytes: intOf(l["original_bytes"])})
-	}
-	tooLarge, subagentTooLarge := 0, 0
-	for _, batch := range linebatch.Split(lines) {
-		refused, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, batch))
-		if err != nil {
+	im := &importer{store: store, accountID: accountID, id: id, cwd: s.Cwd, events: !existed}
+	// The lines go first: a store can learn from them that the session is of an
+	// excluded folder (redact.Store), and then takes nothing else of it.
+	for _, list := range session.FullLists {
+		if err := b.each(list, func(d session.Doc, size int) error { return im.add(ctx, list, d, size) }); err != nil {
 			return err
 		}
-		tooLarge += len(refused)
-	}
-	for _, l := range b.SubagentLines {
-		subagent, _ := l.String("subagent_id")
-		agent, cwd := agentOf(l, s.Cwd)
-		original, _ := l.String("original")
-		refused, err := linebatch.Refused(store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: subagent, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd,
-			Original: original, OriginalBytes: intOf(l["original_bytes"])}))
-		if err != nil {
+		if err := im.flush(ctx, true); err != nil {
 			return err
-		}
-		subagentTooLarge += len(refused)
-	}
-	for _, d := range b.Blobs {
-		blob := session.Blob{SessionID: id, AccountID: accountID, Redacted: strs(d["redacted"])}
-		blob.BlobType, _ = d.String("blob_type")
-		blob.Name, _ = d.String("name")
-		blob.Content, _ = d.String("content")
-		blob.Encoding, _ = d.String("encoding")
-		if err := store.UpsertBlob(ctx, blob); err != nil {
-			return err
-		}
-	}
-	hookEvents := 0
-	if !existed {
-		for _, ev := range b.HookEvents {
-			doc := session.Doc{}
-			for k, v := range ev {
-				if k != "_id" && k != "enrichments" {
-					doc[k] = v
-				}
-			}
-			doc["session_id"], doc["account_id"] = id, accountID
-			if at := timeOf(doc["created_at"]); !at.IsZero() {
-				doc["created_at"] = at
-			}
-			if err := store.InsertHookEvent(ctx, doc); err != nil {
-				return err
-			}
-			hookEvents++
 		}
 	}
 	out.Sessions = append(out.Sessions, id)
-	out.Lines += len(lines) - tooLarge
-	out.Subagents += len(b.SubagentLines) - subagentTooLarge
-	out.TooLarge += tooLarge + subagentTooLarge
-	out.Blobs += len(b.Blobs)
-	out.HookEvents += hookEvents
+	out.Lines += im.n.Lines
+	out.Subagents += im.n.Subagents
+	out.TooLarge += im.n.TooLarge
+	out.Blobs += im.n.Blobs
+	out.HookEvents += im.n.HookEvents
 	return nil
 }
 

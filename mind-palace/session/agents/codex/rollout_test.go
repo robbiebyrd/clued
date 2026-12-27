@@ -547,19 +547,11 @@ func TestCaptureGoesOnAfterAMaskedImport(t *testing.T) {
 	root := rootWith(t, "s-revert-first", "s-revert-second", "d-subagent-parent", "d-subagent-child")
 	follow(st, root).pullAll(t)
 	const id = "01a2a34a-6bdd-7f51-95fc-a58e67e735c2"
-	b, err := export.Load(bg, st, account, id)
-	must(t, err)
 	// ids are hexadecimal too: 64 digits are a hash, "codex-tui" is text.
-	r, bad := redact.New([]string{`[0-9a-f]{64}`, `rollout-2026`, `codex-tui`})
-	if len(bad) > 0 {
-		t.Fatal(bad)
-	}
-	b = b.Redact(r)
-	zip := filepath.Join(t.TempDir(), "s.zip")
-	out, err := os.Create(zip)
+	res, err := export.Run(bg, st, account, export.Options{SessionIDs: []string{id}, Format: export.Zip, Out: filepath.Join(t.TempDir(), "s.zip"),
+		RedactPatterns: []string{`[0-9a-f]{64}`, `rollout-2026`, `codex-tui`}})
 	must(t, err)
-	must(t, errors.Join(export.WriteZip(out, []export.Bundle{b}, nil), out.Close()))
-	_, err = export.Import(bg, st, account, zip)
+	_, err = export.Import(bg, st, account, res.Path)
 	must(t, err)
 	if got := files(t, st, id); len(got) != 2 || !strings.Contains(got[0].Head, "REDACTED") || !strings.Contains(got[0].Name, "REDACTED") {
 		t.Fatalf("the import left %+v", got)
