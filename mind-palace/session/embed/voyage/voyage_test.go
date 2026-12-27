@@ -141,3 +141,30 @@ func TestMismatchedAnswerIsAnError(t *testing.T) {
 		t.Fatal("an answer with too few or short vectors must fail")
 	}
 }
+
+func TestARefusalForNowIsTransientAndARefusedKeyIsNot(t *testing.T) {
+	var got request
+	srv := fake(t, &got, http.StatusTooManyRequests)
+	e := voyage.New(secret, "voyage-3.5", 4)
+	e.URL = srv.URL + "/v1/embeddings"
+	_, err := e.Embed(context.Background(), []string{"alpha"}, session.EmbedDocument)
+	if !errors.Is(err, session.ErrTransient) || !errors.Is(err, voyage.ErrRateLimited) {
+		t.Fatalf("429: err = %v, want ErrRateLimited and ErrTransient", err)
+	}
+	if err.Error() != voyage.ErrRateLimited.Error() {
+		t.Fatalf("429: message = %q", err)
+	}
+
+	e = voyage.New(secret, "voyage-3.5", 4)
+	e.URL = "http://127.0.0.1:1/v1/embeddings"
+	if _, err := e.Embed(context.Background(), []string{"alpha"}, session.EmbedDocument); !errors.Is(err, session.ErrTransient) {
+		t.Fatalf("unreachable: err = %v, want a transient error", err)
+	}
+
+	srv = fake(t, &got, http.StatusUnauthorized)
+	e = voyage.New(secret, "voyage-3.5", 4)
+	e.URL = srv.URL + "/v1/embeddings"
+	if _, err := e.Embed(context.Background(), []string{"alpha"}, session.EmbedDocument); errors.Is(err, session.ErrTransient) {
+		t.Fatalf("a refused key must not be transient: %v", err)
+	}
+}

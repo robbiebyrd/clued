@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -314,4 +315,100 @@ func TestLoopFindsDocumentsStoredAfterTheWatermark(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestAHeldDocumentIsReadAgainOnTheNextPassNotTheNextSweep(t *testing.T) {
+	store := newRecording()
+	seedEvents(t, store, "s1", "Bash", "Read")
+	clock := &fakeClock{t: clockStart()}
+	var calls atomic.Int32
+	e := echoEnricher("echo", 0, matchAll)
+	e.Enrich = func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
+		if calls.Add(1) <= 2 {
+			return nil, session.Transient(errors.New("provider busy"))
+		}
+		tool, _ := doc.String("tool_name")
+		return session.Doc{"tool": tool}, nil
+	}
+	enrichers := []session.Enricher{e}
+	marks := newWatermarks(1, clock.now())
+	run := func() {
+		t.Helper()
+		if err := pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	began := clock.t
+	run() // the sweep's only page: both held
+	clock.t = clock.t.Add(5 * time.Second)
+	run() // the same page again, now enriched: the sweep ends
+	clock.t = clock.t.Add(5 * time.Second)
+	run() // from the watermark
+
+	for _, ev := range storedEvents(t, store, "s1") {
+		if ev.Map("enrichments").Map("echo")["tool"] == nil {
+			t.Fatalf("held document not enriched on the next pass: %v", ev)
+		}
+	}
+	if n := store.read["echo"]; n != 4 {
+		t.Fatalf("read %d documents, want both twice", n)
+	}
+	got := store.sinces["echo"]
+	want := []time.Time{{}, {}, began.Add(-WatermarkLag)}
+	if len(got) != len(want) {
+		t.Fatalf("queries from %v, want %v", got, want)
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Errorf("query %d from %v, want %v", i, got[i], want[i])
+		}
+	}
+	if afters := store.afters["echo"]; len(afters) != 2 || afters[0] != nil || afters[1] != nil {
+		t.Fatalf("sweep pages after %v, want the first page twice", afters)
+	}
+}
+
+func TestAPageHeldForTooManyPassesIsLeftForTheNextSweep(t *testing.T) {
+	store := newRecording()
+	seedEvents(t, store, "s1", "Bash", "Read")
+	clock := &fakeClock{t: clockStart()}
+	e := echoEnricher("echo", 0, matchAll)
+	e.Enrich = func(context.Context, session.Doc, session.Lookup) (any, error) {
+		return nil, session.Transient(errors.New("provider busy for good"))
+	}
+	enrichers := []session.Enricher{e}
+	marks := newWatermarks(1, clock.now())
+	began := clock.t
+	for range maxHeldPasses + 2 {
+		if err := pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()); err != nil {
+			t.Fatal(err)
+		}
+		clock.t = clock.t.Add(5 * time.Second)
+	}
+	// The sweep's page is read maxHeldPasses+1 times, then the sweep ends
+	// as it would have without the hold (drained: the watermark starts
+	// WatermarkLag before it began) and the held documents wait for the
+	// next sweep.
+	afters := store.afters["echo"]
+	if len(afters) != maxHeldPasses+1 {
+		t.Fatalf("the page was read %d times, want %d", len(afters), maxHeldPasses+1)
+	}
+	for i, a := range afters {
+		if a != nil {
+			t.Fatalf("page %d read after %v, want the same first page", i, a)
+		}
+	}
+	got := store.sinces["echo"]
+	if len(got) != maxHeldPasses+2 || !got[maxHeldPasses+1].Equal(began.Add(-WatermarkLag)) {
+		t.Fatalf("queries from %v, want the last one from the watermark", got)
+	}
+	if marks[0].sweeping {
+		t.Fatal("sweep still under way")
+	}
+	for _, ev := range storedEvents(t, store, "s1") {
+		if enr := ev.Map("enrichments"); len(enr) != 0 {
+			t.Fatalf("a held document must carry nothing: %v", enr)
+		}
+	}
 }
