@@ -17,14 +17,22 @@ import (
 type fake struct {
 	name   string
 	review func(ctx context.Context, call int) (Answer, error)
+	// check is what Check answers; ready when nil.
+	check func() Availability
 
 	mu   sync.Mutex
 	reqs []Request
 }
 
-func (f *fake) Name() string                       { return f.name }
-func (f *fake) Company() string                    { return "Fake" }
-func (f *fake) Check(context.Context) Availability { return Availability{State: StateReady} }
+func (f *fake) Name() string    { return f.name }
+func (f *fake) Company() string { return "Fake" }
+
+func (f *fake) Check(context.Context) Availability {
+	if f.check != nil {
+		return f.check()
+	}
+	return Availability{State: StateReady}
+}
 
 func (f *fake) Review(ctx context.Context, req Request) (Answer, error) {
 	f.mu.Lock()
@@ -243,6 +251,66 @@ func TestResultJSON(t *testing.T) {
 			t.Errorf("got  %s\nwant %s", g, w)
 		}
 	})
+}
+
+func TestReviewerThatIsNotReadyIsNotContacted(t *testing.T) {
+	noKey := &fake{name: "no-key", review: good, check: func() Availability {
+		return Availability{State: StateNoKey, Reason: "no API key for OpenAI", Fix: "mind-palace plan review-key set openai"}
+	}}
+	bare := &fake{name: "bare", review: good, check: func() Availability { return Availability{State: StateNotInstalled} }}
+	broken := &fake{name: "broken", review: good, check: func() Availability { panic("sk-abcdefghijklmnopqrstuvwxyz123456") }}
+	ready := &fake{name: "ready", review: good}
+	res := mustRun(t, []Reviewer{noKey, bare, broken, ready}, input, Options{})
+	for i, want := range []string{
+		"no API key for OpenAI; run `mind-palace plan review-key set openai`",
+		"the reviewer is not ready (not_installed)",
+		"internal error: panic with a string",
+	} {
+		if r := res.Reviews[i]; r.Status != StatusFailed || r.Reason != want {
+			t.Errorf("review %d = %+v, want failed with %q", i, r, want)
+		}
+	}
+	for _, f := range []*fake{noKey, bare, broken} {
+		if n := len(f.calls()); n != 0 {
+			t.Errorf("%s was contacted %d times", f.name, n)
+		}
+	}
+	if r := res.Reviews[3]; r.Status != StatusOK || !res.Succeeded() {
+		t.Errorf("the ready reviewer = %+v", r)
+	}
+}
+
+func TestCostOfAReview(t *testing.T) {
+	var asked []string
+	cost := func(model string, u Usage) (float64, bool) {
+		asked = append(asked, model)
+		return float64(u.InputTokens+u.OutputTokens) / 1000, model == "m-1"
+	}
+	other := func(ctx context.Context, _ int) (Answer, error) {
+		a, _ := good(ctx, 1)
+		a.Model = "unknown"
+		return a, nil
+	}
+	res := mustRun(t, []Reviewer{
+		&fake{name: "priced", review: good},
+		&fake{name: "unpriced", review: other},
+		&fake{name: "failed", review: failing(errors.New("no"))},
+	}, input, Options{Cost: cost})
+	if got := res.Reviews[0].CostUSD; got != 0.012 {
+		t.Errorf("cost of a known model = %v, want 0.012", got)
+	}
+	if got := res.Reviews[1].CostUSD; got != 0 {
+		t.Errorf("cost of an unknown model = %v, want none", got)
+	}
+	if raw, _ := json.Marshal(res.Reviews[1]); strings.Contains(string(raw), "cost_usd") {
+		t.Errorf("a review without a known price has a cost: %s", raw)
+	}
+	if !slices.Equal(asked, []string{"m-1", "unknown"}) {
+		t.Errorf("the cost was asked for %v, want only the reviews with tokens", asked)
+	}
+	if without := mustRun(t, []Reviewer{&fake{name: "a", review: good}}, input, Options{}); without.Reviews[0].CostUSD != 0 {
+		t.Errorf("a cost without Options.Cost: %+v", without.Reviews[0])
+	}
 }
 
 const secretKey = "sk-abcdefghijklmnopqrstuvwxyz123456"

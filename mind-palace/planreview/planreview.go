@@ -87,6 +87,16 @@ type Availability struct {
 // Ready reports whether the reviewer can be used.
 func (a Availability) Ready() bool { return a.State == StateReady }
 
+// why says in one line why the reviewer can not be used, with the command
+// that makes it ready.
+func (a Availability) why() string {
+	text := cmp.Or(a.Reason, "the reviewer is not ready ("+a.State+")")
+	if a.Fix != "" {
+		text += "; run `" + a.Fix + "`"
+	}
+	return text
+}
+
 // Request is what one reviewer is asked.
 type Request struct {
 	// Prompt is the whole masked text, the same for every reviewer.
@@ -121,6 +131,9 @@ type Options struct {
 	Timeout time.Duration
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
+	// Cost returns what the tokens of a review cost in US dollars, and false
+	// for a model whose price it does not know. It may be nil.
+	Cost func(model string, usage Usage) (usd float64, ok bool)
 }
 
 // Result is the `result` object that `plan review` prints.
@@ -153,9 +166,12 @@ type Review struct {
 	Reason     string `json:"reason,omitempty"`
 	DurationMS int64  `json:"duration_ms"`
 	// Usage is the sum of both tries; left out when no tokens were reported.
-	Usage   Usage  `json:"usage,omitzero"`
-	Verdict string `json:"verdict,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	Usage Usage `json:"usage,omitzero"`
+	// CostUSD is the estimated price of Usage in US dollars; left out when
+	// the model's price is not known (Options.Cost).
+	CostUSD float64 `json:"cost_usd,omitzero"`
+	Verdict string  `json:"verdict,omitempty"`
+	Summary string  `json:"summary,omitempty"`
 	// Findings and Questions are never nil when the status is ok, and nil,
 	// which leaves them out, otherwise.
 	Findings  []Finding `json:"findings,omitzero"`
@@ -165,9 +181,10 @@ type Review struct {
 }
 
 // Run sends the plan to all reviewers at the same time and waits for them.
-// What goes wrong with one of them is in its Review and touches no other. The
-// error is for what stops the run before anyone is contacted, such as an
-// invalid masking pattern.
+// What goes wrong with one of them is in its Review and touches no other: a
+// reviewer whose Check says it is not ready is not contacted, and its Review
+// says why. The error is for what stops the run before anyone is contacted,
+// such as an invalid masking pattern.
 func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Result, error) {
 	if len(reviewers) == 0 {
 		return Result{}, errors.New("no reviewer was chosen")
@@ -185,6 +202,14 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 		})
 	}
 	wg.Wait()
+	for i := range res.Reviews {
+		// One after the other: Cost need not be safe for concurrent use.
+		if r := &res.Reviews[i]; opts.Cost != nil && r.Usage != (Usage{}) {
+			if usd, ok := opts.Cost(r.Model, r.Usage); ok {
+				r.CostUSD = usd
+			}
+		}
+	}
 	return res, nil
 }
 
@@ -192,6 +217,13 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration) Review {
 	if m, ok := r.(withModel); ok {
 		req.Model = m.model // also names the model when the reviewer fails
+	}
+	if available, err := check(ctx, r); err != nil || !available.Ready() {
+		out := Review{Reviewer: r.Name(), Model: req.Model, Status: StatusFailed, Reason: available.why()}
+		if err != nil {
+			out.Reason = reasonText(err)
+		}
+		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -222,6 +254,16 @@ func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration)
 	out.Findings = append([]Finding{}, answer.Findings...)
 	out.Questions = append([]string{}, answer.Questions...)
 	return out
+}
+
+// check is r.Check, with a panic turned into an error.
+func check(ctx context.Context, r Reviewer) (a Availability, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = panicError(p)
+		}
+	}()
+	return r.Check(ctx), nil
 }
 
 // ask calls the reviewer once. A panic becomes an error, and a reviewer that
