@@ -6,7 +6,7 @@ type: feat
 status: complete
 priority: "3"
 created: "2026-12-21T14:50:57.979Z"
-updated: "2026-12-23T03:12:26.029Z"
+updated: "2026-12-23T03:26:48.893Z"
 started: "2026-12-23T03:12:25.665Z"
 completed: "2026-12-23T03:12:26.029Z"
 tags:
@@ -65,3 +65,5 @@ Measure the report and set `additionalContextLimit` in `hooks/codex-hooks.json`.
 ### 2026-12-22T19:21:18.637Z - Carried out by plan 1 of design 0036-how (0037-krm)
 
 ### 2026-12-23T03:12:22.857Z - Done by plan 0037-krm (v1.2.49, #97): the prime listener runs for Codex SessionStart through hook run --agent codex and the listener registry (story 0246-yi6); go test ./cli and the full suite pass on main.
+
+### 2026-12-23T03:26:48.893Z - Note (2026-12-23): step 2 (measuring Codex's additionalContext limit) was not done; codex.ContextLimit is still marked unverified in agenthook/codex/capability.go. Moved to 0233-2so as a manual criterion.

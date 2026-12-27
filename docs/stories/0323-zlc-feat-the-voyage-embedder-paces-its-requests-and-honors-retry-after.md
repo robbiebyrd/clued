@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "2"
 created: "2026-12-27T20:14:46.583Z"
-updated: "2026-12-27T20:16:50.972Z"
+updated: "2026-12-27T20:24:15.880Z"
 started: "2026-12-27T20:16:50.972Z"
 tags:
   - embedding
@@ -24,9 +24,9 @@ links:
       - mind-palace/session/embed/voyage/voyage.go
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: in_progress
 ---
 
 # The Voyage embedder paces its requests and honors Retry-After
@@ -53,3 +53,5 @@ In robbiebyrd/clued-cloud: `--embed-rpm` / `CLUED_CLOUD_EMBED_RPM` on `cmd/clued
 - [ ] [MANUAL] With `CLUED_CLOUD_EMBED_RPM=3` on clued.cloud, the log shows no `voyage: rate limited` over an hour of capture and `embed_lines` in `llm_usage` keeps growing.
 
 ## Work Log
+
+### 2026-12-27T20:23:55.791Z - Step 1 built with story 0322-ehx on branch `fix/transient-embedding`: `voyage.Embedder.RequestsPerMinute` (0 unpaced) spaces requests a minute divided by it apart, waiting within the context; a 429 holds the next request for `Retry-After` (seconds or HTTP date), else one interval, else `DefaultRetryAfter` (20 s). The pacer is a mutex-guarded next-allowed time shared by every caller (enrichment loop and semantic-search queries). Six tests on an injected clock and sleep. Step 2 (clued-cloud `--embed-rpm` / `CLUED_CLOUD_EMBED_RPM`, infra value 3) waits for the clued release so clued-cloud can pin it.
