@@ -1,47 +1,119 @@
+---
+id: 0061-es5
+title: Enricher Intelligence Expansion Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:33.878Z"
+updated: "2026-12-27T20:00:12.939Z"
+completed: "2026-12-27T19:57:50.492Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - enrichers
+  - mcp
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0067-ve0", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+  "7":
+    status: complete
+  "7.1":
+    status: complete
+  "8":
+    status: complete
+  "8.1":
+    status: complete
+  "9":
+    status: complete
+  "9.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Enricher Intelligence Expansion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Add 8 new deterministic enrichers (5 for `hook_events`, 3 for `transcript_lines`) that extract structured intelligence from raw session data so the MCP server can search and filter with meaningful fields.
+
+**Problem:** The raw `hook_events` and `transcript_lines` streams carried no structured intelligence, so the MCP server could not search or filter session data with meaningful fields; eight deterministic enrichers were needed to extract it.
+
+**Approach:** Each enricher is a standalone TypeScript module exporting `name`, `collection`, `enabled`, `matches()`, and `enrich()`. A shared `enrichers/lang.ts` utility provides the extension-to-language map used by three enrichers. All logic is pure and synchronous except for the `enrich()` async signature required by the enricher loader.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** Each enricher is a standalone TypeScript module exporting `name`, `collection`, `enabled`, `matches()`, and `enrich()`. A shared `enrichers/lang.ts` utility provides the extension-to-language map used by three enrichers. All logic is pure and synchronous except for the `enrich()` async signature required by the enricher loader.
 
 **Tech Stack:** TypeScript (ESM), `node:test`, `node:assert/strict`, no external deps beyond what already exists.
 
----
+## Files
 
-## File Structure
+| File | Change | Responsibility |
+|---|---|---|
+| `enrichers/lang.ts` | create | Shared extension→language map and `extToLang()` helper |
+| `enrichers/tool-classifier.ts` | create | Categorises every PreToolUse event by operation type |
+| `enrichers/file-tracker.ts` | create | Tracks file paths, languages, operations, and artifact types |
+| `enrichers/bash-outcome.ts` | create | Records success/failure and output metrics for Bash calls |
+| `enrichers/edit-diff-stats.ts` | create | Counts lines added/removed for Edit and Write calls |
+| `enrichers/prompt-features.ts` | create | Extracts intent, word count, and task-start signal from prompts |
+| `enrichers/attachment-extractor.ts` | create | Extracts file metadata from attachment transcript lines |
+| `enrichers/thinking-stats.ts` | create | Counts thinking and text characters in assistant lines |
+| `enrichers/file-snapshot-extractor.ts` | create | Lists tracked files from file-history-snapshot lines |
+| `test/lang.test.ts` | create | Tests for extToLang |
+| `test/tool-classifier.test.ts` | create | Tests for tool-classifier |
+| `test/file-tracker.test.ts` | create | Tests for file-tracker |
+| `test/bash-outcome.test.ts` | create | Tests for bash-outcome |
+| `test/edit-diff-stats.test.ts` | create | Tests for edit-diff-stats |
+| `test/prompt-features.test.ts` | create | Tests for prompt-features |
+| `test/attachment-extractor.test.ts` | create | Tests for attachment-extractor |
+| `test/thinking-stats.test.ts` | create | Tests for thinking-stats |
+| `test/file-snapshot-extractor.test.ts` | create | Tests for file-snapshot-extractor |
 
-| Action | Path | Responsibility |
-|--------|------|----------------|
-| Create | `enrichers/lang.ts` | Shared extension→language map and `extToLang()` helper |
-| Create | `enrichers/tool-classifier.ts` | Categorises every PreToolUse event by operation type |
-| Create | `enrichers/file-tracker.ts` | Tracks file paths, languages, operations, and artifact types |
-| Create | `enrichers/bash-outcome.ts` | Records success/failure and output metrics for Bash calls |
-| Create | `enrichers/edit-diff-stats.ts` | Counts lines added/removed for Edit and Write calls |
-| Create | `enrichers/prompt-features.ts` | Extracts intent, word count, and task-start signal from prompts |
-| Create | `enrichers/attachment-extractor.ts` | Extracts file metadata from attachment transcript lines |
-| Create | `enrichers/thinking-stats.ts` | Counts thinking and text characters in assistant lines |
-| Create | `enrichers/file-snapshot-extractor.ts` | Lists tracked files from file-history-snapshot lines |
-| Create | `test/lang.test.ts` | Tests for extToLang |
-| Create | `test/tool-classifier.test.ts` | Tests for tool-classifier |
-| Create | `test/file-tracker.test.ts` | Tests for file-tracker |
-| Create | `test/bash-outcome.test.ts` | Tests for bash-outcome |
-| Create | `test/edit-diff-stats.test.ts` | Tests for edit-diff-stats |
-| Create | `test/prompt-features.test.ts` | Tests for prompt-features |
-| Create | `test/attachment-extractor.test.ts` | Tests for attachment-extractor |
-| Create | `test/thinking-stats.test.ts` | Tests for thinking-stats |
-| Create | `test/file-snapshot-extractor.test.ts` | Tests for file-snapshot-extractor |
+## Phase 1: Shared language utility (`enrichers/lang.ts`)
 
----
-
-### Task 1: Shared language utility (`enrichers/lang.ts`)
+### 1.1: Shared language utility (`enrichers/lang.ts`)
 
 **Files:**
 - Create: `enrichers/lang.ts`
 - Create: `test/lang.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/lang.test.ts
@@ -85,16 +157,14 @@ test('returns null for unknown extension', () => {
   assert.equal(extToLang('archive.zip'), null);
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/lang.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/lang.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/lang.ts
@@ -119,31 +189,31 @@ export function extToLang(filePath: string | null): string | null {
   return EXT_LANG[filePath.slice(dot)] ?? null;
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/lang.test.ts'
 ```
 
 Expected: all 9 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/lang.ts test/lang.test.ts
 git commit -m "feat: add shared extension-to-language utility"
 ```
 
----
+## Phase 2: `tool-classifier` enricher
 
-### Task 2: `tool-classifier` enricher
+### 2.1: `tool-classifier` enricher
 
 **Files:**
 - Create: `enrichers/tool-classifier.ts`
 - Create: `test/tool-classifier.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/tool-classifier.test.ts
@@ -223,16 +293,14 @@ test('missing tool_name → other, is_read_only: false', async () => {
   assert.deepEqual(r, { category: 'other', is_read_only: false });
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/tool-classifier.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/tool-classifier.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/tool-classifier.ts
@@ -259,31 +327,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { category: 'other', is_read_only: false };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/tool-classifier.test.ts'
 ```
 
 Expected: all 13 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/tool-classifier.ts test/tool-classifier.test.ts
 git commit -m "feat: add tool-classifier enricher for hook_events"
 ```
 
----
+## Phase 3: `file-tracker` enricher
 
-### Task 3: `file-tracker` enricher
+### 3.1: `file-tracker` enricher
 
 **Files:**
 - Create: `enrichers/file-tracker.ts`
 - Create: `test/file-tracker.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/file-tracker.test.ts
@@ -425,16 +493,14 @@ test('null file_path when tool_input has no path fields', async () => {
   assert.equal(r.artifact_type, null);
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/file-tracker.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/file-tracker.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/file-tracker.ts
@@ -496,31 +562,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/file-tracker.test.ts'
 ```
 
 Expected: all 15 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/file-tracker.ts test/file-tracker.test.ts
 git commit -m "feat: add file-tracker enricher for hook_events"
 ```
 
----
+## Phase 4: `bash-outcome` enricher
 
-### Task 4: `bash-outcome` enricher
+### 4.1: `bash-outcome` enricher
 
 **Files:**
 - Create: `enrichers/bash-outcome.ts`
 - Create: `test/bash-outcome.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/bash-outcome.test.ts
@@ -607,16 +673,14 @@ test('success when stderr is null', async () => {
   assert.equal(r.success, true);
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/bash-outcome.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/bash-outcome.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/bash-outcome.ts
@@ -643,31 +707,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/bash-outcome.test.ts'
 ```
 
 Expected: all 9 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/bash-outcome.ts test/bash-outcome.test.ts
 git commit -m "feat: add bash-outcome enricher for hook_events"
 ```
 
----
+## Phase 5: `edit-diff-stats` enricher
 
-### Task 5: `edit-diff-stats` enricher
+### 5.1: `edit-diff-stats` enricher
 
 **Files:**
 - Create: `enrichers/edit-diff-stats.ts`
 - Create: `test/edit-diff-stats.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/edit-diff-stats.test.ts
@@ -750,16 +814,14 @@ test('missing tool_input strings treated as empty', async () => {
   assert.deepEqual(r, { lines_added: 0, lines_removed: 0, net_change: 0 });
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/edit-diff-stats.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/edit-diff-stats.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/edit-diff-stats.ts
@@ -789,31 +851,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { lines_added, lines_removed, net_change: lines_added - lines_removed };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/edit-diff-stats.test.ts'
 ```
 
 Expected: all 8 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/edit-diff-stats.ts test/edit-diff-stats.test.ts
 git commit -m "feat: add edit-diff-stats enricher for hook_events"
 ```
 
----
+## Phase 6: `prompt-features` enricher
 
-### Task 6: `prompt-features` enricher
+### 6.1: `prompt-features` enricher
 
 **Files:**
 - Create: `enrichers/prompt-features.ts`
 - Create: `test/prompt-features.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/prompt-features.test.ts
@@ -909,16 +971,14 @@ test('word_count is correct', async () => {
   assert.equal(r.word_count, 3);
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/prompt-features.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/prompt-features.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/prompt-features.ts
@@ -964,31 +1024,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { word_count, is_slash_command, command_name, intent, looks_like_task_start };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/prompt-features.test.ts'
 ```
 
 Expected: all 15 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/prompt-features.ts test/prompt-features.test.ts
 git commit -m "feat: add prompt-features enricher for hook_events"
 ```
 
----
+## Phase 7: `attachment-extractor` enricher
 
-### Task 7: `attachment-extractor` enricher
+### 7.1: `attachment-extractor` enricher
 
 **Files:**
 - Create: `enrichers/attachment-extractor.ts`
 - Create: `test/attachment-extractor.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/attachment-extractor.test.ts
@@ -1050,16 +1110,14 @@ test('all nulls for empty attachment', async () => {
   assert.deepEqual(r, { file_path: null, language: null, size_chars: null });
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/attachment-extractor.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/attachment-extractor.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/attachment-extractor.ts
@@ -1087,31 +1145,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/attachment-extractor.test.ts'
 ```
 
 Expected: all 7 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/attachment-extractor.ts test/attachment-extractor.test.ts
 git commit -m "feat: add attachment-extractor enricher for transcript_lines"
 ```
 
----
+## Phase 8: `thinking-stats` enricher
 
-### Task 8: `thinking-stats` enricher
+### 8.1: `thinking-stats` enricher
 
 **Files:**
 - Create: `enrichers/thinking-stats.ts`
 - Create: `test/thinking-stats.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/thinking-stats.test.ts
@@ -1202,16 +1260,14 @@ test('returns zeros when content is missing', async () => {
   assert.deepEqual(r, { thinking_chars: 0, text_chars: 0 });
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/thinking-stats.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/thinking-stats.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/thinking-stats.ts
@@ -1245,31 +1301,31 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { thinking_chars, text_chars };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/thinking-stats.test.ts'
 ```
 
 Expected: all 8 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/thinking-stats.ts test/thinking-stats.test.ts
 git commit -m "feat: add thinking-stats enricher for transcript_lines"
 ```
 
----
+## Phase 9: `file-snapshot-extractor` enricher
 
-### Task 9: `file-snapshot-extractor` enricher
+### 9.1: `file-snapshot-extractor` enricher
 
 **Files:**
 - Create: `enrichers/file-snapshot-extractor.ts`
 - Create: `test/file-snapshot-extractor.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test**
 
 ```typescript
 // test/file-snapshot-extractor.test.ts
@@ -1374,16 +1430,14 @@ test('unknown extension produces no language entry', async () => {
   assert.deepEqual(r.languages, []);
 });
 ```
-
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```bash
 node --import tsx/esm --test 'test/file-snapshot-extractor.test.ts'
 ```
 
 Expected: fails with `Cannot find module '../enrichers/file-snapshot-extractor.js'`
-
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 ```typescript
 // enrichers/file-snapshot-extractor.ts
@@ -1414,55 +1468,24 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { files, languages, file_count: files.length };
 }
 ```
-
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 ```bash
 node --import tsx/esm --test 'test/file-snapshot-extractor.test.ts'
 ```
 
 Expected: all 9 tests PASS
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add enrichers/file-snapshot-extractor.ts test/file-snapshot-extractor.test.ts
 git commit -m "feat: add file-snapshot-extractor enricher for transcript_lines"
 ```
 
----
+## Acceptance Criteria
 
-### Task 10: Full test suite pass
+- [x] Run all tests: `pnpm test` — Expected: all existing tests plus all 9 new test files pass, output pristine.
+- [x] Typecheck: `pnpm run typecheck` — Expected: no errors.
+- [x] Lint: `pnpm run lint` — Expected: no errors.
+- [x] Commit if any fixes were needed: `git add -p && git commit -m "fix: address typecheck/lint issues in enricher batch"` — Only commit if there were actual fixes. Skip if all checks passed cleanly.
 
-- [ ] **Step 1: Run all tests**
-
-```bash
-pnpm test
-```
-
-Expected: all existing tests plus all 9 new test files pass, output pristine.
-
-- [ ] **Step 2: Typecheck**
-
-```bash
-pnpm run typecheck
-```
-
-Expected: no errors.
-
-- [ ] **Step 3: Lint**
-
-```bash
-pnpm run lint
-```
-
-Expected: no errors.
-
-- [ ] **Step 4: Commit if any fixes were needed**
-
-```bash
-git add -p
-git commit -m "fix: address typecheck/lint issues in enricher batch"
-```
-
-Only commit if there were actual fixes. Skip if all checks passed cleanly.

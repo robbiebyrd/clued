@@ -41,9 +41,7 @@ adding things. The packages of `mind-palace/` are mapped once, in
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
 | `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); checked by `.github/workflows/vscode-extension.yml` and released from main by semantic-release (`release.config.mjs`, `release/vsce.mjs`) to the Visual Studio Marketplace; see its README |
 | `docs/assets/` | The clued icon in light and dark (`clued-icon-light.svg`, `clued-icon-dark.svg`), shown above the README's title; the extension's `media/icon.png` (Marketplace), `media/tab-*.png` (preview tab) and `media/clued.svg` (activity bar line art) are drawn from them |
-| `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
-| `docs/superpowers/specs/` | Historical design documents, from before designs were `dsgn` plans; still linked from older plans' `links.specs`. The write guard denies a new file here: a design is created with `plan_create` as type `dsgn` |
-| `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
+| `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace`. The plans tagged `historical` are the design documents and the TypeScript implementation plans that lived under `docs/superpowers/` until December 2026, converted into `dsgn` and `impl` plans; the write guard still denies writes under `docs/superpowers/plans/` and new files under `docs/superpowers/specs/` |
 
 ## Conventions
 

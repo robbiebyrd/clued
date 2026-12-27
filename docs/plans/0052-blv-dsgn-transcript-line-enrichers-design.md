@@ -1,18 +1,64 @@
+---
+id: 0052-blv
+title: Transcript Line Enrichers Design
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:51:37.099Z"
+updated: "2026-12-27T19:55:03.619Z"
+completed: "2026-12-27T19:55:03.619Z"
+tags:
+  - historical
+  - design
+  - enrichers
+  - mongodb
+  - typescript
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Transcript Line Enrichers Design
 
-Date: 2026-09-23
+## Summary
 
-## Overview
+**Goal:** Consumers (MCP tools and dashboards) get structured insight into each `transcript_lines` document without parsing raw JSONL on every query.
+
+**Problem:** `transcript_lines` stores `{ session_id, seq, line, created_at }` where `line` is a parsed JSON object from Claude's `.jsonl` transcript files, and lines vary widely in shape: user prompts, assistant messages (text, tool_use, thinking blocks), hook result attachments, and session metadata. Currently only `privacy-redact` (disabled) targets this collection, so every consumer has to dig through the raw `line` on each query.
+
+**Approach:** Add a set of enrichers targeting the `transcript_lines` MongoDB collection, each following the existing `Enricher` interface in `src/enricher.ts` and living as an individual `.ts` file in `enrichers/`; extend the interface with an optional `batchLimit`, and have every enricher match every doc with a typed "not applicable" result to avoid ongoing query load.
+
+---
+
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-23-transcript-line-enrichers-design.md (written 2026-09-23). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 Add a set of enrichers targeting the `transcript_lines` MongoDB collection to give consumers (MCP tools and dashboards) structured insight into each line without parsing raw JSONL on every query. All enrichers follow the existing `Enricher` interface in `src/enricher.ts` and live as individual `.ts` files in `enrichers/`.
-
-## Background
 
 `transcript_lines` stores `{ session_id, seq, line, created_at }` where `line` is a parsed JSON object from Claude's `.jsonl` transcript files. Lines vary widely in shape: user prompts, assistant messages (text, tool_use, thinking blocks), hook result attachments, and session metadata. Currently only `privacy-redact` (disabled) targets this collection.
 
 The enrichment loop runs every 5 seconds, processing up to 100 unenriched docs per enricher per tick. Results are stored as `enriched.<name>` on the document. Failed enrichments are stored as `enriched.<name>_failed`. Docs without `enriched.<name>` are re-queried on every tick, so **enrichers that return `false` from `matches()` for a large portion of docs create ongoing query load** — all enrichers below match every doc to avoid this, returning a typed "not applicable" result for non-matching lines.
 
-## Interface Extension: `batchLimit`
+## Decisions
+
+- **All enrichers match every doc (`matches()` returns `true` for all docs) and return a typed "not applicable" result for non-matching lines, e.g. `{ type: 'unknown' }`, `{ tools: [], has_thinking: false }`, `{ intent: null }`.** — Docs without `enriched.<name>` are re-queried on every tick, so **enrichers that return `false` from `matches()` for a large portion of docs create ongoing query load**.
+- **Add an optional `batchLimit?: number` field to the `Enricher` interface; `startEnrichmentLoop` uses `enricher.batchLimit ?? 100` in the `.limit()` call.** — Allows an enricher to cap how many docs it processes per tick, independent of the loop's default 100. This is needed for `line-summary` to avoid burst API costs (10 per tick) and for `hook-linker` to bound DB load (`batchLimit: 20`). It is a backwards-compatible additive change.
+- **`line-classifier` uses a single `assistant` type and delegates sub-type details to `tool-use-summary`.** — Assistant messages may contain text, tool_use, and/or thinking blocks in the same message. Rather than attempting to sub-classify at this level, the classifier stays coarse and other enrichers and queries key off `enriched.line-classifier.type`.
+- **`hook-linker` stores the `tool_use_id` join key and the `_id`s of matching `hook_events` docs, issuing a **single** `hook_events` query per doc using `$in` across all collected IDs.** — Queries can `$lookup` against `hook_events` and join transcript lines to the corresponding hook event (PreToolUse, PostToolUse, etc.) without duplicating hook payload data; one batched query, not one query per ID. The exact `hook_events` field name must be verified against real stored docs before implementation.
+- **`tool-use-summary` records only `Object.keys(input)` (`inputKeys`) for each tool_use block, not the input values.** — Values stay in `line.message` to avoid duplication.
+- **No hard runtime dependencies between enrichers: each reads from the raw `line` field, and `skill-detector` re-derives tool_use blocks from `line.message.content[]` rather than depending on `enriched.tool-use-summary`.** — Avoids ordering assumptions and ordering issues in the enrichment loop; the fallback is reading the same source data independently.
+- **`line-summary` is optional and disabled by default (`enabled = false`), with `batchLimit: 10` per tick; opt-in via removing it from `disabledEnrichers` config or setting `enabled = true` in the file.** — It calls the Claude API (model `claude-haiku-4-5-20251001`, to be re-verified at implementation time); the batch limit prevents API bursts.
+
+## Design
+
+### Interface Extension: `batchLimit`
 
 Add an optional `batchLimit` field to the `Enricher` interface to allow an enricher to cap how many docs it processes per tick, independent of the loop's default 100:
 
@@ -29,9 +75,9 @@ export interface Enricher {
 
 `startEnrichmentLoop` uses `enricher.batchLimit ?? 100` in the `.limit()` call. This is needed for `line-summary` to avoid burst API costs.
 
-## Enrichers
+### Enrichers
 
-### 1. `line-classifier` (foundational)
+#### 1. `line-classifier` (foundational)
 
 **Collection:** `transcript_lines`
 
@@ -60,7 +106,7 @@ export interface Enricher {
 
 ---
 
-### 2. `hook-linker`
+#### 2. `hook-linker`
 
 **Collection:** `transcript_lines`
 
@@ -90,7 +136,7 @@ export interface Enricher {
 
 ---
 
-### 3. `tool-use-summary`
+#### 3. `tool-use-summary`
 
 **Collection:** `transcript_lines`
 
@@ -112,7 +158,7 @@ export interface Enricher {
 
 ---
 
-### 4. `error-flag`
+#### 4. `error-flag`
 
 **Collection:** `transcript_lines`
 
@@ -136,7 +182,7 @@ export interface Enricher {
 
 ---
 
-### 5. `message-stats`
+#### 5. `message-stats`
 
 **Collection:** `transcript_lines`
 
@@ -156,7 +202,7 @@ export interface Enricher {
 
 ---
 
-### 6. `intent-classifier`
+#### 6. `intent-classifier`
 
 **Collection:** `transcript_lines`
 
@@ -183,7 +229,7 @@ export interface Enricher {
 
 ---
 
-### 7. `code-language-detector`
+#### 7. `code-language-detector`
 
 **Collection:** `transcript_lines`
 
@@ -202,7 +248,7 @@ export interface Enricher {
 
 ---
 
-### 8. `skill-detector`
+#### 8. `skill-detector`
 
 **Collection:** `transcript_lines`
 
@@ -223,7 +269,7 @@ export interface Enricher {
 
 ---
 
-### 9. `line-summary` (optional, disabled by default)
+#### 9. `line-summary` (optional, disabled by default)
 
 **Collection:** `transcript_lines`
 
@@ -248,11 +294,11 @@ export interface Enricher {
 
 ---
 
-## Execution Order
+### Execution Order
 
 No hard runtime dependencies. All enrichers have independent `matches()` logic that reads from the raw `line` field. `skill-detector` deliberately re-derives tool_use blocks from `line.message.content[]` rather than depending on `enriched.tool-use-summary` to avoid ordering assumptions.
 
-## File Layout
+### File Layout
 
 ```
 enrichers/
@@ -269,7 +315,7 @@ enrichers/
   line-summary.ts           (new, disabled by default)
 ```
 
-## Interface Change
+### Interface Change
 
 `src/enricher.ts` gains the optional `batchLimit?: number` field on `Enricher`, and `startEnrichmentLoop` uses `enricher.batchLimit ?? 100` in the `.limit()` call. This is a backwards-compatible additive change.
 
@@ -284,3 +330,7 @@ Each enricher gets a unit test file in `test/` (e.g. `test/line-classifier.test.
 `hook-linker` requires MongoDB access for the join query. Its tests go in `test/integration/` and use a real MongoDB instance following the pattern in `test/integration/mongo.test.ts` (connect to `mongodb://localhost:27018`, use a timestamped test DB, drop it in `after()`). No mocks.
 
 `line-summary` tests do not call the real Claude API — use `enabled = false` coverage only (verify it is disabled by default, verify `enrich()` returns `{ summary: null, model: null }` for non-assistant lines and for assistant lines below the token threshold).
+
+## Scope
+
+**Out of scope:**

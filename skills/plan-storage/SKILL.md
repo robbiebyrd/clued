@@ -84,8 +84,8 @@ The implementation plan that executes the design links it with
 `["<design id>", "parent"]` in `frontMatter.links.plans` (or later with
 `plan_addPlanLink`). An `impl` plan must link its design: that parent link
 to a `dsgn` plan, or a file path in `links.specs`. `links.specs` and
-`plan_addSpec` remain for designs that are files: the historical ones under
-`docs/superpowers/specs/`, or a document outside the repository's plans.
+`plan_addSpec` remain for a design that is a file outside the repository's
+plans.
 
 This applies inside `superpowers:brainstorming` and
 `superpowers:writing-plans` too: their "write the spec to

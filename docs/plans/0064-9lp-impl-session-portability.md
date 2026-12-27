@@ -1,42 +1,96 @@
+---
+id: 0064-9lp
+title: Session Portability Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:54:27.881Z"
+updated: "2026-12-27T19:57:36.406Z"
+completed: "2026-12-27T19:57:36.406Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - capture
+  - mcp
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0051-gl2", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "5.2":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Session Portability Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Capture all four Claude Code session artifact types into MongoDB and expose a `restore_session` MCP tool that reconstructs the full session directory tree on a target machine.
+
+**Problem:** Claude Code sessions live entirely on the machine that ran them: transcripts, subagent conversations, tool-result blobs and file-history backups are all local, so none of that context travels when a developer switches machines or hands a session to a colleague. clued mirrored only the main transcript lines and hook events to MongoDB.
+
+**Approach:** The daemon gains a `watchArtifactDirs` function that wires up three directory watchers (subagents, tool-results, file-history) alongside the existing main-JSONL tailer. A new `restore_session` MCP tool reads all artifact collections and writes the full directory tree to the target machine, using `transcript_path` from the session record for reliable path derivation.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** The daemon gains a `watchArtifactDirs` function that wires up three directory watchers (subagents, tool-results, file-history) alongside the existing main-JSONL tailer. A new `restore_session` MCP tool reads all artifact collections and writes the full directory tree to the target machine, using `transcript_path` from the session record for reliable path derivation.
 
 **Tech Stack:** Node.js 22+, TypeScript, MongoDB 6, `node:test`, `node:assert/strict`, `fs.watch` + `setInterval` (same pattern as existing `tailFile`).
 
-**Spec:** `docs/superpowers/specs/2026-09-23-session-portability-design.md`
+## Files
 
----
-
-## File Map
-
-| File | Action | Responsibility |
+| File | Change | Responsibility |
 |---|---|---|
-| `src/config.ts` | Modify | Add `fileHistoryDir` field |
-| `src/mongo.ts` | Modify | Add `subagentLines`, `blobs` collections + indexes |
-| `src/daemon.ts` | Modify | Add `watchArtifactDirs`; call from `trackSession` |
-| `src/mcp-protocol.ts` | Modify | Add `restore_session` tool schema |
-| `src/mcp.ts` | Modify | Add `restoreSession` handler |
-| `test/config.test.ts` | Modify | Add `fileHistoryDir` tests |
-| `test/integration/mongo.test.ts` | Modify | Add `subagentLines`, `blobs` collection tests |
-| `test/integration/artifact-watcher.test.ts` | Create | Full artifact watcher tests |
-| `test/integration/restore.test.ts` | Create | `restoreSession` unit + idempotency tests |
+| `src/config.ts` | modify | Add `fileHistoryDir` field |
+| `src/mongo.ts` | modify | Add `subagentLines`, `blobs` collections + indexes |
+| `src/daemon.ts` | modify | Add `watchArtifactDirs`; call from `trackSession` |
+| `src/mcp-protocol.ts` | modify | Add `restore_session` tool schema |
+| `src/mcp.ts` | modify | Add `restoreSession` handler |
+| `test/config.test.ts` | modify | Add `fileHistoryDir` tests |
+| `test/integration/mongo.test.ts` | modify | Add `subagentLines`, `blobs` collection tests |
+| `test/integration/artifact-watcher.test.ts` | create | Full artifact watcher tests |
+| `test/integration/restore.test.ts` | create | `restoreSession` unit + idempotency tests |
 
----
+## Phase 1: Add `fileHistoryDir` to config
 
-## Task 1: Add `fileHistoryDir` to config
+### 1.1: Add `fileHistoryDir` to config
 
 **Files:**
 - Modify: `src/config.ts`
 - Modify: `test/config.test.ts`
 
-- [ ] **Step 1.1: Write the failing tests**
+**Depends on:** none
 
-Append to `test/config.test.ts`:
+- [x] **Step 1: Write the failing tests** — Append to `test/config.test.ts`:
 
 ```typescript
 test('fileHistoryDir has a default value containing file-history', () => {
@@ -72,17 +126,8 @@ Also update `ENV_KEYS` constant in `test/config.test.ts` to include `'CLUED_FILE
 const ENV_KEYS = ['CLUED_MONGO_URL', 'CLUED_DB_NAME', 'CLUED_PORT', 'CLUED_MCP_PORT',
                   'CLUED_PROJECTS_DIR', 'CLUED_CLAUDE_APP_CONFIG_PATH', 'CLUED_FILE_HISTORY_DIR'];
 ```
-
-- [ ] **Step 1.2: Run tests to confirm they fail**
-
-```bash
-node --import tsx/esm --test test/config.test.ts
-```
-Expected: 3 new tests fail (`cfg.fileHistoryDir` is not a property).
-
-- [ ] **Step 1.3: Implement the config changes**
-
-In `src/config.ts`:
+- [x] **Step 2: Run tests to confirm they fail** — Expected: 3 new tests fail (`cfg.fileHistoryDir` is not a property). — `node --import tsx/esm --test test/config.test.ts`
+- [x] **Step 3: Implement the config changes** — In `src/config.ts`:
 
 Add `fileHistoryDir: string` to the `Config` interface:
 ```typescript
@@ -113,39 +158,25 @@ Add the `expandHome` call alongside the others (around line 48):
 ```typescript
 cfg.fileHistoryDir = expandHome(cfg.fileHistoryDir);
 ```
-
-- [ ] **Step 1.4: Run tests to confirm they pass**
-
-```bash
-node --import tsx/esm --test test/config.test.ts
-```
-Expected: all tests pass.
-
-- [ ] **Step 1.5: Typecheck**
-
-```bash
-pnpm typecheck
-```
-Expected: no errors.
-
-- [ ] **Step 1.6: Commit**
-
+- [x] **Step 4: Run tests to confirm they pass** — Expected: all tests pass. — `node --import tsx/esm --test test/config.test.ts`
+- [x] **Step 5: Typecheck** — Expected: no errors. — `pnpm typecheck`
+- [x] **Step 6: Commit** — 
 ```bash
 git add src/config.ts test/config.test.ts
 git commit -m "feat(config): add fileHistoryDir with expandHome and env-var override"
 ```
 
----
+## Phase 2: Add `subagentLines` and `blobs` MongoDB collections
 
-## Task 2: Add `subagentLines` and `blobs` MongoDB collections
+### 2.1: Add `subagentLines` and `blobs` MongoDB collections
 
 **Files:**
 - Modify: `src/mongo.ts`
 - Modify: `test/integration/mongo.test.ts`
 
-- [ ] **Step 2.1: Write the failing tests**
+**Depends on:** none
 
-Append to `test/integration/mongo.test.ts`:
+- [x] **Step 1: Write the failing tests** — Append to `test/integration/mongo.test.ts`:
 
 ```typescript
 test('creates subagentLines and blobs collections', async () => {
@@ -197,17 +228,8 @@ test('upserts blobs by session_id + blob_type + name; content updates on second 
   assert.equal(count, 1);
 });
 ```
-
-- [ ] **Step 2.2: Run tests to confirm they fail**
-
-```bash
-node --import tsx/esm --test test/integration/mongo.test.ts
-```
-Expected: 3 new tests fail (`mongo.subagentLines` is undefined).
-
-- [ ] **Step 2.3: Implement the collection changes**
-
-In `src/mongo.ts`, update the `MongoDb` interface:
+- [x] **Step 2: Run tests to confirm they fail** — Expected: 3 new tests fail (`mongo.subagentLines` is undefined). — `node --import tsx/esm --test test/integration/mongo.test.ts`
+- [x] **Step 3: Implement the collection changes** — In `src/mongo.ts`, update the `MongoDb` interface:
 ```typescript
 export interface MongoDb {
   db:              Db;
@@ -240,37 +262,26 @@ return {
   close:           () => client.close(),
 };
 ```
-
-- [ ] **Step 2.4: Run tests to confirm they pass**
-
-```bash
-node --import tsx/esm --test test/integration/mongo.test.ts
-```
-Expected: all tests pass.
-
-- [ ] **Step 2.5: Typecheck**
-
-```bash
-pnpm typecheck
-```
-Expected: no errors.
-
-- [ ] **Step 2.6: Commit**
-
+- [x] **Step 4: Run tests to confirm they pass** — Expected: all tests pass. — `node --import tsx/esm --test test/integration/mongo.test.ts`
+- [x] **Step 5: Typecheck** — Expected: no errors. — `pnpm typecheck`
+- [x] **Step 6: Commit** — 
 ```bash
 git add src/mongo.ts test/integration/mongo.test.ts
 git commit -m "feat(mongo): add subagentLines and blobs collections with indexes"
 ```
 
----
+## Phase 3: Implement `watchArtifactDirs`
 
-## Task 3: Implement `watchArtifactDirs`
+### 3.1: Implement `watchArtifactDirs`
 
 **Files:**
-- Modify: `src/daemon.ts`
 - Create: `test/integration/artifact-watcher.test.ts`
+- Modify: `src/daemon.ts`
 
-The function signature (all deps explicit for testability):
+**Depends on:** none
+
+**Interfaces:**
+- Produces: The function signature (all deps explicit for testability):
 
 ```typescript
 function watchArtifactDirs(
@@ -294,9 +305,7 @@ function watchDir(
 
 `watchDir` calls `onChange` for every file in the directory whenever a new file appears or an existing file's mtime changes. It retries every 500 ms until the directory exists, then switches to `fs.watch` + 2-second `setInterval`.
 
-- [ ] **Step 3.1: Create the test file**
-
-Create `test/integration/artifact-watcher.test.ts`:
+- [x] **Step 1: Create the test file** — Create `test/integration/artifact-watcher.test.ts`:
 
 ```typescript
 import { test, after } from 'node:test';
@@ -418,17 +427,8 @@ test('updates content when tool-result file is overwritten', async () => {
   assert.equal(count, 1, 'must not duplicate on overwrite');
 });
 ```
-
-- [ ] **Step 3.2: Run tests to confirm they fail**
-
-```bash
-node --import tsx/esm --test test/integration/artifact-watcher.test.ts
-```
-Expected: tests fail because `watchArtifactDirs` is not exported from `daemon.ts`.
-
-- [ ] **Step 3.3: Implement `watchDir` and `watchArtifactDirs` in `src/daemon.ts`**
-
-Add these functions near the top of `daemon.ts`, after the imports:
+- [x] **Step 2: Run tests to confirm they fail** — Expected: tests fail because `watchArtifactDirs` is not exported from `daemon.ts`. — `node --import tsx/esm --test test/integration/artifact-watcher.test.ts`
+- [x] **Step 3: Implement `watchDir` and `watchArtifactDirs` in `src/daemon.ts`** — Add these functions near the top of `daemon.ts`, after the imports:
 
 ```typescript
 function watchDir(
@@ -559,46 +559,26 @@ Also add the necessary imports at the top of `daemon.ts` if not already present:
 import { join, dirname } from 'path';
 ```
 (`dirname` is already imported; `join` may already be there — check and add only what's missing.)
-
-- [ ] **Step 3.4: Run the watcher tests**
-
-```bash
-node --import tsx/esm --test test/integration/artifact-watcher.test.ts
-```
-Expected: all 5 tests pass (allow up to 45 seconds total; each test uses 3-second delays).
-
-- [ ] **Step 3.5: Typecheck**
-
-```bash
-pnpm typecheck
-```
-Expected: no errors.
-
-- [ ] **Step 3.6: Run full test suite to check for regressions**
-
-```bash
-pnpm test && node --import tsx/esm --test test/integration/*.test.ts
-```
-Expected: all pass.
-
-- [ ] **Step 3.7: Commit**
-
+- [x] **Step 4: Run the watcher tests** — Expected: all 5 tests pass (allow up to 45 seconds total; each test uses 3-second delays). — `node --import tsx/esm --test test/integration/artifact-watcher.test.ts`
+- [x] **Step 5: Typecheck** — Expected: no errors. — `pnpm typecheck`
+- [x] **Step 6: Run full test suite to check for regressions** — Expected: all pass. — `pnpm test && node --import tsx/esm --test test/integration/*.test.ts`
+- [x] **Step 7: Commit** — 
 ```bash
 git add src/daemon.ts test/integration/artifact-watcher.test.ts
 git commit -m "feat(daemon): add watchArtifactDirs with subagents, tool-results, file-history watchers"
 ```
 
----
+## Phase 4: Wire `watchArtifactDirs` into `trackSession`
 
-## Task 4: Wire `watchArtifactDirs` into `trackSession`
+### 4.1: Wire `watchArtifactDirs` into `trackSession`
 
 **Files:**
 - Modify: `src/daemon.ts`
 - Modify: `test/integration/daemon.test.ts`
 
-- [ ] **Step 4.1: Write the failing test**
+**Depends on:** none
 
-Read `test/integration/daemon.test.ts` to find the test structure. Append a test that sends a session event with a transcript_path pointing to a synthetic directory, creates a tool-result file in the session's `tool-results/` subdirectory, and verifies a blob document appears in MongoDB.
+- [x] **Step 1: Write the failing test** — Read `test/integration/daemon.test.ts` to find the test structure. Append a test that sends a session event with a transcript_path pointing to a synthetic directory, creates a tool-result file in the session's `tool-results/` subdirectory, and verifies a blob document appears in MongoDB.
 
 Add after the last test in `test/integration/daemon.test.ts`:
 
@@ -629,17 +609,8 @@ Add `delay` helper if not already in the file:
 ```typescript
 function delay(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)); }
 ```
-
-- [ ] **Step 4.2: Run to confirm it fails**
-
-```bash
-node --import tsx/esm --test test/integration/daemon.test.ts 2>&1 | tail -20
-```
-Expected: the new test fails because `watchArtifactDirs` is not yet called from `trackSession`.
-
-- [ ] **Step 4.3: Wire `watchArtifactDirs` into `trackSession`**
-
-In `src/daemon.ts`, inside `trackSession`, after the `tailFile(transcript_path, ...)` call, add:
+- [x] **Step 2: Run to confirm it fails** — Expected: the new test fails because `watchArtifactDirs` is not yet called from `trackSession`. — `node --import tsx/esm --test test/integration/daemon.test.ts 2>&1 | tail -20`
+- [x] **Step 3: Wire `watchArtifactDirs` into `trackSession`** — In `src/daemon.ts`, inside `trackSession`, after the `tailFile(transcript_path, ...)` call, add:
 
 ```typescript
 const sessionDir     = join(dirname(transcript_path), session_id);
@@ -667,41 +638,24 @@ const sessionDir      = join(dirname(transcript_path), session_id);
 const fileHistoryPath = join(config.fileHistoryDir, session_id);
 watchArtifactDirs(session_id, sessionDir, fileHistoryPath, mongo, account_id, host);
 ```
-
-- [ ] **Step 4.4: Run the daemon integration test**
-
-```bash
-node --import tsx/esm --test test/integration/daemon.test.ts
-```
-Expected: all tests pass including the new one.
-
-- [ ] **Step 4.5: Typecheck**
-
-```bash
-pnpm typecheck
-```
-
-- [ ] **Step 4.6: Commit**
-
+- [x] **Step 4: Run the daemon integration test** — Expected: all tests pass including the new one. — `node --import tsx/esm --test test/integration/daemon.test.ts`
+- [x] **Step 5: Typecheck** — `pnpm typecheck`
+- [x] **Step 6: Commit** — 
 ```bash
 git add src/daemon.ts test/integration/daemon.test.ts
 git commit -m "feat(daemon): wire watchArtifactDirs into trackSession"
 ```
 
----
+## Phase 5: Add `restore_session` MCP tool
 
-## Task 5: Add `restore_session` MCP tool
+### 5.1: Tool schema
 
 **Files:**
 - Modify: `src/mcp-protocol.ts`
-- Modify: `src/mcp.ts`
-- Create: `test/integration/restore.test.ts`
 
-### 5a — Tool schema
+**Depends on:** none
 
-- [ ] **Step 5a.1: Add the tool schema to `mcp-protocol.ts`**
-
-Append to the `TOOLS` array in `src/mcp-protocol.ts`:
+- [x] **Step 1: Add the tool schema to `mcp-protocol.ts`** — Append to the `TOOLS` array in `src/mcp-protocol.ts`:
 
 ```typescript
 {
@@ -718,19 +672,17 @@ Append to the `TOOLS` array in `src/mcp-protocol.ts`:
   },
 },
 ```
+- [x] **Step 2: Verify `mcp-protocol.test.ts` still passes** — Expected: all pass. — `node --import tsx/esm --test test/mcp-protocol.test.ts`
 
-- [ ] **Step 5a.2: Verify `mcp-protocol.test.ts` still passes**
+### 5.2: Handler implementation and tests
 
-```bash
-node --import tsx/esm --test test/mcp-protocol.test.ts
-```
-Expected: all pass.
+**Files:**
+- Create: `test/integration/restore.test.ts`
+- Modify: `src/mcp.ts`
 
-### 5b — Handler implementation and tests
+**Depends on:** none
 
-- [ ] **Step 5b.1: Write the failing tests**
-
-Create `test/integration/restore.test.ts`:
+- [x] **Step 1: Write the failing tests** — Create `test/integration/restore.test.ts`:
 
 ```typescript
 import { test, after } from 'node:test';
@@ -882,17 +834,8 @@ test('throws on unknown session_id', async () => {
   );
 });
 ```
-
-- [ ] **Step 5b.2: Run to confirm tests fail**
-
-```bash
-node --import tsx/esm --test test/integration/restore.test.ts
-```
-Expected: fail because `restoreSession` is not exported from `src/mcp.ts`.
-
-- [ ] **Step 5b.3: Implement `restoreSession` in `src/mcp.ts`**
-
-Add these imports at the top of `src/mcp.ts` (after existing imports):
+- [x] **Step 2: Run to confirm tests fail** — Expected: fail because `restoreSession` is not exported from `src/mcp.ts`. — `node --import tsx/esm --test test/integration/restore.test.ts`
+- [x] **Step 3: Implement `restoreSession` in `src/mcp.ts`** — Add these imports at the top of `src/mcp.ts` (after existing imports):
 ```typescript
 import { mkdirSync, createWriteStream, writeFileSync } from 'fs';
 import { join, basename, dirname } from 'path';
@@ -1028,64 +971,18 @@ case 'restore_session': return restoreSession(
   config.fileHistoryDir,
 );
 ```
-
-- [ ] **Step 5b.4: Run restore tests**
-
-```bash
-node --import tsx/esm --test test/integration/restore.test.ts
-```
-Expected: all 8 tests pass.
-
-- [ ] **Step 5b.5: Typecheck**
-
-```bash
-pnpm typecheck
-```
-Expected: no errors.
-
-- [ ] **Step 5b.6: Run full test suite**
-
-```bash
-pnpm test && node --import tsx/esm --test test/integration/*.test.ts
-```
-Expected: all pass.
-
-- [ ] **Step 5b.7: Commit**
-
+- [x] **Step 4: Run restore tests** — Expected: all 8 tests pass. — `node --import tsx/esm --test test/integration/restore.test.ts`
+- [x] **Step 5: Typecheck** — Expected: no errors. — `pnpm typecheck`
+- [x] **Step 6: Run full test suite** — Expected: all pass. — `pnpm test && node --import tsx/esm --test test/integration/*.test.ts`
+- [x] **Step 7: Commit** — 
 ```bash
 git add src/mcp-protocol.ts src/mcp.ts test/integration/restore.test.ts
 git commit -m "feat(mcp): add restore_session tool — reconstructs full session directory from MongoDB"
 ```
 
----
+## Acceptance Criteria
 
-## Task 6: Final verification
-
-- [ ] **Step 6.1: Run the complete test suite**
-
-```bash
-pnpm test && node --import tsx/esm --test test/integration/*.test.ts
-```
-Expected: all tests pass, no errors, no unexpected output.
-
-- [ ] **Step 6.2: Build the production bundle**
-
-```bash
-pnpm build
-```
-Expected: `dist/` updated with no errors.
-
-- [ ] **Step 6.3: Lint**
-
-```bash
-pnpm lint
-```
-Expected: no lint errors.
-
-- [ ] **Step 6.4: Final commit**
-
-```bash
-git add -A
-git status  # verify only expected files staged
-git commit -m "chore: final build artifacts for session portability feature"
-```
+- [x] Run the complete test suite: `pnpm test && node --import tsx/esm --test test/integration/*.test.ts` — all tests pass, no errors, no unexpected output.
+- [x] Build the production bundle: `pnpm build` — `dist/` updated with no errors.
+- [x] Lint: `pnpm lint` — no lint errors.
+- [x] Final commit: `git add -A`; `git status  # verify only expected files staged`; `git commit -m "chore: final build artifacts for session portability feature"`

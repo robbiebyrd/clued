@@ -1,68 +1,141 @@
+---
+id: 0058-swg
+title: clued Plugin Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:20.923Z"
+updated: "2026-12-27T20:01:40.783Z"
+completed: "2026-12-27T19:54:22.627Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - mongodb
+  - enrichers
+  - capture
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0057-i60", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+  "7":
+    status: complete
+  "7.1":
+    status: complete
+  "8":
+    status: complete
+  "8.1":
+    status: complete
+  "9":
+    status: complete
+  "9.1":
+    status: complete
+  "10":
+    status: complete
+  "10.1":
+    status: complete
+  "11":
+    status: complete
+  "11.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # clued Plugin Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Refactor the existing `session-recorder/recorder.mjs` into a marketplace-compatible Claude Code plugin with configurable MongoDB connection, modular source files, a self-healing daemon, a historical backfill crawler, and a drop-in enricher framework.
+
+**Problem:** The existing `session-recorder/recorder.mjs` was a single script with a fixed MongoDB connection, not packaged as a Claude Code plugin; it did not backfill historical sessions, had no self-healing daemon lifecycle, and offered no framework for post-processing stored hook events and transcript lines.
+
+**Approach:** Config is loaded once by `src/config.mjs` (env vars > config file > defaults) and injected into all modules. `src/daemon.mjs` runs the HTTP server; `hooks/session-start` owns daemon lifecycle (health-check → spawn → backfill). Enrichers in `enrichers/*.mjs` run asynchronously in a background poll loop inside the daemon.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** Config is loaded once by `src/config.mjs` (env vars > config file > defaults) and injected into all modules. `src/daemon.mjs` runs the HTTP server; `hooks/session-start` owns daemon lifecycle (health-check → spawn → backfill). Enrichers in `enrichers/*.mjs` run asynchronously in a background poll loop inside the daemon.
 
 **Tech Stack:** Node.js ESM, MongoDB 6.x driver, `node:test` (built-in, no extra deps), bash (hooks), jq (optional, hook config reading)
 
-**Spec:** `docs/superpowers/specs/2026-09-22-clued-plugin-design.md`
+## Files
 
----
-
-## File Map
-
-| Path | Status | Responsibility |
+| File | Change | Responsibility |
 |---|---|---|
-| `package.json` | Modify | Plugin manifest: name `clued`, add test scripts |
-| `hooks.json` | Create | Wires `SessionStart` → `hooks/session-start` |
-| `hooks/session-start` | Create | Health-check, spawn daemon, trigger backfill |
-| `hooks/event-relay` | Create | curl relay for all non-SessionStart hooks |
-| `src/config.mjs` | Create | Load config: env vars > config file > defaults |
-| `src/mongo.mjs` | Create | MongoClient wrapper, indexes, collection handles |
-| `src/tailer.mjs` | Create | JSONL file tail (extracted from recorder.mjs) |
-| `src/daemon.mjs` | Create | HTTP server, event ingest, session tracking |
-| `src/enricher.mjs` | Create | Enricher registry + async poll loop |
-| `src/backfill.mjs` | Create | Historical session crawler, standalone runnable |
-| `enrichers/bash-binaries.mjs` | Create | Extracts binary names from Bash tool events |
-| `enrichers/privacy-redact.mjs` | Create | Redacts secrets from transcript lines (disabled) |
-| `skills/clued-setup.md` | Create | First-time setup skill for users |
-| `test/config.test.mjs` | Create | Unit tests for config loading |
-| `test/tailer.test.mjs` | Create | Unit tests for file tailing |
-| `test/enricher.test.mjs` | Create | Unit tests for enricher registry |
-| `test/integration/mongo.test.mjs` | Create | Integration tests for mongo module |
-| `test/integration/backfill.test.mjs` | Create | Integration tests for backfill |
-| `test/integration/daemon.test.mjs` | Create | Integration tests for HTTP server |
-| `session-recorder/` | Delete | Replaced by `src/` |
+| `package.json` | modify | Plugin manifest: name `clued`, add test scripts |
+| `hooks.json` | create | Wires `SessionStart` → `hooks/session-start` |
+| `hooks/session-start` | create | Health-check, spawn daemon, trigger backfill |
+| `hooks/event-relay` | create | curl relay for all non-SessionStart hooks |
+| `src/config.mjs` | create | Load config: env vars > config file > defaults |
+| `src/mongo.mjs` | create | MongoClient wrapper, indexes, collection handles |
+| `src/tailer.mjs` | create | JSONL file tail (extracted from recorder.mjs) |
+| `src/daemon.mjs` | create | HTTP server, event ingest, session tracking |
+| `src/enricher.mjs` | create | Enricher registry + async poll loop |
+| `src/backfill.mjs` | create | Historical session crawler, standalone runnable |
+| `enrichers/bash-binaries.mjs` | create | Extracts binary names from Bash tool events |
+| `enrichers/privacy-redact.mjs` | create | Redacts secrets from transcript lines (disabled) |
+| `skills/clued-setup.md` | create | First-time setup skill for users |
+| `test/config.test.mjs` | create | Unit tests for config loading |
+| `test/tailer.test.mjs` | create | Unit tests for file tailing |
+| `test/enricher.test.mjs` | create | Unit tests for enricher registry |
+| `test/integration/mongo.test.mjs` | create | Integration tests for mongo module |
+| `test/integration/backfill.test.mjs` | create | Integration tests for backfill |
+| `test/integration/daemon.test.mjs` | create | Integration tests for HTTP server |
+| `session-recorder/` | delete | Replaced by `src/` |
 
----
+## Phase 1: Repo scaffold — move old code, add test runner
 
-## Task 1: Repo scaffold — move old code, add test runner
-
-**Goal:** Clean out the old `session-recorder/` layout and scaffold the new directory structure so subsequent tasks have a stable foundation.
+### 1.1: Repo scaffold — move old code, add test runner
 
 **Files:**
-- Delete: `session-recorder/` (entire directory)
-- Create: `package.json` (root-level)
-- Create: `src/.gitkeep`, `enrichers/.gitkeep`, `hooks/.gitkeep`, `test/integration/.gitkeep`
+- Create: `package.json`
+- Create: `src/.gitkeep`
+- Create: `enrichers/.gitkeep`
+- Create: `hooks/.gitkeep`
+- Create: `test/integration/.gitkeep`
+- Delete: `session-recorder/`
 
-- [ ] **Step 1: Verify current state**
+**Depends on:** none
+
+- [x] **Step 1: Verify current state** — **Goal:** Clean out the old `session-recorder/` layout and scaffold the new directory structure so subsequent tasks have a stable foundation.
 
 ```bash
 ls session-recorder/
 ```
 Expected: `recorder.mjs  package.json  node_modules/  package-lock.json`
-
-- [ ] **Step 2: Remove the old directory**
-
-```bash
-rm -rf session-recorder/
-```
-
-- [ ] **Step 3: Create the new root `package.json`**
-
+- [x] **Step 2: Remove the old directory** — `rm -rf session-recorder/`
+- [x] **Step 3: Create the new root `package.json`** —
 ```json
 {
   "name": "clued",
@@ -78,47 +151,38 @@ rm -rf session-recorder/
   }
 }
 ```
-
-- [ ] **Step 4: Install dependencies**
-
+- [x] **Step 4: Install dependencies** —
 ```bash
 npm install
 ```
 Expected: `node_modules/` created at repo root, `package-lock.json` written.
-
-- [ ] **Step 5: Create directory stubs**
-
+- [x] **Step 5: Create directory stubs** —
 ```bash
 mkdir -p src enrichers hooks test/integration
 touch src/.gitkeep enrichers/.gitkeep hooks/.gitkeep test/integration/.gitkeep
 ```
-
-- [ ] **Step 6: Update `.gitignore` to ignore node_modules**
-
-Contents of `.gitignore`:
+- [x] **Step 6: Update `.gitignore` to ignore node_modules** — Contents of `.gitignore`:
 ```
 node_modules/
 ```
-
-- [ ] **Step 7: Commit**
-
+- [x] **Step 7: Commit** —
 ```bash
 git add package.json package-lock.json .gitignore src/.gitkeep enrichers/.gitkeep hooks/.gitkeep test/integration/.gitkeep
 git add -u session-recorder/
 git commit -m "chore: scaffold new plugin structure, remove session-recorder"
 ```
 
----
+## Phase 2: `src/config.mjs`
 
-## Task 2: `src/config.mjs`
-
-**Goal:** Single config loader that merges defaults ← config file ← env vars. All modules receive a plain config object; none read env vars or files directly.
+### 2.1: `src/config.mjs`
 
 **Files:**
 - Create: `src/config.mjs`
 - Create: `test/config.test.mjs`
 
-- [ ] **Step 1: Write the failing tests**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing tests** — **Goal:** Single config loader that merges defaults ← config file ← env vars. All modules receive a plain config object; none read env vars or files directly.
 
 `test/config.test.mjs`:
 ```js
@@ -200,16 +264,12 @@ test('projectsDir expands ~ to home directory', () => {
   });
 });
 ```
-
-- [ ] **Step 2: Run tests — confirm they fail**
-
+- [x] **Step 2: Run tests — confirm they fail** —
 ```bash
 npm test
 ```
 Expected: FAIL — `Cannot find module '../src/config.mjs'`
-
-- [ ] **Step 3: Implement `src/config.mjs`**
-
+- [x] **Step 3: Implement `src/config.mjs`** —
 ```js
 import { readFileSync } from 'fs';
 import { homedir } from 'os';
@@ -249,32 +309,28 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH) {
   return cfg;
 }
 ```
-
-- [ ] **Step 4: Run tests — confirm they pass**
-
+- [x] **Step 4: Run tests — confirm they pass** —
 ```bash
 npm test
 ```
 Expected: PASS (4 tests)
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/config.mjs test/config.test.mjs
 git commit -m "feat: add config loader with env/file/default resolution"
 ```
 
----
+## Phase 3: `src/tailer.mjs`
 
-## Task 3: `src/tailer.mjs`
-
-**Goal:** Stateless file-tail module extracted from `recorder.mjs`. Returns a `stop()` handle.
+### 3.1: `src/tailer.mjs`
 
 **Files:**
 - Create: `src/tailer.mjs`
 - Create: `test/tailer.test.mjs`
 
-- [ ] **Step 1: Write the failing tests**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing tests** — **Goal:** Stateless file-tail module extracted from `recorder.mjs`. Returns a `stop()` handle.
 
 `test/tailer.test.mjs`:
 ```js
@@ -337,16 +393,12 @@ test('stop() halts delivery of new lines', async () => {
   assert.ok(!lines.includes('{"b":2}'), 'should not receive lines after stop()');
 });
 ```
-
-- [ ] **Step 2: Run tests — confirm they fail**
-
+- [x] **Step 2: Run tests — confirm they fail** —
 ```bash
 npm test
 ```
 Expected: FAIL — `Cannot find module '../src/tailer.mjs'`
-
-- [ ] **Step 3: Implement `src/tailer.mjs`**
-
+- [x] **Step 3: Implement `src/tailer.mjs`** —
 ```js
 import fs from 'fs';
 import readline from 'readline';
@@ -391,34 +443,30 @@ export function tailFile(filePath, onLine) {
   };
 }
 ```
-
-- [ ] **Step 4: Run tests — confirm they pass**
-
+- [x] **Step 4: Run tests — confirm they pass** —
 ```bash
 npm test
 ```
 Expected: PASS (4 tests). Note: the "appended lines" test takes ~2.5s due to the poll interval.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/tailer.mjs test/tailer.test.mjs
 git commit -m "feat: add file tailer module"
 ```
 
----
+## Phase 4: `src/mongo.mjs`
 
-## Task 4: `src/mongo.mjs`
-
-**Goal:** MongoClient wrapper that connects, sets up indexes, and returns collection handles. Integration test requires the Docker MongoDB container.
+### 4.1: `src/mongo.mjs`
 
 **Files:**
 - Create: `src/mongo.mjs`
 - Create: `test/integration/mongo.test.mjs`
 
-**Prerequisites:** `docker compose -f docker-compose.transcripts.yml up -d` must be running before the integration tests.
+**Depends on:** none
 
-- [ ] **Step 1: Write the failing integration test**
+- [x] **Step 1: Write the failing integration test** — **Goal:** MongoClient wrapper that connects, sets up indexes, and returns collection handles. Integration test requires the Docker MongoDB container.
+
+**Prerequisites:** `docker compose -f docker-compose.transcripts.yml up -d` must be running before the integration tests.
 
 `test/integration/mongo.test.mjs`:
 ```js
@@ -479,17 +527,13 @@ test('upserts transcript lines by session_id + seq', async () => {
   assert.equal(count, 1);
 });
 ```
-
-- [ ] **Step 2: Start MongoDB and run tests — confirm they fail**
-
+- [x] **Step 2: Start MongoDB and run tests — confirm they fail** —
 ```bash
 docker compose -f docker-compose.transcripts.yml up -d
 npm run test:integration
 ```
 Expected: FAIL — `Cannot find module '../../src/mongo.mjs'`
-
-- [ ] **Step 3: Implement `src/mongo.mjs`**
-
+- [x] **Step 3: Implement `src/mongo.mjs`** —
 ```js
 import { MongoClient } from 'mongodb';
 
@@ -514,33 +558,29 @@ export async function createClient({ mongoUrl, dbName }) {
   };
 }
 ```
-
-- [ ] **Step 4: Run integration tests — confirm they pass**
-
+- [x] **Step 4: Run integration tests — confirm they pass** —
 ```bash
 npm run test:integration
 ```
 Expected: PASS (4 tests)
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/mongo.mjs test/integration/mongo.test.mjs
 git commit -m "feat: add MongoDB client wrapper with index setup"
 ```
 
----
+## Phase 5: `src/enricher.mjs` + `enrichers/bash-binaries.mjs`
 
-## Task 5: `src/enricher.mjs` + `enrichers/bash-binaries.mjs`
-
-**Goal:** Enricher registry that scans `enrichers/`, loads enabled modules, and runs a background poll loop with a circuit breaker. Includes the first real enricher.
+### 5.1: `src/enricher.mjs` + `enrichers/bash-binaries.mjs`
 
 **Files:**
 - Create: `src/enricher.mjs`
 - Create: `enrichers/bash-binaries.mjs`
 - Create: `test/enricher.test.mjs`
 
-- [ ] **Step 1: Write the failing tests**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing tests** — **Goal:** Enricher registry that scans `enrichers/`, loads enabled modules, and runs a background poll loop with a circuit breaker. Includes the first real enricher.
 
 `test/enricher.test.mjs`:
 ```js
@@ -603,16 +643,12 @@ test('returns empty array for missing enrichers directory', async () => {
   assert.deepEqual(enrichers, []);
 });
 ```
-
-- [ ] **Step 2: Run tests — confirm they fail**
-
+- [x] **Step 2: Run tests — confirm they fail** —
 ```bash
 npm test
 ```
 Expected: FAIL — `Cannot find module '../src/enricher.mjs'`
-
-- [ ] **Step 3: Implement `src/enricher.mjs`**
-
+- [x] **Step 3: Implement `src/enricher.mjs`** —
 ```js
 import { readdir } from 'fs/promises';
 import { join } from 'path';
@@ -666,16 +702,12 @@ export function startEnrichmentLoop(mongo, enrichers) {
   return { stop: () => clearInterval(timer) };
 }
 ```
-
-- [ ] **Step 4: Run tests — confirm they pass**
-
+- [x] **Step 4: Run tests — confirm they pass** —
 ```bash
 npm test
 ```
 Expected: PASS (4 tests)
-
-- [ ] **Step 5: Write `enrichers/bash-binaries.mjs`**
-
+- [x] **Step 5: Write `enrichers/bash-binaries.mjs`** —
 ```js
 export const name       = 'bash-binaries';
 export const collection = 'hook_events';
@@ -710,25 +742,23 @@ function extractBinaries(command) {
   return [...new Set(tokens.map(t => t.split('/').pop()).filter(t => t && !BUILTINS.has(t)))];
 }
 ```
-
-- [ ] **Step 6: Commit**
-
+- [x] **Step 6: Commit** —
 ```bash
 git add src/enricher.mjs enrichers/bash-binaries.mjs test/enricher.test.mjs
 git commit -m "feat: add enricher framework and bash-binaries enricher"
 ```
 
----
+## Phase 6: `enrichers/privacy-redact.mjs`
 
-## Task 6: `enrichers/privacy-redact.mjs`
-
-**Goal:** Ships disabled by default. Redacts common secret patterns from transcript lines into `enriched.privacy-redact.redacted_line` without mutating the original `line` field.
+### 6.1: `enrichers/privacy-redact.mjs`
 
 **Files:**
 - Create: `enrichers/privacy-redact.mjs`
 - Create: `test/privacy-redact.test.mjs`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing test** — **Goal:** Ships disabled by default. Redacts common secret patterns from transcript lines into `enriched.privacy-redact.redacted_line` without mutating the original `line` field.
 
 `test/privacy-redact.test.mjs`:
 ```js
@@ -780,16 +810,12 @@ test('handles object line by JSON-stringifying before redacting', async () => {
   assert.match(result.redacted_line, /\[REDACTED:api-key\]/);
 });
 ```
-
-- [ ] **Step 2: Run tests — confirm they fail**
-
+- [x] **Step 2: Run tests — confirm they fail** —
 ```bash
 npm test
 ```
 Expected: FAIL — `Cannot find module '../enrichers/privacy-redact.mjs'`
-
-- [ ] **Step 3: Write `enrichers/privacy-redact.mjs`**
-
+- [x] **Step 3: Write `enrichers/privacy-redact.mjs`** —
 ```js
 export const name       = 'privacy-redact';
 export const collection = 'transcript_lines';
@@ -815,32 +841,28 @@ export async function enrich(doc) {
   return { redacted_line: redacted };
 }
 ```
-
-- [ ] **Step 4: Run tests — confirm they pass**
-
+- [x] **Step 4: Run tests — confirm they pass** —
 ```bash
 npm test
 ```
 Expected: PASS (7 tests in privacy-redact suite)
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add enrichers/privacy-redact.mjs test/privacy-redact.test.mjs
 git commit -m "feat: add privacy-redact enricher (disabled by default)"
 ```
 
----
+## Phase 7: `src/backfill.mjs`
 
-## Task 7: `src/backfill.mjs`
-
-**Goal:** Standalone script that crawls `~/.claude/projects`, upserts all sessions and transcript lines. Idempotent via upsert. Runs detached from the hook.
+### 7.1: `src/backfill.mjs`
 
 **Files:**
 - Create: `src/backfill.mjs`
 - Create: `test/integration/backfill.test.mjs`
 
-- [ ] **Step 1: Write the failing integration test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing integration test** — **Goal:** Standalone script that crawls `~/.claude/projects`, upserts all sessions and transcript lines. Idempotent via upsert. Runs detached from the hook.
 
 `test/integration/backfill.test.mjs`:
 ```js
@@ -912,16 +934,12 @@ test('handles empty project directory gracefully', async () => {
   await assert.doesNotReject(() => backfill(TEST_CONFIG, mongo));
 });
 ```
-
-- [ ] **Step 2: Run integration tests — confirm they fail**
-
+- [x] **Step 2: Run integration tests — confirm they fail** —
 ```bash
 npm run test:integration
 ```
 Expected: FAIL — `Cannot find module '../../src/backfill.mjs'`
-
-- [ ] **Step 3: Implement `src/backfill.mjs`**
-
+- [x] **Step 3: Implement `src/backfill.mjs`** —
 ```js
 import { readdir, readFile } from 'fs/promises';
 import { join, basename } from 'path';
@@ -1012,32 +1030,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
 }
 ```
-
-- [ ] **Step 4: Run integration tests — confirm they pass**
-
+- [x] **Step 4: Run integration tests — confirm they pass** —
 ```bash
 npm run test:integration
 ```
 Expected: PASS (3 tests)
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/backfill.mjs test/integration/backfill.test.mjs
 git commit -m "feat: add historical backfill crawler"
 ```
 
----
+## Phase 8: `src/daemon.mjs`
 
-## Task 8: `src/daemon.mjs`
-
-**Goal:** HTTP server that receives hook events, inserts them to MongoDB, tracks sessions (starts tailing transcripts), and runs the enrichment loop. Replaces the `--server` branch of `recorder.mjs`.
+### 8.1: `src/daemon.mjs`
 
 **Files:**
 - Create: `src/daemon.mjs`
 - Create: `test/integration/daemon.test.mjs`
 
-- [ ] **Step 1: Write the failing integration test**
+**Depends on:** none
+
+- [x] **Step 1: Write the failing integration test** — **Goal:** HTTP server that receives hook events, inserts them to MongoDB, tracks sessions (starts tailing transcripts), and runs the enrichment loop. Replaces the `--server` branch of `recorder.mjs`.
 
 `test/integration/daemon.test.mjs`:
 ```js
@@ -1168,17 +1182,12 @@ test('enrichment circuit breaker writes _failed on error', async () => {
   // For a definitive circuit breaker test, use a dedicated test enricher.
 });
 ```
-
-- [ ] **Step 2: Run integration tests — confirm they fail**
-
+- [x] **Step 2: Run integration tests — confirm they fail** —
 ```bash
 npm run test:integration
 ```
 Expected: FAIL — `Cannot find module '../../src/daemon.mjs'` (or spawn error)
-
-- [ ] **Step 3: Implement `src/daemon.mjs`**
-
-> **Architecture note on EADDRINUSE:** In the old `recorder.mjs` design, the script passed an initial event on stdin to the daemon it spawned. In this design, `daemon.mjs` is never called with stdin data — hook events arrive via independent HTTP POSTs from `event-relay`. If `EADDRINUSE` fires, it means two concurrent `session-start` hooks raced to spawn the daemon; the loser has no event to hand off and simply exits 0. No forwarding logic is needed.
+- [x] **Step 3: Implement `src/daemon.mjs`** — > **Architecture note on EADDRINUSE:** In the old `recorder.mjs` design, the script passed an initial event on stdin to the daemon it spawned. In this design, `daemon.mjs` is never called with stdin data — hook events arrive via independent HTTP POSTs from `event-relay`. If `EADDRINUSE` fires, it means two concurrent `session-start` hooks raced to spawn the daemon; the loser has no event to hand off and simply exits 0. No forwarding logic is needed.
 
 ```js
 import http from 'http';
@@ -1275,34 +1284,30 @@ const shutdown = async () => {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT',  shutdown);
 ```
-
-- [ ] **Step 4: Run integration tests — confirm they pass**
-
+- [x] **Step 4: Run integration tests — confirm they pass** —
 ```bash
 npm run test:integration
 ```
 Expected: PASS (4 tests)
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/daemon.mjs test/integration/daemon.test.mjs
 git commit -m "feat: add daemon HTTP server"
 ```
 
----
+## Phase 9: Hook scripts
 
-## Task 9: Hook scripts
-
-**Goal:** Two bash hook scripts. `event-relay` is the curl forwarder used by all non-SessionStart hook types. `session-start` health-checks the daemon, spawns it if needed, and triggers backfill.
+### 9.1: Hook scripts
 
 **Files:**
 - Create: `hooks/event-relay`
 - Create: `hooks/session-start`
 
-No unit tests — these are thin shell wrappers. They'll be exercised by the integration test suite (Task 8 daemon tests already validate the POST endpoint they call).
+**Depends on:** none
 
-- [ ] **Step 1: Write `hooks/event-relay`**
+- [x] **Step 1: Write `hooks/event-relay`** — **Goal:** Two bash hook scripts. `event-relay` is the curl forwarder used by all non-SessionStart hook types. `session-start` health-checks the daemon, spawns it if needed, and triggers backfill.
+
+No unit tests — these are thin shell wrappers. They'll be exercised by the integration test suite (Task 8 daemon tests already validate the POST endpoint they call).
 
 ```bash
 #!/usr/bin/env bash
@@ -1321,9 +1326,7 @@ PORT="${CLUED_PORT:-$PORT}"
   -H "Content-Type: application/json" \
   --data-binary @- 2>/dev/null || true
 ```
-
-- [ ] **Step 2: Write `hooks/session-start`**
-
+- [x] **Step 2: Write `hooks/session-start`** —
 ```bash
 #!/usr/bin/env bash
 # Health-checks daemon, spawns it if not running, then triggers backfill.
@@ -1372,31 +1375,24 @@ done
 echo "clued: daemon failed to respond on port ${PORT} within 3s" >&2
 exit 0
 ```
-
-- [ ] **Step 3: Make hooks executable**
-
-```bash
-chmod +x hooks/event-relay hooks/session-start
-```
-
-- [ ] **Step 4: Commit**
-
+- [x] **Step 3: Make hooks executable** — `chmod +x hooks/event-relay hooks/session-start`
+- [x] **Step 4: Commit** —
 ```bash
 git add hooks/event-relay hooks/session-start
 git commit -m "feat: add session-start and event-relay hook scripts"
 ```
 
----
+## Phase 10: Plugin manifest (`hooks.json`, update `package.json`)
 
-## Task 10: Plugin manifest (`hooks.json`, update `package.json`)
-
-**Goal:** Wire the `SessionStart` hook so Claude Code auto-installs it when the plugin is installed.
+### 10.1: Plugin manifest (`hooks.json`, update `package.json`)
 
 **Files:**
 - Create: `hooks.json`
 - Modify: `package.json`
 
-- [ ] **Step 1: Write `hooks.json`**
+**Depends on:** none
+
+- [x] **Step 1: Write `hooks.json`** — **Goal:** Wire the `SessionStart` hook so Claude Code auto-installs it when the plugin is installed.
 
 ```json
 {
@@ -1415,10 +1411,7 @@ git commit -m "feat: add session-start and event-relay hook scripts"
   }
 }
 ```
-
-- [ ] **Step 2: Update `package.json` with plugin metadata**
-
-Final `package.json`:
+- [x] **Step 2: Update `package.json` with plugin metadata** — Final `package.json`:
 ```json
 {
   "name": "clued",
@@ -1434,37 +1427,28 @@ Final `package.json`:
   }
 }
 ```
-
-- [ ] **Step 3: Remove `.gitkeep` stubs that are now occupied**
-
-```bash
-git rm src/.gitkeep enrichers/.gitkeep hooks/.gitkeep test/integration/.gitkeep 2>/dev/null || true
-```
-
-- [ ] **Step 4: Commit**
-
+- [x] **Step 3: Remove `.gitkeep` stubs that are now occupied** — `git rm src/.gitkeep enrichers/.gitkeep hooks/.gitkeep test/integration/.gitkeep 2>/dev/null || true`
+- [x] **Step 4: Commit** —
 ```bash
 git add hooks.json package.json
 git commit -m "feat: add plugin manifest and hooks.json for auto-install"
 ```
 
----
+## Phase 11: Setup skill (`skills/clued-setup.md`)
 
-## Task 11: Setup skill (`skills/clued-setup.md`)
-
-**Goal:** A Claude Code skill that walks the user through first-time configuration: writes `config.json`, adds relay hooks to `~/.claude/settings.json`, and confirms the daemon is reachable.
+### 11.1: Setup skill (`skills/clued-setup.md`)
 
 **Files:**
 - Create: `skills/clued-setup.md`
 
-- [ ] **Step 1: Create `skills/` directory**
+**Depends on:** none
+
+- [x] **Step 1: Create `skills/` directory** — **Goal:** A Claude Code skill that walks the user through first-time configuration: writes `config.json`, adds relay hooks to `~/.claude/settings.json`, and confirms the daemon is reachable.
 
 ```bash
 mkdir -p skills
 ```
-
-- [ ] **Step 2: Write `skills/clued-setup.md`**
-
+- [x] **Step 2: Write `skills/clued-setup.md`** —
 ````markdown
 ---
 name: clued-setup
@@ -1545,91 +1529,18 @@ Tell the user:
 - How to add custom enrichers: drop a `.mjs` file in `<plugin-root>/enrichers/` and restart the daemon
 - How to enable the privacy-redact enricher: remove `privacy-redact` from `disabledEnrichers` in `config.json` (or set `enabled: true` in the file)
 ````
-
-- [ ] **Step 3: Commit**
-
+- [x] **Step 3: Commit** —
 ```bash
 git add skills/clued-setup.md
 git commit -m "feat: add clued-setup skill for first-time configuration"
 ```
 
----
+## Acceptance Criteria
 
-## Task 12: Final verification
-
-**Goal:** All tests pass, hooks are executable, plugin installs cleanly.
-
-- [ ] **Step 1: Run full unit test suite**
-
-```bash
-npm test
-```
-Expected: all unit tests PASS (config, tailer, enricher registry, privacy-redact)
-
-- [ ] **Step 2: Run full integration test suite** (requires MongoDB container)
-
-```bash
-docker compose -f docker-compose.transcripts.yml up -d
-npm run test:integration
-```
-Expected: all integration tests PASS (mongo, backfill, daemon)
-
-- [ ] **Step 3: Verify hooks are executable**
-
-```bash
-ls -la hooks/
-```
-Expected: `session-start` and `event-relay` both have execute bit set (`-rwxr-xr-x`)
-
-- [ ] **Step 4: Bash syntax-check hook scripts**
-
-```bash
-bash -n hooks/session-start && echo "session-start OK"
-bash -n hooks/event-relay   && echo "event-relay OK"
-```
-Expected: both print `OK` with no errors.
-
-- [ ] **Step 5: Smoke-test the daemon end-to-end**
-
-```bash
-# Start daemon
-node src/daemon.mjs &
-DAEMON_PID=$!
-sleep 1
-
-# Check health
-curl -sf http://localhost:8085/health && echo " daemon healthy"
-
-# Send a test event
-echo '{"session_id":"smoke-test","type":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la && git status"}}' \
-  | curl -sf -X POST http://localhost:8085/event -H "Content-Type: application/json" --data-binary @-
-
-# Verify it landed in MongoDB (use --input-type=module for ESM in stdin mode)
-sleep 1
-node --input-type=module <<'EOF'
-import { createClient } from './src/mongo.mjs';
-const m = await createClient({ mongoUrl: 'mongodb://localhost:27018', dbName: 'claude_sessions' });
-const doc = await m.hookEvents.findOne({ session_id: 'smoke-test' });
-console.log('hook event:', JSON.stringify(doc, null, 2));
-await m.close();
-EOF
-
-# Stop daemon
-kill "$DAEMON_PID"
-```
-Expected: hook event doc printed to stdout with `tool_name: "Bash"`.
-
-- [ ] **Step 6: Smoke-test the backfill**
-
-```bash
-node src/backfill.mjs
-```
-Expected: `clued backfill: N sessions, M lines upserted` (N > 0 if `~/.claude/projects` is populated)
-
-- [ ] **Step 7: Final commit**
-
-```bash
-git add -u
-git status  # verify nothing unexpected is staged
-git commit -m "chore: final verification pass"
-```
+- [x] Run full unit test suite: `npm test` — Expected: all unit tests PASS (config, tailer, enricher registry, privacy-redact)
+- [x] Run full integration test suite (requires MongoDB container): `docker compose -f docker-compose.transcripts.yml up -d; npm run test:integration` — Expected: all integration tests PASS (mongo, backfill, daemon)
+- [x] Verify hooks are executable: `ls -la hooks/` — Expected: `session-start` and `event-relay` both have execute bit set (`-rwxr-xr-x`)
+- [x] Bash syntax-check hook scripts: `bash -n hooks/session-start && echo "session-start OK"; bash -n hooks/event-relay   && echo "event-relay OK"` — Expected: both print `OK` with no errors.
+- [x] Smoke-test the daemon end-to-end: start the daemon with `node src/daemon.mjs &` (`DAEMON_PID=$!`, `sleep 1`), check health with `curl -sf http://localhost:8085/health && echo " daemon healthy"`, send a test event with `echo '{"session_id":"smoke-test","type":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la && git status"}}' | curl -sf -X POST http://localhost:8085/event -H "Content-Type: application/json" --data-binary @-`, verify it landed in MongoDB (use `--input-type=module` for ESM in stdin mode) with `node --input-type=module` running `import { createClient } from './src/mongo.mjs'; const m = await createClient({ mongoUrl: 'mongodb://localhost:27018', dbName: 'claude_sessions' }); const doc = await m.hookEvents.findOne({ session_id: 'smoke-test' }); console.log('hook event:', JSON.stringify(doc, null, 2)); await m.close();`, then stop the daemon with `kill "$DAEMON_PID"` — Expected: hook event doc printed to stdout with `tool_name: "Bash"`.
+- [x] Smoke-test the backfill: `node src/backfill.mjs` — Expected: `clued backfill: N sessions, M lines upserted` (N > 0 if `~/.claude/projects` is populated)
+- [x] Final commit: `git add -u`, `git status` (verify nothing unexpected is staged), `git commit -m "chore: final verification pass"`

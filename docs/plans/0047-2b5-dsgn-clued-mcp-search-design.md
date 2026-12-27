@@ -1,29 +1,62 @@
+---
+id: 0047-2b5
+title: clued MCP Search Server Design
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:51:01.639Z"
+updated: "2026-12-27T19:55:27.751Z"
+completed: "2026-12-27T19:55:27.750Z"
+tags:
+  - historical
+  - design
+  - mcp
+  - search
+  - typescript
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # clued MCP Search Server Design
 
-**Date:** 2026-09-23
-**Author:** Robbie Byrd
+## Summary
+
+**Goal:** `clued` gains a persistent MCP server (`src/mcp.mjs`) that exposes session history search tools to Claude Code, so Claude Code can autonomously search past sessions by project, git origin and command history across machines.
+
+**Problem:** Claude Code has no way to reach cross-machine context — for example, when resuming work on a repository that was last touched on a different computer — because the daemon only records sessions and offers no search.
+
+**Approach:** A standalone MCP HTTP+SSE server runs alongside the existing daemon, is self-healed by the `session-start` hook, and exposes four tools (`find_sessions`, `get_session_context`, `search_commands`, `read_transcript`) that start with excerpts and summaries and allow drill-down to the full transcript, streamed progressively with MCP progress notifications.
 
 ---
 
-## Overview
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-23-clued-mcp-search-design.md (written 2026-09-23). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 `clued` gains a persistent MCP server (`src/mcp.mjs`) that exposes session history search tools to Claude Code. Claude Code discovers and autonomously calls these tools when it needs cross-machine context — for example, when resuming work on a repository that was last touched on a different computer.
 
 The server uses the MCP HTTP+SSE transport, runs alongside the existing daemon, and is self-healed by the `session-start` hook.
 
----
+## Decisions
 
-## Goals
+- **The server is a standalone Node.js ESM process (`src/mcp.mjs`) that shares `loadConfig()` and `createClient()` with the daemon but runs independently — separate PID, separate MongoDB connection, separate port.** — Keep the existing daemon unchanged — recording and search are separate concerns.
+- **Transport is MCP HTTP+SSE: `GET /sse` held open by the client with an `endpoint` event, `POST /message?sessionId=<id>` for JSON-RPC 2.0 messages answered with `202 Accepted` and the result pushed down the SSE channel, plus `GET /health`.** — It is the spec's standard persistent transport, and the `sessionId → SSE response` map lets the server route POST results back to the right client.
+- **`git_origin` is the preferred cross-machine identifier for `find_sessions` and `search_commands`, and `sessions.git_origin` gets an index.** — The git remote URL is stable across machines, whereas `project_path` is machine-local; the index supports efficient `git_origin`-filtered queries.
+- **Start with excerpts and summaries (`get_session_context` is the primary "excerpt first" tool); allow drill-down to the full transcript on demand with `read_transcript`.** — Enough to understand what was done without loading the full transcript.
+- **`read_transcript` streams large reads progressively: when the caller passes `_meta.progressToken`, the server fetches lines in batches of 50 and sends a `notifications/progress` event per batch (numeric-only) before the final result.** — The client sees lines arriving before the full result is ready; without the token the server waits for all pages before sending the result.
+- **`session-start` health-checks and self-heals the daemon and the MCP server independently before triggering backfill, preserving the existing fast-exit pattern.** — A failed MCP server does not prevent backfill from running, and when both services are already healthy each check is a single fast health-check that succeeds immediately.
+- **Users register the server in `~/.claude/settings.json` under `mcpServers.clued` as `{ "type": "sse", "url": "http://127.0.0.1:8086/sse" }` via `clued-setup`; `mcpPort` defaults to `8086` and is overridable via `CLUED_MCP_PORT` or `config.json`.** — Claude Code discovers and autonomously calls the tools once the server is registered.
 
-1. Let Claude Code autonomously search past sessions by project, git origin, and command history.
-2. Support the cross-machine continuity use case: same git remote → find relevant past sessions regardless of which machine ran them.
-3. Start with excerpts and summaries; allow drill-down to full transcript on demand.
-4. Stream large transcript reads progressively using MCP progress notifications.
-5. Keep the existing daemon unchanged — recording and search are separate concerns.
+## Design
 
----
-
-## Repository Changes
+### Repository Changes
 
 | Path | Status | Responsibility |
 |---|---|---|
@@ -34,9 +67,7 @@ The server uses the MCP HTTP+SSE transport, runs alongside the existing daemon, 
 | `skills/clued-setup.md` | Modify | Add step to register `mcpServers.clued` in `~/.claude/settings.json` |
 | `test/integration/mcp.test.mjs` | Create | Integration tests — real MongoDB, real HTTP |
 
----
-
-## Section 1: Architecture
+### Section 1: Architecture
 
 `src/mcp.mjs` is a standalone Node.js ESM process. It shares `loadConfig()` and `createClient()` with the daemon but runs independently — separate PID, separate MongoDB connection, separate port.
 
@@ -59,11 +90,9 @@ Each `GET /sse` connection gets a unique `sessionId` (UUID). The server maps `se
 
 **Config:** `mcpPort` defaults to `8086`. Overridable via `CLUED_MCP_PORT` env var or `mcpPort` in `config.json`.
 
----
+### Section 2: MCP Tools
 
-## Section 2: MCP Tools
-
-### `find_sessions`
+#### `find_sessions`
 
 Finds sessions matching a project or repository. `git_origin` is the preferred cross-machine identifier — the git remote URL is stable across machines, whereas `project_path` is machine-local.
 
@@ -92,7 +121,7 @@ Finds sessions matching a project or repository. `git_origin` is the preferred c
 
 ---
 
-### `get_session_context`
+#### `get_session_context`
 
 Returns a summary of a session — enough to understand what was done without loading the full transcript. This is the primary "excerpt first" tool.
 
@@ -115,7 +144,7 @@ Returns MCP error `"session not found"` if `session_id` is unknown.
 
 ---
 
-### `search_commands`
+#### `search_commands`
 
 Searches Bash tool invocations across sessions. Useful for recalling a specific command or flag used in the past.
 
@@ -144,7 +173,7 @@ Searches Bash tool invocations across sessions. Useful for recalling a specific 
 
 ---
 
-### `read_transcript`
+#### `read_transcript`
 
 Returns paginated transcript lines for a session. For large transcripts, the server sends MCP progress notifications (`notifications/progress`) as each page is fetched, so the client sees lines arriving before the full result is ready. The caller includes `_meta.progressToken` in the tool call to opt in to progress events; without it, the server waits for all pages before sending the result.
 
@@ -182,9 +211,7 @@ Returns MCP error `"session not found"` if `session_id` is unknown.
 
 **Progress notifications** (sent when `progressToken` is present): as each batch of 50 lines is fetched from MongoDB, the server sends a `notifications/progress` event with `{ progressToken, progress, total }` — where `progress` is the count of lines fetched so far and `total` is the estimated total (total transcript lines for the session). The final tool result contains all fetched lines.
 
----
-
-## Section 3: Streaming
+### Section 3: Streaming
 
 The MCP HTTP+SSE transport protocol:
 
@@ -197,23 +224,7 @@ For `find_sessions`, `get_session_context`, and `search_commands`: single result
 
 For `read_transcript` when `_meta.progressToken` is present (passed in `params._meta` of the `tools/call` request): the server fetches lines in batches of 50 from MongoDB, sends a `notifications/progress` event per batch with `{ progressToken, progress, total }` (numeric-only — no line data in the notification), then sends the final tool result containing all fetched lines. If the client disconnects mid-stream, the MongoDB cursor is aborted and the session is cleaned up.
 
----
-
-## Section 4: Error Handling
-
-| Scenario | Behaviour |
-|---|---|
-| MongoDB unreachable at startup | Exit code 1, log to stderr; `session-start` logs warning, exits 0 |
-| MongoDB drops during a tool call | Return MCP error with message; server stays alive |
-| Tool returns no results | Return empty array — not an error |
-| `get_session_context` / `read_transcript` with unknown `session_id` | Return MCP error: `"session not found"` |
-| `read_transcript` client disconnects mid-stream | Abort MongoDB cursor, remove session mapping — no crash |
-| `EADDRINUSE` on startup | Exit 0 — another instance won the race |
-| Malformed tool call input | Return MCP error with validation message |
-
----
-
-## Section 5: Configuration Changes
+### Section 5: Configuration Changes
 
 **`src/config.mjs`** gains one new field:
 
@@ -251,9 +262,19 @@ If both services are already healthy (the common case after first startup), step
 > ```
 > Do not duplicate if it already exists.
 
----
+### Error Handling
 
-## Section 6: Testing
+| Scenario | Behaviour |
+|---|---|
+| MongoDB unreachable at startup | Exit code 1, log to stderr; `session-start` logs warning, exits 0 |
+| MongoDB drops during a tool call | Return MCP error with message; server stays alive |
+| Tool returns no results | Return empty array — not an error |
+| `get_session_context` / `read_transcript` with unknown `session_id` | Return MCP error: `"session not found"` |
+| `read_transcript` client disconnects mid-stream | Abort MongoDB cursor, remove session mapping — no crash |
+| `EADDRINUSE` on startup | Exit 0 — another instance won the race |
+| Malformed tool call input | Return MCP error with validation message |
+
+## Testing
 
 `test/integration/mcp.test.mjs` — integration tests using a test port (`18086`) and a unique test DB (`clued_mcp_test_<timestamp>`). The test `before` hook spawns the MCP server process (same pattern as `daemon.test.mjs`), waits for `/health`, and creates a direct MongoDB client for seeding data and assertions.
 
@@ -272,9 +293,17 @@ If both services are already healthy (the common case after first startup), step
 - `read_transcript` with `progressToken` (in `params._meta`) sends at least one `notifications/progress` SSE event (with numeric `progress` and `total` fields, no line data) on the SSE channel before the final `tools/call` result event arrives
 - `read_transcript` returns error for unknown `session_id`
 
----
+## Scope
 
-## Out of Scope
+**In scope:**
+
+- Let Claude Code autonomously search past sessions by project, git origin, and command history.
+- Support the cross-machine continuity use case: same git remote → find relevant past sessions regardless of which machine ran them.
+- Start with excerpts and summaries; allow drill-down to full transcript on demand.
+- Stream large transcript reads progressively using MCP progress notifications.
+- Keep the existing daemon unchanged — recording and search are separate concerns.
+
+**Out of scope:**
 
 - Full-text search across transcript content (MongoDB text indexes, semantic search) — regex on commands is sufficient for MVP.
 - Authentication or access control on the MCP endpoint.

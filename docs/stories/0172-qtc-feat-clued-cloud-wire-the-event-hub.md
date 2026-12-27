@@ -6,7 +6,7 @@ type: feat
 status: complete
 priority: "2"
 created: "2026-12-17T20:14:27.917Z"
-updated: "2026-12-21T16:31:41.381Z"
+updated: "2026-12-27T20:04:47.528Z"
 started: "2026-12-18T14:45:28.180Z"
 completed: "2026-12-21T16:31:41.381Z"
 tags:
@@ -18,10 +18,9 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
-  specs:
-    - docs/superpowers/specs/2026-12-17-open-event-protocol-design.md
   plans:
     - ["0023-cnz", "depends", ["4.4"]]
+    - ["0053-r6p", "depends"]
 progress:
   "1":
     status: complete

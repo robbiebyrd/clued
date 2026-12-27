@@ -6,7 +6,7 @@ status: complete
 priority: "2"
 effort: L
 created: "2026-10-12T22:07:26.861Z"
-updated: "2026-10-13T16:33:15.989Z"
+updated: "2026-12-27T20:04:35.410Z"
 completed: "2026-10-13T16:33:15.989Z"
 tags:
   - feature
@@ -20,10 +20,10 @@ links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
-  specs:
-    - ./docs/superpowers/specs/2026-10-12-claude-remember-integration-design.md
   web:
     claude-remember: https://github.com/Digital-Process-Tools/claude-remember
+  plans:
+    - ["0045-0x7", "parent"]
 progress:
   "1":
     status: complete

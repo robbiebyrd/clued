@@ -1,11 +1,44 @@
+---
+id: 0050-4n2
+title: Usage Enrichment Design
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:51:12.008Z"
+updated: "2026-12-27T19:54:44.207Z"
+completed: "2026-12-27T19:54:44.207Z"
+tags:
+  - historical
+  - design
+  - usage
+  - enrichers
+  - mcp
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Usage Enrichment Design
 
-**Date:** 2026-09-23
-**Author:** Robbie Byrd
+## Summary
+
+**Goal:** `clued` gains live usage enrichment: metrics are captured as documents flow through the daemon and exposed via the existing `get_session_context` MCP tool.
+
+**Problem:** The daemon stored transcript lines and hook events without any usage figures: nothing recorded how full a session's input context window was (tokens or percentage), how many output tokens the model produced, or how much of the 5-hour session window and 7-day weekly plan allowance had been used, so `get_session_context` could not report any of it to an agent.
+
+**Approach:** Two daemon insertion points — the `tailFile` callback extracts `context_tokens`, `context_pct` and `output_tokens` from `assistant` transcript lines' `message.usage`, and the `POST /event` handler reads Claude Code's `plan-usage-history.json` (TTL-cached, 60s) and spreads `session_window_pct`/`weekly_pct` into hook event documents. Two new indexes and two `findOne` queries in `getSessionContext` return a `usage` block; backfill is untouched.
 
 ---
 
-## Overview
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-23-usage-enrichment-design.md (written 2026-09-23). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 `clued` gains live usage enrichment: four metrics are captured as documents flow through the daemon and exposed via the existing `get_session_context` MCP tool.
 
@@ -19,11 +52,22 @@
 
 All fields are written only for **live events** (daemon tailer / `POST /event`). The backfill path (`src/backfill.ts`) is unchanged — backfilled documents simply lack these fields, and `get_session_context` returns `null` for all usage fields on backfilled sessions. This is expected and documented behaviour.
 
----
+## Decisions
 
-## Section 1: Data Sources
+- **`context_tokens` = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, read from every `assistant`-type transcript line's `message.usage`; `output_tokens` is stored separately and intentionally excluded from `context_pct`.** — This is the *input-side* context fill — the number of prompt tokens consumed by this request. Output tokens are not part of the input context measurement; they are retained for informational completeness.
+- **`context_pct` = `context_tokens / MODEL_MAX_TOKENS × 100` (rounded to 2 decimal places), with `MODEL_MAX_TOKENS` = 200,000 for models matching `/^claude-(sonnet|opus)/i`; if the model field is absent, is not a string, or does not match that pattern, `context_pct` is omitted while `context_tokens` and `output_tokens` are still written.** — A single 200k constant covers the models in use; per-model context window sizes are out of scope. Omitting the percentage rather than guessing keeps the stored figure honest without losing the token counts.
+- **Session window and weekly usage come from Claude Code's local `~/Library/Application Support/Claude/plan-usage-history.json` (`u.fh` and `u.sd` of the latest sample, where "latest" means the sample with the **maximum `t` value**), not from the Anthropic API.** — Claude Code maintains the file as a local cache of usage percentages fetched from the Anthropic API, refreshed every few minutes by the Claude Code process, so the local file is sufficient. The `samples` array may arrive out of order, so the maximum `t` is used rather than the last element.
+- **All fields are written only for **live events** (daemon tailer / `POST /event`). The backfill path (`src/backfill.ts`) is unchanged, and `get_session_context` returns `null` for all usage fields on backfilled sessions.** — Backfilled documents simply lack these fields. This is expected and documented behaviour; backfilling usage fields onto historical documents is out of scope.
+- **The plan-usage file is read through a synchronous `readFileSync`-based on-demand cache with a 60-second staleness check, warmed once at daemon startup and consulted on each `POST /event`; on any error the cache retains its last value.** — The file is tiny, reads are synchronous, and the result is idempotent, so concurrent calls within the same event-loop tick that both issue a read are acceptable. Keeping the last known cache on error means a missing or unparseable file never crashes the daemon.
+- **`context_tokens`, `output_tokens` and `context_pct` are stored at the **document root** alongside `line`, `seq`, `session_id` — not nested inside the `line` subdocument — and `session_window_pct`/`weekly_pct` are spread onto the hook event document.** — They are a denormalised extraction of `line.message.usage` for query performance. The raw `line` document is stored unchanged and continues to contain `line.message.usage.*`.
+- **Two new indexes support the MCP queries: `{ session_id: 1, 'line.type': 1, seq: -1 }` on `transcript_lines` and `{ session_id: 1, session_window_pct: 1, created_at: -1 }` on `hook_events`; the existing unique index `{ session_id: 1, seq: 1 }` is not modified.** — The new `transcript_lines` index uses `seq: -1` (descending) — MongoDB treats these as distinct indexes, so the unique index that guards the restart/backfill race is unaffected.
+- **The metrics are surfaced as a `usage` field on the existing `get_session_context` MCP tool, all five sub-fields `number | null`, rather than through a new tool.** — Exposing a dedicated MCP tool for usage-only queries is out of scope; consumers already call `get_session_context` for a session and should treat the plan-usage values as "usage at last activity".
 
-### Context tokens and % — transcript lines
+## Design
+
+### Section 1: Data Sources
+
+#### Context tokens and % — transcript lines
 
 Every `assistant`-type transcript line in the JSONL files carries a `message.usage` object:
 
@@ -46,7 +90,7 @@ This is the *input-side* context fill — the number of prompt tokens consumed b
 
 `MODEL_MAX_TOKENS` = 200,000 for models matching `/^claude-(sonnet|opus)/i` (read from `line.message.model`). If the model field is absent, is not a string, or does not match that pattern, `context_pct` is **omitted** from the stored document. `context_tokens` and `output_tokens` are still written.
 
-### Session window and weekly usage — plan-usage-history.json
+#### Session window and weekly usage — plan-usage-history.json
 
 Claude Code maintains `~/Library/Application Support/Claude/plan-usage-history.json` — a local cache of usage percentages fetched from the Anthropic API, refreshed every few minutes by the Claude Code process. Schema:
 
@@ -66,9 +110,7 @@ Each sample:
 
 **Important:** `session_window_pct` and `weekly_pct` stored on a hook event reflect the file's state **at the moment that hook event arrived**. They are not a live reading — a session that has been idle since the last hook event will have stale values. Consumers of `get_session_context` should treat these as "usage at last activity."
 
----
-
-## Section 2: Config Changes
+### Section 2: Config Changes
 
 **`src/config.ts`** — one new field added to the `Config` interface and `DEFAULTS`:
 
@@ -90,11 +132,9 @@ In the post-processing block where `expandHome` is applied, add:
 cfg.planUsagePath = expandHome(cfg.planUsagePath);
 ```
 
----
+### Section 3: Daemon Changes (`src/daemon.ts`)
 
-## Section 3: Daemon Changes (`src/daemon.ts`)
-
-### 3a — Plan-usage cache (module-level)
+#### 3a — Plan-usage cache (module-level)
 
 A synchronous `readFileSync`-based on-demand cache with a 60-second staleness check. The cache holds two module-level variables:
 
@@ -133,7 +173,7 @@ function readPlanUsage(path: string): PlanUsage {
 
 Called once at daemon startup (to warm the cache; failure is silently ignored) and on each `POST /event`.
 
-### 3b — Transcript line enrichment (inside `tailFile` callback)
+#### 3b — Transcript line enrichment (inside `tailFile` callback)
 
 After `let line: unknown; try { line = JSON.parse(raw); } catch { line = { raw }; }`, and **before** the `mongo.transcriptLines.updateOne` call:
 
@@ -173,7 +213,7 @@ function modelContextMax(model: unknown): number | null {
 }
 ```
 
-### 3c — Hook event enrichment (`POST /event` handler)
+#### 3c — Hook event enrichment (`POST /event` handler)
 
 In the `req.on('end')` handler, before `mongo.hookEvents.insertOne`:
 
@@ -184,9 +224,7 @@ await mongo.hookEvents.insertOne({ ...data, ...planUsage, created_at: new Date()
 
 When `planUsage` is `{}` (file absent or unparseable), no extra fields are added to the document.
 
----
-
-## Section 4: MongoDB Indexes
+### Section 4: MongoDB Indexes
 
 Both new indexes are added to the existing `Promise.allSettled` block in `src/mongo.ts`:
 
@@ -206,9 +244,7 @@ db.collection('hook_events').createIndex(
 
 The existing unique index `{ session_id: 1, seq: 1 }` on `transcript_lines` (ascending `seq`) is unaffected. The new index uses `seq: -1` (descending) — MongoDB treats these as distinct indexes; do **not** modify the existing unique index.
 
----
-
-## Section 5: MCP Changes (`src/mcp.ts`)
+### Section 5: MCP Changes (`src/mcp.ts`)
 
 **`get_session_context`** — the return value gains a `usage` field. All five sub-fields are `number | null`.
 
@@ -248,9 +284,7 @@ const usage = {
 };
 ```
 
----
-
-## Section 6: Error Handling
+### Error Handling
 
 | Scenario | Behaviour |
 |---|---|
@@ -263,9 +297,7 @@ const usage = {
 | `get_session_context` — session has no live hook events | `session_window_pct`, `weekly_pct` are `null` |
 | Backfilled session | All five usage fields are `null` — expected and correct |
 
----
-
-## Section 7: Testing
+## Testing
 
 ### `test/integration/daemon.test.ts` — two new tests
 
@@ -277,12 +309,12 @@ const usage = {
 
 **`get_session_context` usage block:** Use a dedicated session ID `sess-usage-1` (do not reuse existing seeded sessions `sess-1` / `sess-2` / `sess-3` to avoid coupling with existing test assertions). Directly insert: a `sessions` doc for `sess-usage-1`; a `transcript_lines` doc with `session_id: 'sess-usage-1'`, `seq: 0`, `context_tokens: 50000`, `context_pct: 25.0`, `output_tokens: 300`, `line: { type: 'assistant' }`; and a `hook_events` doc with `session_id: 'sess-usage-1'`, `session_window_pct: 10`, `weekly_pct: 5`. Call `get_session_context({ session_id: 'sess-usage-1' })`. Assert `result.usage` equals `{ context_tokens: 50000, context_pct: 25.0, output_tokens: 300, session_window_pct: 10, weekly_pct: 5 }`.
 
----
+## Scope
 
-## Out of Scope
+**Out of scope:**
 
 - Backfilling usage fields onto historical documents.
-- Calling the Anthropic API directly for usage data (local file is sufficient).
+- Calling the Anthropic API directly for usage data. — The local file is sufficient.
 - Supporting per-model context window sizes beyond the 200k constant.
 - Exposing a dedicated MCP tool for usage-only queries.
-- Including `output_tokens` in the `context_pct` numerator (stored for information only).
+- Including `output_tokens` in the `context_pct` numerator. — Stored for information only.

@@ -1,40 +1,97 @@
+---
+id: 0060-388
+title: Usage Enrichment Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:33.437Z"
+updated: "2026-12-27T20:02:25.200Z"
+completed: "2026-12-27T19:54:58.421Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - usage
+  - enrichers
+  - mcp
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0050-4n2", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Usage Enrichment Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Enrich live hook events with session-window/weekly usage % from Claude's local cache file, and enrich live transcript lines from `assistant` messages with context token counts and %, then surface all five metrics in `get_session_context`.
+
+**Problem:** Live hook events and transcript lines carried no usage figures, so `get_session_context` could not tell an agent how full the context window was, how many output tokens the model produced, or how much of the 5-hour session window and 7-day weekly plan allowance had been used.
+
+**Approach:** Two daemon insertion points — the `tailFile` callback extracts token fields from assistant transcript lines; the `POST /event` handler reads `plan-usage-history.json` (TTL-cached, 60s) and spreads its values into hook event documents. The MCP adds two `findOne` queries to `getSessionContext` and returns a `usage` block. Backfill is untouched; backfilled documents simply lack these fields.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** Two daemon insertion points — the `tailFile` callback extracts token fields from assistant transcript lines; the `POST /event` handler reads `plan-usage-history.json` (TTL-cached, 60s) and spreads its values into hook event documents. The MCP adds two `findOne` queries to `getSessionContext` and returns a `usage` block. Backfill is untouched; backfilled documents simply lack these fields.
 
 **Tech Stack:** TypeScript, Node.js, MongoDB 6.x, `node:test` + `node:assert/strict` for tests. Run unit tests with `pnpm test`, integration tests with `pnpm test:integration`. Run a single file: `node --import tsx/esm --test test/config.test.ts`.
 
-**Spec:** `docs/superpowers/specs/2026-09-23-usage-enrichment-design.md`
+## Files
 
----
+| File | Change | Responsibility |
+|---|---|---|
+| `src/config.ts` | modify | Add `planUsagePath` field, default, env var, `expandHome` call |
+| `src/mongo.ts` | modify | Add two indexes to `Promise.allSettled` block |
+| `src/daemon.ts` | modify | Add `readFileSync` import, `PlanUsage` + cache vars + `readPlanUsage()` + `modelContextMax()`, enrich tailer upsert, enrich hook event insert |
+| `src/mcp.ts` | modify | Add two `findOne` calls in `getSessionContext`, add `usage` block to return value |
+| `test/config.test.ts` | modify | Add three tests: default value, env var override, `expandHome` expansion |
+| `test/integration/daemon.test.ts` | modify | Modify `before()` to create temp plan-usage file + pass env var; add two enrichment tests |
+| `test/integration/mcp.test.ts` | modify | Add `sess-usage-1` seed data in `before()`; add one `get_session_context` usage test |
 
-## File Map
+## Phase 1: Config — add `planUsagePath`
 
-| File | Change |
-|---|---|
-| `src/config.ts` | Add `planUsagePath` field, default, env var, `expandHome` call |
-| `src/mongo.ts` | Add two indexes to `Promise.allSettled` block |
-| `src/daemon.ts` | Add `readFileSync` import, `PlanUsage` + cache vars + `readPlanUsage()` + `modelContextMax()`, enrich tailer upsert, enrich hook event insert |
-| `src/mcp.ts` | Add two `findOne` calls in `getSessionContext`, add `usage` block to return value |
-| `test/config.test.ts` | Add three tests: default value, env var override, `expandHome` expansion |
-| `test/integration/daemon.test.ts` | Modify `before()` to create temp plan-usage file + pass env var; add two enrichment tests |
-| `test/integration/mcp.test.ts` | Add `sess-usage-1` seed data in `before()`; add one `get_session_context` usage test |
-
----
-
-## Task 1: Config — add `planUsagePath`
+### 1.1: Config — add `planUsagePath`
 
 **Files:**
 - Modify: `src/config.ts`
 - Test: `test/config.test.ts`
 
-- [ ] **Step 1: Write three failing tests**
+**Depends on:** none
 
-Add to the bottom of `test/config.test.ts`:
+- [x] **Step 1: Write three failing tests** — Add to the bottom of `test/config.test.ts`:
 
 ```ts
 test('planUsagePath defaults to Claude plan-usage-history path', () => {
@@ -74,18 +131,14 @@ Also add `CLUED_PLAN_USAGE_PATH` to the `ENV_KEYS` array at line 29 so `cleanEnv
 ```ts
 const ENV_KEYS = ['CLUED_MONGO_URL', 'CLUED_DB_NAME', 'CLUED_PORT', 'CLUED_MCP_PORT', 'CLUED_PROJECTS_DIR', 'CLUED_PLAN_USAGE_PATH'];
 ```
-
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 ```
 node --import tsx/esm --test test/config.test.ts
 ```
 
 Expected: Three new tests fail with `cfg.planUsagePath is undefined` or `TypeError`.
-
-- [ ] **Step 3: Add `planUsagePath` to `src/config.ts`**
-
-In the `Config` interface (after `disabledEnrichers`):
+- [x] **Step 3: Add `planUsagePath` to `src/config.ts`** — In the `Config` interface (after `disabledEnrichers`):
 ```ts
 planUsagePath:     string;
 ```
@@ -104,32 +157,30 @@ In the `expandHome` post-processing block (after `cfg.mongoUrl = expandHome(cfg.
 ```ts
 cfg.planUsagePath = expandHome(cfg.planUsagePath);
 ```
-
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 ```
 node --import tsx/esm --test test/config.test.ts
 ```
 
 Expected: All tests PASS including the three new ones.
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/config.ts test/config.test.ts
 git commit -m "feat: add planUsagePath config field with env override and ~ expansion"
 ```
 
----
+## Phase 2: MongoDB indexes
 
-## Task 2: MongoDB indexes
+### 2.1: MongoDB indexes
 
 **Files:**
 - Modify: `src/mongo.ts`
 
-No new tests needed here — the existing index creation is tested implicitly by all integration tests that call `createClient`. The two new indexes just need to land in the `Promise.allSettled` block without crashing.
+**Depends on:** none
 
-- [ ] **Step 1: Add two new indexes in `src/mongo.ts`**
+- [x] **Step 1: Add two new indexes in `src/mongo.ts`** — No new tests needed here — the existing index creation is tested implicitly by all integration tests that call `createClient`. The two new indexes just need to land in the `Promise.allSettled` block without crashing.
 
 Inside the `Promise.allSettled([...])` block (after the existing five entries), add:
 
@@ -143,32 +194,30 @@ db.collection('hook_events').createIndex(
 ```
 
 Do **not** modify the existing `{ session_id: 1, seq: 1 }` unique index — the new `transcript_lines` index uses `seq: -1` and is a separate index.
-
-- [ ] **Step 2: Run existing integration tests to confirm no regressions**
+- [x] **Step 2: Run existing integration tests to confirm no regressions**
 
 ```
 pnpm test:integration
 ```
 
 Expected: All existing tests PASS. (The new indexes are created without error; `IndexKeySpecsConflict` warnings are already handled by the `allSettled` loop.)
-
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add src/mongo.ts
 git commit -m "feat: add transcript_lines and hook_events indexes for usage queries"
 ```
 
----
+## Phase 3: Daemon — write failing tests
 
-## Task 3: Daemon — write failing tests
+### 3.1: Daemon — write failing tests
 
 **Files:**
 - Modify: `test/integration/daemon.test.ts`
 
-Write the two new tests before implementing the daemon changes so they fail first.
+**Depends on:** none
 
-- [ ] **Step 1: Modify `before()` to set up temp plan-usage file**
+- [x] **Step 1: Modify `before()` to set up temp plan-usage file** — Write the two new tests before implementing the daemon changes so they fail first.
 
 At the top of `test/integration/daemon.test.ts`, add these imports alongside the existing ones:
 
@@ -213,10 +262,7 @@ daemonProc = spawn(process.execPath, ['--import', 'tsx/esm', DAEMON_PATH], {
   stdio: 'pipe',
 });
 ```
-
-- [ ] **Step 2: Add the two new failing tests**
-
-Add to the bottom of `test/integration/daemon.test.ts`:
+- [x] **Step 2: Add the two new failing tests** — Add to the bottom of `test/integration/daemon.test.ts`:
 
 ```ts
 test('assistant transcript line gets context_tokens, context_pct, output_tokens', async () => {
@@ -268,32 +314,30 @@ test('hook event gets session_window_pct and weekly_pct from plan-usage cache', 
   assert.equal(doc.weekly_pct,         17);   // latest by t: sd=17
 });
 ```
-
-- [ ] **Step 3: Run tests to verify they fail**
+- [x] **Step 3: Run tests to verify they fail**
 
 ```
 node --import tsx/esm --test test/integration/daemon.test.ts
 ```
 
 Expected: Both new tests FAIL. The first fails because `context_tokens` is never written; the second fails because `session_window_pct` is undefined.
-
-- [ ] **Step 4: Commit the failing tests**
+- [x] **Step 4: Commit the failing tests**
 
 ```bash
 git add test/integration/daemon.test.ts
 git commit -m "test: add failing tests for usage enrichment in daemon"
 ```
 
----
+## Phase 4: Daemon — implement enrichment
 
-## Task 4: Daemon — implement enrichment
+### 4.1: Daemon — implement enrichment
 
 **Files:**
 - Modify: `src/daemon.ts`
 
-- [ ] **Step 1: Add `readFileSync` import**
+**Depends on:** none
 
-At line 1 of `src/daemon.ts`, the existing import is:
+- [x] **Step 1: Add `readFileSync` import** — At line 1 of `src/daemon.ts`, the existing import is:
 ```ts
 import http from 'http';
 ```
@@ -305,10 +349,7 @@ import { readFileSync } from 'fs';
 ```
 
 Place it after the `import http from 'http';` line.
-
-- [ ] **Step 2: Add `PlanUsage` interface, cache variables, `readPlanUsage()`, and `modelContextMax()`**
-
-After the existing imports and before `const __filename = ...`, insert:
+- [x] **Step 2: Add `PlanUsage` interface, cache variables, `readPlanUsage()`, and `modelContextMax()`** — After the existing imports and before `const __filename = ...`, insert:
 
 ```ts
 interface PlanUsage { session_window_pct?: number; weekly_pct?: number; }
@@ -336,18 +377,12 @@ function modelContextMax(model: unknown): number | null {
   return typeof model === 'string' && /^claude-(sonnet|opus)/i.test(model) ? 200_000 : null;
 }
 ```
-
-- [ ] **Step 3: Warm the cache at daemon startup**
-
-After `const config = loadConfig();` (and after the MongoDB client is set up), add a single warm-up call. Find the line where `const loop = startEnrichmentLoop(mongo, enrichers);` is and add the warm-up just before it:
+- [x] **Step 3: Warm the cache at daemon startup** — After `const config = loadConfig();` (and after the MongoDB client is set up), add a single warm-up call. Find the line where `const loop = startEnrichmentLoop(mongo, enrichers);` is and add the warm-up just before it:
 
 ```ts
 readPlanUsage(config.planUsagePath);  // warm cache; failure is silently ignored
 ```
-
-- [ ] **Step 4: Add transcript line enrichment in the tailer callback**
-
-In `trackSession`, find the `tailFile` callback. The current callback body is:
+- [x] **Step 4: Add transcript line enrichment in the tailer callback** — In `trackSession`, find the `tailFile` callback. The current callback body is:
 
 ```ts
 tailFile(transcript_path, raw => {
@@ -397,10 +432,7 @@ tailFile(transcript_path, raw => {
     ).catch(() => {});
   });
 ```
-
-- [ ] **Step 5: Add hook event enrichment in the POST /event handler**
-
-Find the line:
+- [x] **Step 5: Add hook event enrichment in the POST /event handler** — Find the line:
 
 ```ts
 await mongo.hookEvents.insertOne({ ...data, created_at: new Date() });
@@ -412,40 +444,37 @@ Replace with:
 const planUsage = readPlanUsage(config.planUsagePath);
 await mongo.hookEvents.insertOne({ ...data, ...planUsage, created_at: new Date() });
 ```
-
-- [ ] **Step 6: Run the daemon tests**
+- [x] **Step 6: Run the daemon tests**
 
 ```
 node --import tsx/esm --test test/integration/daemon.test.ts
 ```
 
 Expected: All tests PASS including the two new enrichment tests.
-
-- [ ] **Step 7: Typecheck**
+- [x] **Step 7: Typecheck**
 
 ```
 pnpm typecheck
 ```
 
 Expected: No errors.
-
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/daemon.ts
 git commit -m "feat: enrich transcript lines and hook events with usage data"
 ```
 
----
+## Phase 5: MCP — write failing test
 
-## Task 5: MCP — write failing test
+### 5.1: MCP — write failing test
 
 **Files:**
 - Modify: `test/integration/mcp.test.ts`
 
-- [ ] **Step 1: Add `sess-usage-1` seed data in `before()`**
+**Depends on:** none
 
-In the `before(async () => { ... })` block of `test/integration/mcp.test.ts`, after the existing `await mongo.transcriptLines.insertMany(...)` call for `sess-3`, add:
+- [x] **Step 1: Add `sess-usage-1` seed data in `before()`** — In the `before(async () => { ... })` block of `test/integration/mcp.test.ts`, after the existing `await mongo.transcriptLines.insertMany(...)` call for `sess-3`, add:
 
 ```ts
 const now2 = new Date();
@@ -468,10 +497,7 @@ await mongo.hookEvents.insertOne({
   created_at: now2,
 });
 ```
-
-- [ ] **Step 2: Add the failing test**
-
-Add to the bottom of `test/integration/mcp.test.ts`:
+- [x] **Step 2: Add the failing test** — Add to the bottom of `test/integration/mcp.test.ts`:
 
 ```ts
 test('get_session_context returns usage block with context and plan-usage data', async () => {
@@ -493,32 +519,30 @@ test('get_session_context returns usage block with context and plan-usage data',
   assert.equal(usage.weekly_pct,         5);
 });
 ```
-
-- [ ] **Step 3: Run the test to verify it fails**
+- [x] **Step 3: Run the test to verify it fails**
 
 ```
 node --import tsx/esm --test test/integration/mcp.test.ts
 ```
 
 Expected: The new test FAILS with something like `usage is undefined` or `ctx.usage` being absent. All existing tests still pass.
-
-- [ ] **Step 4: Commit the failing test**
+- [x] **Step 4: Commit the failing test**
 
 ```bash
 git add test/integration/mcp.test.ts
 git commit -m "test: add failing test for get_session_context usage block"
 ```
 
----
+## Phase 6: MCP — implement usage queries
 
-## Task 6: MCP — implement usage queries
+### 6.1: MCP — implement usage queries
 
 **Files:**
 - Modify: `src/mcp.ts`
 
-- [ ] **Step 1: Add the two usage queries inside `getSessionContext`**
+**Depends on:** none
 
-Find the `getSessionContext` function in `src/mcp.ts`. It currently ends with a `return { session: {...}, top_commands, first_lines, last_lines }`.
+- [x] **Step 1: Add the two usage queries inside `getSessionContext`** — Find the `getSessionContext` function in `src/mcp.ts`. It currently ends with a `return { session: {...}, top_commands, first_lines, last_lines }`.
 
 Before that return, add the two new queries. Run them in parallel with `Promise.all` to avoid serial latency:
 
@@ -542,10 +566,7 @@ const usage = {
   weekly_pct:         (latestUsageEvent as Record<string, unknown> | null)?.weekly_pct         ?? null,
 };
 ```
-
-- [ ] **Step 2: Add `usage` to the return object**
-
-Update the return statement at the end of `getSessionContext` to include `usage`:
+- [x] **Step 2: Add `usage` to the return object** — Update the return statement at the end of `getSessionContext` to include `usage`:
 
 ```ts
 return {
@@ -563,45 +584,39 @@ return {
   usage,
 };
 ```
-
-- [ ] **Step 3: Run the full MCP test suite**
+- [x] **Step 3: Run the full MCP test suite**
 
 ```
 node --import tsx/esm --test test/integration/mcp.test.ts
 ```
 
 Expected: All tests PASS including the new usage test.
-
-- [ ] **Step 4: Typecheck**
+- [x] **Step 4: Typecheck**
 
 ```
 pnpm typecheck
 ```
 
 Expected: No errors.
-
-- [ ] **Step 5: Run all tests to confirm no regressions**
+- [x] **Step 5: Run all tests to confirm no regressions**
 
 ```
 pnpm test && pnpm test:integration
 ```
 
 Expected: All tests PASS.
-
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/mcp.ts
 git commit -m "feat: add usage block to get_session_context"
 ```
 
----
+## Acceptance Criteria
 
-## Completion Checklist
-
-- [ ] `pnpm test` — all unit tests pass
-- [ ] `pnpm test:integration` — all integration tests pass
-- [ ] `pnpm typecheck` — no TypeScript errors
-- [ ] `pnpm lint` — no lint errors
-- [ ] Five new test cases covering all enrichment paths
-- [ ] No changes to `src/backfill.ts`
+- [x] `pnpm test` — all unit tests pass
+- [x] `pnpm test:integration` — all integration tests pass
+- [x] `pnpm typecheck` — no TypeScript errors
+- [x] `pnpm lint` — no lint errors
+- [x] Five new test cases covering all enrichment paths
+- [x] No changes to `src/backfill.ts`

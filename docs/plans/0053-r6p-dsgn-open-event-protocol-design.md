@@ -1,9 +1,59 @@
+---
+id: 0053-r6p
+title: 'The clued open event protocol: design'
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:51:41.038Z"
+updated: "2026-12-27T19:53:06.074Z"
+completed: "2026-12-27T19:53:06.074Z"
+tags:
+  - historical
+  - design
+  - events
+  - protocol
+  - websocket
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # The clued open event protocol: design
 
-Date: 2026-12-17
-Status: approved 2026-12-17
+## Summary
 
-## Intent
+**Goal:** clued has an **open, documented protocol for live events**: clients written in any tool can follow what clued stores and changes as it happens, and a third party with a token, the spec and a JSON Schema validator can write a working client without reading mind-palace's Go code.
+
+**Problem:** Today `/ws` (and the SSE stream and MCP `watch` beside it) carries only plan, story and template changes, in a clued-specific frame. Plans and stories changed on GitHub, and raw `storeapi` writes from remote clients, fire no event at all; sessions, context, memory, limits, usage, code, the code graph and the GitHub sync have no live feed.
+
+**Approach:** **A standard envelope and a standard spec** (approach B, which the user chose). CloudEvents 1.0
+events over WebSocket, SSE and MCP, described by an AsyncAPI 3 document,
+with a conformance suite. Today's frames stay as they are.
+- For: client authors in any language get SDKs for parsing, validation and
+  code generation, and the protocol reads as open rather than as "clued's
+  internal feed".
+- Against: slightly larger frames, and two envelopes on the wire until
+  clients move to the topic form.
+
+This work extends the same endpoints to every source in mind-palace that takes in or changes data, under a standard envelope. On where events are produced, one way fits:
+- publishing decorators on the ports every write already passes through
+  (`session.Store`, `code.Store`, the palace event bus);
+- explicit domain events where a meaning goes beyond a single write (code
+  indexing, GitHub sync runs, context diffs).
+
+---
+
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-12-17-open-event-protocol-design.md (written 2026-12-17, approved 2026-12-17). It describes the intent at the time; plan 0023-cnz implements it, and the current behaviour is documented in README.md, mind-palace/README.md and PROTOCOL.md.
+
+**Intent**
 
 clued should have an **open, documented protocol for live events**. With it,
 clients written in any tool can follow what clued stores and changes as it
@@ -19,60 +69,7 @@ story and template changes, in a clued-specific frame. This work extends the
 same endpoints to every source in mind-palace that takes in or changes data,
 under a standard envelope.
 
-## Goals
-
-- One event model for every source: plans and stories, sessions, context,
-  memory, limits and usage, code, the code graph, and the GitHub sync.
-- A standard envelope (CloudEvents 1.0, structured JSON mode) with one JSON
-  Schema per event type and an AsyncAPI 3 document describing the whole
-  protocol.
-- The same events over WebSocket, Server-Sent Events and MCP, with the same
-  filters.
-- Usable from a browser, across origins.
-- Resumable: every event carries a sequence number, and a client that
-  reconnects gets what it missed from a bounded replay window, or is told
-  plainly that it fell outside it.
-- The same protocol in local mode, served by the session daemon.
-- A conformance suite that any server, or a client author's recorded
-  stream, can be checked against.
-
-## Non-goals
-
-- Installation and webhook events that only the host (clued-cloud) sees.
-  Only what mind-palace's `ghsync` sees is emitted.
-- Durable event storage. The replay window lives in memory and is lost on
-  restart.
-- A multi-replica broker. The hub goes behind a port so one can be added
-  later; only the in-process implementation ships.
-- MCP resource subscriptions for the new topics. MCP clients get the new
-  topics through `watch`; resource notifications stay as they are for plans
-  and stories.
-- Changing what any store persists, or any existing REST route.
-- The clued-cloud wiring (its GitHub code opener, graph indexer and
-  retention job). It gets its own plan in clued-cloud.
-
-## Anti-goals (what would make it a failure even if it works)
-
-- **Noisy or costly** (the user's choice):
-  - a firehose by default
-  - extra MongoDB reads or writes per event
-  - server memory that grows with traffic or with slow clients
-
-  The design meets this with opt-in high-volume topics, batched events, hard
-  caps on every buffer and on the replay window, and producers that publish
-  from data the write already has.
-
-The following are treated as non-negotiable (my call; the user did not pick
-them but did not reject them):
-
-- Publishing never adds latency or a failure to capture, hook relay, ingest
-  or any write. `Publish` cannot block and returns no error to the writer.
-- No event reaches a token outside its account or project. Only data that
-  has already been through capture-time redaction goes on the wire.
-- Existing `/ws`, SSE and MCP `watch` clients see exactly the frames and
-  behaviour they see today.
-
-## Constraints found in the code
+**Constraints found in the code**
 
 - Plans and stories are scoped per **project**: one palace, with its own
   `events.Bus`, per project namespace (`server/clued.go`, `NewPalaces`).
@@ -137,88 +134,45 @@ them but did not reject them):
   every SDK can read. AsyncAPI 3 has a WebSocket binding (0.1.0) in which
   the channel is the connection.
 
-## Approaches considered
+## Decisions
 
-**A. Extend clued's own envelope in place.** New topics get a
-clued-specific frame with JSON Schemas and PROTOCOL.md as the spec.
-- For: least work.
-- Against: every client author learns a one-off format and writes all the
-  parsing and validation themselves.
+- **Clients: VSCode, T3 Code, Codex, browsers (clued-cloud board and others), agents and automation, third-party clients** — Decided with the user.
+- **Who sees what: Token holders, their own account's data plus the shared plans and stories of projects the token may open (today's model)** — Decided with the user.
+- **Session topics: All of them: lifecycle, hook events and tool calls, transcript lines, derived records (memory, limits, usage, digests and roll-ups)** — Decided with the user.
+- **Context: The sections that changed since the last snapshot** — Decided with the user.
+- **GitHub: Sync effects, activity-log entries, and installation changes as far as `ghsync` sees them; nothing that only the host sees** — Decided with the user.
+- **Other sources: Code store commits, code graph indexing, templates and config, digests and roll-ups** — Decided with the user.
+- **GitHub plan/story gap: Fixed in this work** — Decided with the user.
+- **Payloads: Chosen per type: small records inline, large ones as a notice with a preview and the IDs to fetch them** — Decided with the user.
+- **Scope: Both: project-scoped by default on a project socket, account-wide on request, per subscription** — Decided with the user.
+- **Local mode: The daemon serves the same protocol on loopback, with a local token** — Decided with the user.
+- **Delivery: Resumable: sequence numbers, an in-memory replay window, an explicit gap signal** — Decided with the user.
+- **Replicas: The hub behind a port; ship the in-process implementation only** — Decided with the user.
+- **Protocol shape: Extend `/ws` with topics; today's frames unchanged** — Decided with the user.
+- **Transports: WebSocket, SSE and MCP all carry every topic** — Decided with the user.
+- **Filters: Topic, event type, entity ID, and project (on account-wide subscriptions)** — Decided with the user.
+- **Contract: Versioned, a JSON Schema per event type, documented in PROTOCOL.md (plus AsyncAPI)** — Decided with the user.
+- **Daemon socket auth: Loopback only, plus a token file with mode 0600** — Decided with the user.
+- **clued-cloud wiring: A separate clued-cloud plan, after a mind-palace release carries the hub, decorators and options** — Decided with the user.
+- **Local writers outside the daemon: They forward a publish notice to the daemon after writing, so memory, digests and deletions show up locally** — Decided with the user.
+- **Browser auth: A reusable ticket: valid 5 minutes for one principal and project, it may open several streams, so `EventSource` reconnects resume natively** — Decided with the user.
+- **Account scope: Your own account's events everywhere, plus shared events only for projects named in `projects`; each is resolved at subscribe time and rechecked every 60 s; a revoked one ends with `stream.revoked`** — Decided with the user.
+- **storeapi writes publish. `storeapi` gains an after-write hook, and the server publishes the document event on that project's palace bus. `remotestore` sends the service operation in an `X-Clued-Operation` header (as it already sends `X-Clued-Force`); without it the operation is `"store"`.** — A write made by the server palace's own service doesn't pass through `storeapi`, so nothing is published twice. Legacy clients start seeing these changes, which is the fix. (A call the author made while planning; each can be overturned.)
+- **`config.updated` is dropped.** — No producer exists. (A call the author made while planning; each can be overturned.)
+- **`session.started` is the first `SessionStateChanged` of a session (the one whose `from` is empty).** — Which the store already records once. (A call the author made while planning; each can be overturned.)
+- **Code events in client worktrees are private to the worktree's owner. Code events in GitHub-backed worktrees (`gh_…`) are shared with the project.** — Matching how the code graph shows each caller only their own view. (A call the author made while planning; each can be overturned.)
+- **Envelope identity. `source` is a relative URI reference (`/projects/<slug>`, `/accounts/self`), and `id` is `<epoch>-<seq>`.** — Together they are unique without a host name or a new dependency. (A call the author made while planning; each can be overturned.)
+- **The daemon's origin rule. `/ws` and `/api/v1/events` on the daemon accept an `Origin` only with a ticket.** — So VSCode webviews and local pages can connect. `/event` keeps refusing every `Origin`. (A call the author made while planning; each can be overturned.)
+- **Events are produced by publishing decorators on the ports every write already passes through (`session.Store`, `code.Store`, the palace event bus), and by explicit domain events where a meaning goes beyond a single write (code indexing, GitHub sync runs, context diffs).** — On where events are produced, one way fits.
+- **Publishing never adds latency or a failure to capture, hook relay, ingest or any write. `Publish` cannot block and returns no error to the writer.** — Treated as non-negotiable: the author's call; the user did not pick it but did not reject it.
+- **No event reaches a token outside its account or project. Only data that has already been through capture-time redaction goes on the wire.** — Treated as non-negotiable: the author's call; the user did not pick it but did not reject it.
+- **Existing `/ws`, SSE and MCP `watch` clients see exactly the frames and behaviour they see today.** — Treated as non-negotiable: the author's call; the user did not pick it but did not reject it.
 
-**B. A standard envelope and a standard spec (chosen).** CloudEvents 1.0
-events over WebSocket, SSE and MCP, described by an AsyncAPI 3 document,
-with a conformance suite. Today's frames stay as they are.
-- For: client authors in any language get SDKs for parsing, validation and
-  code generation, and the protocol reads as open rather than as "clued's
-  internal feed".
-- Against: slightly larger frames, and two envelopes on the wire until
-  clients move to the topic form.
+### Rejected alternatives
 
-**C. MCP only.** Rejected:
-- browsers don't speak MCP;
-- an MCP resource update carries only a URI, with no sequence or resume;
-- it leaves out the UI clients the user named.
-
-The user chose **B**.
-
-On where events are produced, one way fits:
-- publishing decorators on the ports every write already passes through
-  (`session.Store`, `code.Store`, the palace event bus);
-- explicit domain events where a meaning goes beyond a single write (code
-  indexing, GitHub sync runs, context diffs).
-
-Mongo change streams were ruled out. They need a replica set, don't work
-with the in-memory stores the tests and `--store memory` use, and the daemon
-already sees every write it makes.
-
-## Decisions made with the user
-
-| Question | Decision |
-|---|---|
-| Clients | VSCode, T3 Code, Codex, browsers (clued-cloud board and others), agents and automation, third-party clients |
-| Who sees what | Token holders, their own account's data plus the shared plans and stories of projects the token may open (today's model) |
-| Session topics | All of them: lifecycle, hook events and tool calls, transcript lines, derived records (memory, limits, usage, digests and roll-ups) |
-| Context | The sections that changed since the last snapshot |
-| GitHub | Sync effects, activity-log entries, and installation changes as far as `ghsync` sees them; nothing that only the host sees |
-| Other sources | Code store commits, code graph indexing, templates and config, digests and roll-ups |
-| GitHub plan/story gap | Fixed in this work |
-| Payloads | Chosen per type: small records inline, large ones as a notice with a preview and the IDs to fetch them |
-| Scope | Both: project-scoped by default on a project socket, account-wide on request, per subscription |
-| Local mode | The daemon serves the same protocol on loopback, with a local token |
-| Delivery | Resumable: sequence numbers, an in-memory replay window, an explicit gap signal |
-| Replicas | The hub behind a port; ship the in-process implementation only |
-| Protocol shape | Extend `/ws` with topics; today's frames unchanged |
-| Transports | WebSocket, SSE and MCP all carry every topic |
-| Filters | Topic, event type, entity ID, and project (on account-wide subscriptions) |
-| Contract | Versioned, a JSON Schema per event type, documented in PROTOCOL.md (plus AsyncAPI) |
-| Daemon socket auth | Loopback only, plus a token file with mode 0600 |
-| clued-cloud wiring | A separate clued-cloud plan, after a mind-palace release carries the hub, decorators and options |
-| Local writers outside the daemon | They forward a publish notice to the daemon after writing, so memory, digests and deletions show up locally |
-| Browser auth | A reusable ticket: valid 5 minutes for one principal and project, it may open several streams, so `EventSource` reconnects resume natively |
-| Account scope | Your own account's events everywhere, plus shared events only for projects named in `projects`; each is resolved at subscribe time and rechecked every 60 s; a revoked one ends with `stream.revoked` |
-
-Calls I made while planning (each can be overturned):
-
-- **storeapi writes publish.** `storeapi` gains an after-write hook, and the
-  server publishes the document event on that project's palace bus.
-  `remotestore` sends the service operation in an `X-Clued-Operation`
-  header (as it already sends `X-Clued-Force`); without it the operation is
-  `"store"`. A write made by the server palace's own service doesn't pass
-  through `storeapi`, so nothing is published twice. Legacy clients start
-  seeing these changes, which is the fix.
-- **`config.updated` is dropped** (no producer exists).
-- **`session.started`** is the first `SessionStateChanged` of a session (the
-  one whose `from` is empty), which the store already records once.
-- **Code events in client worktrees are private** to the worktree's owner.
-  Code events in GitHub-backed worktrees (`gh_…`) are shared with the
-  project, matching how the code graph shows each caller only their own
-  view.
-- **Envelope identity.** `source` is a relative URI reference
-  (`/projects/<slug>`, `/accounts/self`), and `id` is `<epoch>-<seq>`.
-  Together they are unique without a host name or a new dependency.
-- **The daemon's origin rule.** `/ws` and `/api/v1/events` on the daemon
-  accept an `Origin` only with a ticket, so VSCode webviews and local pages
-  can connect. `/event` keeps refusing every `Origin`.
+- **A. Extend clued's own envelope in place. New topics get a clued-specific frame with JSON Schemas and PROTOCOL.md as the spec.** — For: least work. Against: every client author learns a one-off format and writes all the parsing and validation themselves.
+- **C. MCP only.** — Browsers don't speak MCP; an MCP resource update carries only a URI, with no sequence or resume; it leaves out the UI clients the user named.
+- **Mongo change streams as the event source.** — They need a replica set, don't work with the in-memory stores the tests and `--store memory` use, and the daemon already sees every write it makes.
 
 ## Design
 
@@ -543,15 +497,36 @@ Where they are wired:
 4. **Remaining clients**: MCP `watch` topic mode, the daemon socket and
    local forwarding.
 
-## Left to the builder
+## Testing
 
-- Exact Go package boundaries and names (`events.Hub` next to `events.Bus`,
-  or a new package), and how the hub is threaded through `CluedOptions` and
-  `server run` flags.
-- The exact final type names and the fields of each `data` schema, within
-  the catalogue above.
-- Ring and queue default sizes, and flag names.
-- How `ghsync` learns which documents a `SyncReport` changed (from the
-  report itself, or a diff before and after).
-- Whether `dataschema` URLs resolve on clued.cloud at launch. Hosting the
-  schemas there is a follow-up; the `$id` value is fixed now.
+Not recorded in the original document.
+
+## Scope
+
+**In scope:**
+
+- One event model for every source: plans and stories, sessions, context, memory, limits and usage, code, the code graph, and the GitHub sync.
+- A standard envelope (CloudEvents 1.0, structured JSON mode) with one JSON Schema per event type and an AsyncAPI 3 document describing the whole protocol.
+- The same events over WebSocket, Server-Sent Events and MCP, with the same filters.
+- Usable from a browser, across origins.
+- Resumable: every event carries a sequence number, and a client that reconnects gets what it missed from a bounded replay window, or is told plainly that it fell outside it.
+- The same protocol in local mode, served by the session daemon.
+- A conformance suite that any server, or a client author's recorded stream, can be checked against.
+
+**Out of scope:**
+
+- Installation and webhook events that only the host (clued-cloud) sees. — Only what mind-palace's `ghsync` sees is emitted.
+- Durable event storage. — The replay window lives in memory and is lost on restart.
+- A multi-replica broker. — The hub goes behind a port so one can be added later; only the in-process implementation ships.
+- MCP resource subscriptions for the new topics. — MCP clients get the new topics through `watch`; resource notifications stay as they are for plans and stories.
+- Changing what any store persists, or any existing REST route.
+- The clued-cloud wiring (its GitHub code opener, graph indexer and retention job). — It gets its own plan in clued-cloud.
+- Anti-goal (what would make it a failure even if it works), the user's choice: noisy or costly, meaning a firehose by default, extra MongoDB reads or writes per event, or server memory that grows with traffic or with slow clients. — The design meets this with opt-in high-volume topics, batched events, hard caps on every buffer and on the replay window, and producers that publish from data the write already has.
+
+## Open Questions
+
+- [ ] Exact Go package boundaries and names (`events.Hub` next to `events.Bus`, or a new package), and how the hub is threaded through `CluedOptions` and `server run` flags.
+- [ ] The exact final type names and the fields of each `data` schema, within the catalogue above.
+- [ ] Ring and queue default sizes, and flag names.
+- [ ] How `ghsync` learns which documents a `SyncReport` changed (from the report itself, or a diff before and after).
+- [ ] Whether `dataschema` URLs resolve on clued.cloud at launch. Hosting the schemas there is a follow-up; the `$id` value is fixed now.

@@ -5,7 +5,7 @@ type: impl
 status: complete
 priority: "2"
 created: "2026-12-17T16:30:09.527Z"
-updated: "2026-12-18T00:57:02.007Z"
+updated: "2026-12-27T20:05:41.034Z"
 completed: "2026-12-18T00:57:02.007Z"
 tags:
   - events
@@ -17,8 +17,8 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
-  specs:
-    - docs/superpowers/specs/2026-12-17-open-event-protocol-design.md
+  plans:
+    - ["0053-r6p", "parent"]
 progress:
   "1":
     status: complete
@@ -68,6 +68,8 @@ progress:
     status: complete
   "4.4":
     status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
 ---
 
 # Open event protocol: CloudEvents over WebSocket, SSE and MCP
@@ -86,7 +88,7 @@ progress:
 
 ## Current State
 
-The approved design is `docs/superpowers/specs/2026-12-17-open-event-protocol-design.md`; read it first. This plan argues from it: the catalogue (§2), payload tiers (§3), producers (§4), hub and resume (§5), transports (§6) and contract artifacts (§7) are implemented section by section below. clued-cloud wiring (its GitHub code opener, graph indexer and retention job) is a separate plan in clued-cloud after a release carries this work.
+The approved design is plan 0053-r6p (converted from `docs/superpowers/specs/2026-12-17-open-event-protocol-design.md`); read it first. This plan argues from it: the catalogue (§2), payload tiers (§3), producers (§4), hub and resume (§5), transports (§6) and contract artifacts (§7) are implemented section by section below. clued-cloud wiring (its GitHub code opener, graph indexer and retention job) is a separate plan in clued-cloud after a release carries this work.
 
 ### Edge Cases
 

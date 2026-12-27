@@ -6,7 +6,7 @@ status: complete
 priority: "1"
 effort: XL
 created: "2026-10-14T03:11:32.943Z"
-updated: "2026-10-14T04:02:34.661Z"
+updated: "2026-12-27T20:05:42.386Z"
 completed: "2026-10-14T04:02:34.661Z"
 tags:
   - session
@@ -23,9 +23,9 @@ links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
-  specs:
-    - docs/superpowers/specs/2026-09-23-usage-enrichment-design.md
-    - docs/superpowers/specs/2026-09-23-clued-mcp-search-design.md
+  plans:
+    - ["0050-4n2", "depends"]
+    - ["0047-2b5", "depends"]
 progress:
   "1":
     status: complete
@@ -71,6 +71,8 @@ progress:
     status: pending
   "6.2":
     status: pending
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
 ---
 
 # Retrieval, usage and work scheduling for mind-palace
@@ -91,7 +93,7 @@ progress:
 
 - `session.Store` queries are regex only (`SessionQuery`, `CommandQuery`, `MemoryQuery`); `find_sessions.query` matches project path or cwd. Mongo has no text index ([session/store.go](mind-palace/session/store.go), [mongosession](mind-palace/session/mongosession/mongosession.go)).
 - Enrichers store results under `enrichments.<name>` ([session/enricher.go](mind-palace/session/enricher.go)); `file-tracker` (hook_events: file_path, operation, language) and `error-flag` (transcript_lines: is_error, error_type) already run by default, but no store method or tool reads them.
-- `docs/superpowers/specs/2026-09-23-usage-enrichment-design.md` describes usage extraction from `message.usage`, written for the retired TypeScript daemon; nothing implements it in Go.
+- Plan 0050-4n2 (converted from `docs/superpowers/specs/2026-09-23-usage-enrichment-design.md`) describes usage extraction from `message.usage`, written for the retired TypeScript daemon; nothing implements it in Go.
 - Story and plan links accept `depends` and `blocks` ([kind/kind.go](mind-palace/kind/kind.go)); `applyStatus` checks only the transition table and the criteria gate ([service/fields.go](mind-palace/service/fields.go)). `setAssignee` is a plain write.
 - `server/mcpserver` registers every op of both registries as a tool, 99 in all; `.mcp.json` starts `mcp --no-session-tools`.
 - `hooks/session-start` starts the daemon (or relays in remote mode) and prints nothing; `prime_context` and `/clued-prime` produce the report on request ([collect/prime](mind-palace/collect/prime/prime.go)).

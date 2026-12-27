@@ -1,41 +1,111 @@
+---
+id: 0063-z4k
+title: MCP Search Server Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:56.087Z"
+updated: "2026-12-27T19:57:47.082Z"
+completed: "2026-12-27T19:57:47.082Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - mcp
+  - search
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0047-2b5", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+  "7":
+    status: complete
+  "7.1":
+    status: complete
+  "8":
+    status: complete
+  "8.1":
+    status: complete
+  "9":
+    status: complete
+  "9.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # MCP Search Server Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Expose a persistent MCP HTTP+SSE server (`src/mcp.mjs`) that lets Claude Code autonomously search past sessions by project, git origin, and command history across machines.
+
+**Problem:** Claude Code has no way to reach cross-machine context — for example, when resuming work on a repository that was last touched on a different computer — because the daemon only records sessions and offers no search over them.
+
+**Approach:** A standalone Node.js ESM process sharing `loadConfig()` and `createClient()` with the daemon, listening on port 8086, implementing MCP HTTP+SSE transport (`GET /sse` → `endpoint` event → `POST /message?sessionId`). Four tools: `find_sessions`, `get_session_context`, `search_commands`, `read_transcript`. The `session-start` hook is updated to independently health-check and self-heal both the daemon and the MCP server.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** A standalone Node.js ESM process sharing `loadConfig()` and `createClient()` with the daemon, listening on port 8086, implementing MCP HTTP+SSE transport (`GET /sse` → `endpoint` event → `POST /message?sessionId`). Four tools: `find_sessions`, `get_session_context`, `search_commands`, `read_transcript`. The `session-start` hook is updated to independently health-check and self-heal both the daemon and the MCP server.
 
 **Tech Stack:** Node.js built-in `http`, `crypto.randomUUID`, `node:test`, MongoDB 6.x driver (already a dep).
 
----
+## Files
 
-## File Map
-
-| Path | Action | Responsibility |
+| File | Change | Responsibility |
 |---|---|---|
-| `src/config.mjs` | Modify | Add `mcpPort: 8086` default and `CLUED_MCP_PORT` env override |
-| `src/mongo.mjs` | Modify | Add `{ git_origin: 1 }` index on `sessions` |
-| `src/daemon.mjs` | Modify | Extract `git_origin` via `git remote get-url origin` when tracking a session |
-| `src/backfill.mjs` | Modify | Same `git_origin` extraction when processing sessions |
-| `src/mcp.mjs` | Create | MCP HTTP+SSE server — routing, SSE lifecycle, all four tools |
-| `hooks/session-start` | Modify | Add independent health-check + self-heal for MCP server |
-| `skills/clued-setup.md` | Modify | Add MCP server registration step |
-| `test/config.test.mjs` | Modify | Add `mcpPort` default and `CLUED_MCP_PORT` override tests |
-| `test/integration/daemon.test.mjs` | Modify | Add `git_origin` population test |
-| `test/integration/mcp.test.mjs` | Create | Full integration test suite for all MCP tools |
+| `src/config.mjs` | modify | Add `mcpPort: 8086` default and `CLUED_MCP_PORT` env override |
+| `src/mongo.mjs` | modify | Add `{ git_origin: 1 }` index on `sessions` |
+| `src/daemon.mjs` | modify | Extract `git_origin` via `git remote get-url origin` when tracking a session |
+| `src/backfill.mjs` | modify | Same `git_origin` extraction when processing sessions |
+| `src/mcp.mjs` | create | MCP HTTP+SSE server — routing, SSE lifecycle, all four tools |
+| `hooks/session-start` | modify | Add independent health-check + self-heal for MCP server |
+| `skills/clued-setup.md` | modify | Add MCP server registration step |
+| `test/config.test.mjs` | modify | Add `mcpPort` default and `CLUED_MCP_PORT` override tests |
+| `test/integration/daemon.test.mjs` | modify | Add `git_origin` population test |
+| `test/integration/mcp.test.mjs` | create | Full integration test suite for all MCP tools |
 
----
+## Phase 1: Add `mcpPort` to config
 
-## Task 1: Add `mcpPort` to config
+### 1.1: Add `mcpPort` to config
 
 **Files:**
 - Modify: `src/config.mjs`
 - Modify: `test/config.test.mjs`
 
-- [ ] **Step 1: Write two failing tests in `test/config.test.mjs`**
+**Depends on:** none
 
-Update `ENV_KEYS` array to include `CLUED_MCP_PORT`, then append two new `test()` calls at the end of the file:
+- [x] **Step 1: Write two failing tests in `test/config.test.mjs`** — Update `ENV_KEYS` array to include `CLUED_MCP_PORT`, then append two new `test()` calls at the end of the file:
 
 ```js
 // Update this line:
@@ -57,18 +127,13 @@ test('CLUED_MCP_PORT env var overrides mcpPort', () => {
   });
 });
 ```
-
-- [ ] **Step 2: Run tests to verify they fail**
-
+- [x] **Step 2: Run tests to verify they fail** —
 ```bash
 node --test test/config.test.mjs
 ```
 
 Expected: last two tests fail with `cfg.mcpPort is undefined` or assertion error.
-
-- [ ] **Step 3: Update `src/config.mjs`**
-
-Add `mcpPort: 8086` to `DEFAULTS` and the `CLUED_MCP_PORT` env override after `CLUED_PORT`:
+- [x] **Step 3: Update `src/config.mjs`** — Add `mcpPort: 8086` to `DEFAULTS` and the `CLUED_MCP_PORT` env override after `CLUED_PORT`:
 
 ```js
 const DEFAULTS = {
@@ -83,34 +148,30 @@ const DEFAULTS = {
 // Inside loadConfig(), after the CLUED_PORT line:
 if (process.env.CLUED_MCP_PORT) cfg.mcpPort = parseInt(process.env.CLUED_MCP_PORT, 10);
 ```
-
-- [ ] **Step 4: Run tests to verify they pass**
-
+- [x] **Step 4: Run tests to verify they pass** —
 ```bash
 node --test test/config.test.mjs
 ```
 
 Expected: all 7 tests pass.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/config.mjs test/config.test.mjs
 git commit -m "feat: add mcpPort config field with CLUED_MCP_PORT env override"
 ```
 
----
+## Phase 2: Add `git_origin` index and daemon population
 
-## Task 2: Add `git_origin` index and daemon population
-
-`git_origin` is the primary cross-machine session identifier. It must be stored on session documents and indexed for efficient `find_sessions` and `search_commands` queries.
+### 2.1: Add `git_origin` index and daemon population
 
 **Files:**
 - Modify: `src/mongo.mjs`
 - Modify: `src/daemon.mjs`
 - Modify: `test/integration/daemon.test.mjs`
 
-- [ ] **Step 1: Write failing test in `test/integration/daemon.test.mjs`**
+**Depends on:** none
+
+- [x] **Step 1: Write failing test in `test/integration/daemon.test.mjs`** — `git_origin` is the primary cross-machine session identifier. It must be stored on session documents and indexed for efficient `find_sessions` and `search_commands` queries.
 
 Add these imports at the top of the file (alongside existing imports):
 
@@ -144,18 +205,13 @@ test('POST /event populates git_origin from cwd', async () => {
   }
 });
 ```
-
-- [ ] **Step 2: Run integration tests to verify the new test fails**
-
+- [x] **Step 2: Run integration tests to verify the new test fails** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/daemon.test.mjs
 ```
 
 Expected: last test fails (no `git_origin` on session doc).
-
-- [ ] **Step 3: Add `git_origin` index to `src/mongo.mjs`**
-
-In `createClient()`, add one line to the `Promise.allSettled` block after the first sessions index:
+- [x] **Step 3: Add `git_origin` index to `src/mongo.mjs`** — In `createClient()`, add one line to the `Promise.allSettled` block after the first sessions index:
 
 ```js
 const results = await Promise.allSettled([
@@ -166,10 +222,7 @@ const results = await Promise.allSettled([
   db.collection('transcript_lines').createIndex({ session_id: 1, seq: 1 }, { unique: true }),
 ]);
 ```
-
-- [ ] **Step 4: Update `src/daemon.mjs` to extract and store `git_origin`**
-
-Add these two imports after the existing imports at the top of `daemon.mjs`:
+- [x] **Step 4: Update `src/daemon.mjs` to extract and store `git_origin`** — Add these two imports after the existing imports at the top of `daemon.mjs`:
 
 ```js
 import { execFile } from 'child_process';
@@ -227,32 +280,28 @@ function trackSession({ session_id, transcript_path, cwd } = {}) {
   });
 }
 ```
-
-- [ ] **Step 5: Run integration tests to verify all pass**
-
+- [x] **Step 5: Run integration tests to verify all pass** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/daemon.test.mjs
 ```
 
 Expected: all 7 tests pass (including the new `git_origin` test).
-
-- [ ] **Step 6: Commit**
-
+- [x] **Step 6: Commit** —
 ```bash
 git add src/mongo.mjs src/daemon.mjs test/integration/daemon.test.mjs
 git commit -m "feat: add git_origin index and daemon extraction from session cwd"
 ```
 
----
+## Phase 3: Add `git_origin` population to backfill
 
-## Task 3: Add `git_origin` population to backfill
+### 3.1: Add `git_origin` population to backfill
 
 **Files:**
 - Modify: `src/backfill.mjs`
 
-No new tests needed — the `git_origin` behavior is covered by the MCP integration tests (which seed sessions with `git_origin` directly). Backfill's correctness is verified by existing backfill tests.
+**Depends on:** none
 
-- [ ] **Step 1: Add imports to `src/backfill.mjs`**
+- [x] **Step 1: Add imports to `src/backfill.mjs`** — No new tests needed — the `git_origin` behavior is covered by the MCP integration tests (which seed sessions with `git_origin` directly). Backfill's correctness is verified by existing backfill tests.
 
 Add these two imports after the existing imports:
 
@@ -262,10 +311,7 @@ import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
 ```
-
-- [ ] **Step 2: Update `processSession` in `src/backfill.mjs`**
-
-Replace the current `processSession` signature + first `updateOne` call with:
+- [x] **Step 2: Update `processSession` in `src/backfill.mjs`** — Replace the current `processSession` signature + first `updateOne` call with:
 
 ```js
 async function processSession(mongo, projectPath, sessionId, filePath) {
@@ -293,33 +339,29 @@ async function processSession(mongo, projectPath, sessionId, filePath) {
 ```
 
 Keep the rest of `processSession` (content read, rawLines, bulkWrite) exactly as-is.
-
-- [ ] **Step 3: Run unit tests to confirm nothing broken**
-
+- [x] **Step 3: Run unit tests to confirm nothing broken** —
 ```bash
 node --test 'test/*.test.mjs'
 ```
 
 Expected: all unit tests pass.
-
-- [ ] **Step 4: Commit**
-
+- [x] **Step 4: Commit** —
 ```bash
 git add src/backfill.mjs
 git commit -m "feat: extract git_origin during backfill via git remote get-url origin"
 ```
 
----
+## Phase 4: MCP server scaffold — HTTP, SSE, health
 
-## Task 4: MCP server scaffold — HTTP, SSE, health
-
-Create the server with health endpoint, SSE lifecycle, and request routing. No tool implementations yet.
+### 4.1: MCP server scaffold — HTTP, SSE, health
 
 **Files:**
 - Create: `src/mcp.mjs`
 - Create: `test/integration/mcp.test.mjs`
 
-- [ ] **Step 1: Create `test/integration/mcp.test.mjs` with scaffold and health + SSE tests**
+**Depends on:** none
+
+- [x] **Step 1: Create `test/integration/mcp.test.mjs` with scaffold and health + SSE tests** — Create the server with health endpoint, SSE lifecycle, and request routing. No tool implementations yet.
 
 ```js
 import { test, before, after } from 'node:test';
@@ -449,17 +491,13 @@ test('GET /sse establishes connection and receives endpoint event', async () => 
   close();
 });
 ```
-
-- [ ] **Step 2: Run to verify tests fail**
-
+- [x] **Step 2: Run to verify tests fail** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: process errors (cannot find module `src/mcp.mjs`).
-
-- [ ] **Step 3: Create `src/mcp.mjs` with scaffold only**
-
+- [x] **Step 3: Create `src/mcp.mjs` with scaffold only** —
 ```js
 import http from 'http';
 import { randomUUID } from 'crypto';
@@ -546,33 +584,29 @@ const shutdown = async () => { server.close(); await mongo.close(); process.exit
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 ```
-
-- [ ] **Step 4: Run tests to verify health and SSE tests pass**
-
+- [x] **Step 4: Run tests to verify health and SSE tests pass** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: both tests pass.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/mcp.mjs test/integration/mcp.test.mjs
 git commit -m "feat: add MCP server scaffold with health and SSE transport"
 ```
 
----
+## Phase 5: `find_sessions` and `search_commands` tools
 
-## Task 5: `find_sessions` and `search_commands` tools
+### 5.1: `find_sessions` and `search_commands` tools
 
 **Files:**
 - Modify: `src/mcp.mjs`
 - Modify: `test/integration/mcp.test.mjs`
 
-- [ ] **Step 1: Seed test data and add `find_sessions` and `search_commands` tests**
+**Depends on:** none
 
-In `test/integration/mcp.test.mjs`, add data seeding at the end of the `before` hook (after `mongo = await createClient(...)`:
+- [x] **Step 1: Seed test data and add `find_sessions` and `search_commands` tests** — In `test/integration/mcp.test.mjs`, add data seeding at the end of the `before` hook (after `mongo = await createClient(...)`:
 
 ```js
   // Seed test data
@@ -694,18 +728,13 @@ test('search_commands returns empty array when pattern matches nothing', async (
   assert.deepEqual(matches, []);
 });
 ```
-
-- [ ] **Step 2: Run tests to verify new tests fail**
-
+- [x] **Step 2: Run tests to verify new tests fail** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: health + SSE tests pass; find_sessions + search_commands tests fail with `"unknown tool"` error.
-
-- [ ] **Step 3: Implement `findSessions` and `searchCommands` in `src/mcp.mjs`**
-
-Add these two functions before `handleToolCall`:
+- [x] **Step 3: Implement `findSessions` and `searchCommands` in `src/mcp.mjs`** — Add these two functions before `handleToolCall`:
 
 ```js
 async function findSessions({ project_path, git_origin, query, limit = 10 }) {
@@ -778,33 +807,29 @@ async function handleToolCall(name, args, meta, sseRes) {
   }
 }
 ```
-
-- [ ] **Step 4: Run tests to verify all pass**
-
+- [x] **Step 4: Run tests to verify all pass** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: all 9 tests pass.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/mcp.mjs test/integration/mcp.test.mjs
 git commit -m "feat: implement find_sessions and search_commands MCP tools"
 ```
 
----
+## Phase 6: `get_session_context` tool
 
-## Task 6: `get_session_context` tool
+### 6.1: `get_session_context` tool
 
 **Files:**
 - Modify: `src/mcp.mjs`
 - Modify: `test/integration/mcp.test.mjs`
 
-- [ ] **Step 1: Add `get_session_context` tests to `test/integration/mcp.test.mjs`**
+**Depends on:** none
 
-Append these tests at the end of the file:
+- [x] **Step 1: Add `get_session_context` tests to `test/integration/mcp.test.mjs`** — Append these tests at the end of the file:
 
 ```js
 test('get_session_context returns metadata, top_commands, first/last lines', async () => {
@@ -836,18 +861,13 @@ test('get_session_context returns error for unknown session_id', async () => {
   assert.equal(result.error.message, 'session not found');
 });
 ```
-
-- [ ] **Step 2: Run tests to verify new tests fail**
-
+- [x] **Step 2: Run tests to verify new tests fail** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: the two new tests fail with `"unknown tool"`.
-
-- [ ] **Step 3: Implement `getSessionContext` in `src/mcp.mjs`**
-
-Add this function before `handleToolCall`:
+- [x] **Step 3: Implement `getSessionContext` in `src/mcp.mjs`** — Add this function before `handleToolCall`:
 
 ```js
 async function getSessionContext({ session_id }) {
@@ -913,33 +933,29 @@ async function handleToolCall(name, args, meta, sseRes) {
   }
 }
 ```
-
-- [ ] **Step 4: Run tests to verify all pass**
-
+- [x] **Step 4: Run tests to verify all pass** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: all 11 tests pass.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/mcp.mjs test/integration/mcp.test.mjs
 git commit -m "feat: implement get_session_context MCP tool"
 ```
 
----
+## Phase 7: `read_transcript` tool with progress notifications
 
-## Task 7: `read_transcript` tool with progress notifications
+### 7.1: `read_transcript` tool with progress notifications
 
 **Files:**
 - Modify: `src/mcp.mjs`
 - Modify: `test/integration/mcp.test.mjs`
 
-- [ ] **Step 1: Add `read_transcript` tests to `test/integration/mcp.test.mjs`**
+**Depends on:** none
 
-Append these tests at the end of the file:
+- [x] **Step 1: Add `read_transcript` tests to `test/integration/mcp.test.mjs`** — Append these tests at the end of the file:
 
 ```js
 test('read_transcript returns paginated lines', async () => {
@@ -989,18 +1005,13 @@ test('read_transcript returns error for unknown session_id', async () => {
   assert.equal(result.error.message, 'session not found');
 });
 ```
-
-- [ ] **Step 2: Run tests to verify new tests fail**
-
+- [x] **Step 2: Run tests to verify new tests fail** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: the three new tests fail with `"unknown tool"`.
-
-- [ ] **Step 3: Implement `readTranscript` in `src/mcp.mjs`**
-
-Add `pushProgress` helper after `sseWrite`:
+- [x] **Step 3: Implement `readTranscript` in `src/mcp.mjs`** — Add `pushProgress` helper after `sseWrite`:
 
 ```js
 function pushProgress(res, progressToken, progress, total) {
@@ -1055,34 +1066,30 @@ async function handleToolCall(name, args, meta, sseRes) {
   }
 }
 ```
-
-- [ ] **Step 4: Run the full integration test suite**
-
+- [x] **Step 4: Run the full integration test suite** —
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27018 node --test test/integration/mcp.test.mjs
 ```
 
 Expected: all 14 tests pass.
-
-- [ ] **Step 5: Commit**
-
+- [x] **Step 5: Commit** —
 ```bash
 git add src/mcp.mjs test/integration/mcp.test.mjs
 git commit -m "feat: implement read_transcript MCP tool with progress notifications"
 ```
 
----
+## Phase 8: Update `session-start` hook
 
-## Task 8: Update `session-start` hook
-
-The hook currently fast-exits if the daemon is healthy. The updated version independently checks and heals both the daemon and the MCP server, then always triggers backfill.
+### 8.1: Update `session-start` hook
 
 **Files:**
 - Modify: `hooks/session-start`
 
-There are no automated tests for this hook. Correctness is verified manually at the end of this task.
+**Depends on:** none
 
-- [ ] **Step 1: Replace `hooks/session-start` with the updated version**
+- [x] **Step 1: Replace `hooks/session-start` with the updated version** — The hook currently fast-exits if the daemon is healthy. The updated version independently checks and heals both the daemon and the MCP server, then always triggers backfill.
+
+There are no automated tests for this hook. Correctness is verified manually at the end of this task.
 
 ```bash
 #!/usr/bin/env bash
@@ -1141,16 +1148,8 @@ node "${PLUGIN_ROOT}/src/backfill.mjs" &>/dev/null &
 disown
 exit 0
 ```
-
-- [ ] **Step 2: Make executable**
-
-```bash
-chmod +x hooks/session-start
-```
-
-- [ ] **Step 3: Manual smoke test**
-
-Kill any running daemon and MCP server, then run the hook:
+- [x] **Step 2: Make executable** — `chmod +x hooks/session-start`
+- [x] **Step 3: Manual smoke test** — Kill any running daemon and MCP server, then run the hook:
 
 ```bash
 pkill -f 'src/daemon.mjs' || true
@@ -1163,17 +1162,13 @@ curl -sf http://127.0.0.1:8086/health && echo "mcp ok"
 ```
 
 Expected: both `daemon ok` and `mcp ok` printed.
-
-- [ ] **Step 4: Verify fast-exit when both already healthy**
-
+- [x] **Step 4: Verify fast-exit when both already healthy** —
 ```bash
 time CLUED_MONGO_URL=mongodb://localhost:27018 bash hooks/session-start
 ```
 
 Expected: completes in well under 1 second (health checks succeed immediately, no spawning).
-
-- [ ] **Step 5: Stop background processes and commit**
-
+- [x] **Step 5: Stop background processes and commit** —
 ```bash
 pkill -f 'src/daemon.mjs' || true
 pkill -f 'src/mcp.mjs'    || true
@@ -1181,16 +1176,16 @@ git add hooks/session-start
 git commit -m "feat: update session-start hook to independently heal daemon and MCP server"
 ```
 
----
+## Phase 9: Update `skills/clued-setup.md`
 
-## Task 9: Update `skills/clued-setup.md`
-
-Add the MCP server registration step to the setup guide.
+### 9.1: Update `skills/clued-setup.md`
 
 **Files:**
 - Modify: `skills/clued-setup.md`
 
-- [ ] **Step 1: Add Step 3 (MCP server registration) between "Write config" and "Add relay hooks"**
+**Depends on:** none
+
+- [x] **Step 1: Add Step 3 (MCP server registration) between "Write config" and "Add relay hooks"** — Add the MCP server registration step to the setup guide.
 
 After the `### 2. Write config file` section and before `### 3. Add relay hooks to user settings`, insert:
 
@@ -1216,30 +1211,13 @@ Also add the MCP server status to the confirmation step (now Step 6):
 - MCP server URL: `http://127.0.0.1:8086/sse`
 - Registered in `~/.claude/settings.json` under `mcpServers.clued`
 ```
-
-- [ ] **Step 2: Commit**
-
+- [x] **Step 2: Commit** —
 ```bash
 git add skills/clued-setup.md
 git commit -m "docs: add MCP server registration step to clued-setup skill"
 ```
 
----
+## Acceptance Criteria
 
-## Final verification
-
-- [ ] **Run all unit tests**
-
-```bash
-node --test 'test/*.test.mjs'
-```
-
-Expected: all unit tests pass.
-
-- [ ] **Run all integration tests**
-
-```bash
-CLUED_MONGO_URL=mongodb://localhost:27018 node --test 'test/integration/*.test.mjs'
-```
-
-Expected: all integration tests pass (daemon + MCP).
+- [x] Run all unit tests: `node --test 'test/*.test.mjs'` — Expected: all unit tests pass.
+- [x] Run all integration tests: `CLUED_MONGO_URL=mongodb://localhost:27018 node --test 'test/integration/*.test.mjs'` — Expected: all integration tests pass (daemon + MCP).

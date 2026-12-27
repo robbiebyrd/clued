@@ -6,14 +6,20 @@ status: complete
 priority: "2"
 effort: XL
 created: "2026-10-10T02:48:36.221Z"
-updated: "2026-10-11T23:26:05.275Z"
+updated: "2026-12-27T20:04:33.420Z"
 completed: "2026-10-11T23:26:05.275Z"
+tags: []
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
 links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
-  specs:
-    - ./docs/superpowers/specs/2026-09-22-clued-plugin-design.md
+  plans:
+    - ["0057-i60", "depends"]
 ---
 
 # Design: port the clued session capture from TypeScript to Go inside mind-palace

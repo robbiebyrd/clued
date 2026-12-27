@@ -100,8 +100,8 @@ session start when the binary is missing.
 
 This repository uses it on itself: the plans that drove each piece of work
 are under `docs/plans`, the story tracker under `docs/stories`, its designs
-are `dsgn` plans there too, and `docs/superpowers/specs` holds the
-historical design documents written before designs were plans.
+are `dsgn` plans there too, and the design documents written before designs
+were plans are `dsgn` plans tagged `historical`.
 
 ## Session ids in documents
 

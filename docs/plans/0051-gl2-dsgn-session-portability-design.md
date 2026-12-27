@@ -1,17 +1,50 @@
+---
+id: 0051-gl2
+title: 'Session Portability: Cross-Machine Resume'
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:51:32.469Z"
+updated: "2026-12-27T19:54:41.838Z"
+completed: "2026-12-27T19:54:41.838Z"
+tags:
+  - historical
+  - design
+  - capture
+  - mcp
+  - typescript
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Session Portability: Cross-Machine Resume
 
-**Date:** 2026-09-23  
-**Status:** Approved for implementation
+## Summary
 
-## Problem
+**Goal:** A Claude Code session — transcript, subagent conversations, tool-result blobs and file-history backups — travels with the developer to another machine, or to a colleague, and can be reconstructed there on demand.
+
+**Problem:** Claude Code sessions live entirely on the machine that ran them. Transcripts, subagent conversations, tool-result blobs, and file-history backups are all local. When a developer switches machines — or wants to hand a session to a colleague — none of that context travels with them.
+
+**Approach:** clued already mirrors transcript lines and hook events to MongoDB. With a shared cloud MongoDB instance both machines can reach, the missing piece is (a) capturing the remaining on-disk artifacts in real time and (b) a `restore_session` MCP tool that reconstructs the full session directory tree on demand.
+
+---
+
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-23-session-portability-design.md (written 2026-09-23). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 Claude Code sessions live entirely on the machine that ran them. Transcripts, subagent conversations, tool-result blobs, and file-history backups are all local. When a developer switches machines — or wants to hand a session to a colleague — none of that context travels with them.
 
 clued already mirrors transcript lines and hook events to MongoDB. With a shared cloud MongoDB instance both machines can reach, the missing piece is (a) capturing the remaining on-disk artifacts in real time and (b) a `restore_session` MCP tool that reconstructs the full session directory tree on demand.
 
-## Scope
-
-Full fidelity in one build. All four artifact categories:
+What was captured at the time, per artifact:
 
 | Artifact | Source path | Currently captured |
 |---|---|---|
@@ -21,13 +54,24 @@ Full fidelity in one build. All four artifact categories:
 | Tool-result blobs | `…/<id>/tool-results/*` | ❌ |
 | File-history backups | `~/.claude/file-history/<id>/<hash>@v<n>` | ❌ |
 
-Subagent `.jsonl` files are tailed continuously like the main transcript. Subagent meta and blobs are read once on appearance and re-read if the file changes.
+## Decisions
 
-## Data Model
+- **Two new MongoDB collections: `subagent_lines`, which mirrors `transcript_lines` and adds `subagent_id`, and `blobs`, which stores all file-based artifacts (`tool-result`, `file-history`, `subagent-meta`) keyed by `{ session_id, blob_type, name }`.** — Subagent `.jsonl` files are tailed continuously like the main transcript, so they take the transcript shape with an independent `seq` counter per subagent; the three file-based artifact types are read whole and share one document shape, with `name` always the bare filename.
+- **`content` is stored as a UTF-8 string for text artifacts (`encoding: "utf8"`) and as a base64 string for file-history backups (`encoding: "base64"`). The `encoding` field is the authoritative signal.** — `restore_session` uses it to decide whether to decode before writing, rather than inferring from `blob_type`. All observed artifacts are ≤13 KB, well within MongoDB's 16 MB document limit.
+- **Update strategy: `content` and `encoding` are always in `$set` (so a changed file on disk overwrites the stored blob). Only `created_at` is in `$setOnInsert`.** — This makes the capture idempotent against daemon restarts while ensuring mutated content is not silently stale.
+- **Each directory watcher uses the same two-layer approach as `tailFile`: `fs.watch` for low-latency notification, plus a `setInterval` poll at 2 seconds as a fallback.** — Required on macOS/kqueue, where `fs.watch` on a directory does not reliably fire for newly created files inside it. The poll is the correctness guarantee; `fs.watch` is the latency optimization.
+- **Watchers follow the daemon process lifecycle and are not explicitly torn down.** — Each session produces at most 3 directory-level poll timers plus one `tailFile` watcher per subagent JSONL. Total live timers are bounded by `3 × sessions + total_subagents_across_all_sessions` — acceptable for typical usage.
+- **`restore_session` prefers `transcript_path` to determine the project directory name, falls back to encoding `project_path` only if `transcript_path` is absent, and accepts the caller's `project_path` override.** — `transcript_path` already contains the encoded form Claude Code uses (e.g. `-Users-robbiebyrd-Projects-indri`), so no re-encoding is needed. The hyphen-based encoding is lossy — hyphens in directory names are indistinguishable from path separators — so preferring `transcript_path` avoids this ambiguity entirely for live sessions. The override handles cases where the home directory or username differs on the target machine.
+- **All `restore_session` writes overwrite unconditionally.** — The database content is the source of truth; re-running `restore_session` on the same machine is safe and self-correcting.
+- **A new config option `fileHistoryDir` (default `~/.claude/file-history`, env-var override `CLUED_FILE_HISTORY_DIR`), passed through `expandHome` in `loadConfig`.** — Allows overriding the file-history root on non-standard installs, the same as `projectsDir`, `mongoUrl` and `claudeAppConfigPath`.
+
+## Design
+
+### Data Model
 
 Two new MongoDB collections.
 
-### `subagent_lines`
+#### `subagent_lines`
 
 Mirrors `transcript_lines`; adds `subagent_id` (the agent filename stem, e.g. `agent-a48871976744a4a4b`).
 
@@ -37,7 +81,7 @@ unique index: { session_id, subagent_id, seq }
 account index: { account_id, session_id, subagent_id, seq }
 ```
 
-### `blobs`
+#### `blobs`
 
 Stores all file-based artifacts.
 
@@ -53,11 +97,11 @@ account index: { account_id, session_id, blob_type }
 
 **Update strategy**: `content` and `encoding` are always in `$set` (so a changed file on disk overwrites the stored blob). Only `created_at` is in `$setOnInsert`. This makes the capture idempotent against daemon restarts while ensuring mutated content is not silently stale.
 
-### Config addition
+#### Config addition
 
 `fileHistoryDir` (string, default `~/.claude/file-history`) — allows overriding the file-history root on non-standard installs. Must be passed through `expandHome` in `loadConfig` (same as `projectsDir`, `mongoUrl`, `claudeAppConfigPath`). Env-var override: `CLUED_FILE_HISTORY_DIR`.
 
-## Capture — Daemon Changes
+### Capture — Daemon Changes
 
 `trackSession` in `daemon.ts` currently wires up one `tailFile` watcher for the main JSONL. When a session has a `transcript_path`, we compute the session directory as:
 
@@ -69,7 +113,7 @@ sessionDir = join(dirname(transcript_path), session_id)
 
 We then call `watchArtifactDirs(session_id, sessionDir, fileHistoryDir)` after the main tailer is started.
 
-### `watchArtifactDirs(session_id, sessionDir, fileHistoryDir)`
+#### `watchArtifactDirs(session_id, sessionDir, fileHistoryDir)`
 
 A new function that sets up three directory watchers. Each watcher uses the same two-layer approach as `tailFile`: `fs.watch` for low-latency notification, plus a `setInterval` poll at 2 seconds as a fallback (required on macOS/kqueue, where `fs.watch` on a directory does not reliably fire for newly created files inside it). The poll is the correctness guarantee; `fs.watch` is the latency optimization.
 
@@ -93,9 +137,9 @@ On each check, stat for new `<hash>@v<n>` files. Read each and upsert to `blobs`
 
 **Cleanup**: watchers follow the daemon process lifecycle and are not explicitly torn down. Each session produces at most 3 directory-level poll timers plus one `tailFile` watcher per subagent JSONL. Total live timers are bounded by `3 × sessions + total_subagents_across_all_sessions` — acceptable for typical usage.
 
-## Restore — New MCP Tool
+### Restore — New MCP Tool
 
-### Tool signature
+#### Tool signature
 
 ```
 restore_session({
@@ -105,7 +149,7 @@ restore_session({
 })
 ```
 
-### Path derivation
+#### Path derivation
 
 The `sessions` collection stores `transcript_path` for all live-captured sessions (set in `daemon.ts` line 71). `project_path` is also stored for backfilled sessions but may be absent for live sessions. The implementation therefore:
 
@@ -115,7 +159,7 @@ The `sessions` collection stores `transcript_path` for all live-captured session
 
 Note: the hyphen-based encoding is lossy — hyphens in directory names are indistinguishable from path separators. Preferring `transcript_path` avoids this ambiguity entirely for live sessions.
 
-### Steps
+#### Steps
 
 1. **Verify ownership** — fetch session from `sessions` by `{ session_id, account_id }`. Return a clear error if not found.
 2. **Resolve target paths** — determine the project directory name per the derivation above. Combine with `projects_dir` (default `~/.claude/projects`) to form the full target project directory. Session directory is `<projects_dir>/<proj-dir-name>/<session_id>/`.
@@ -125,11 +169,11 @@ Note: the hyphen-based encoding is lossy — hyphens in directory names are indi
 6. **Write file-history blobs** — write each `blobs[file-history]` to `<fileHistoryDir>/<session_id>/<name>`, decoded per the `encoding` field.
 7. **Return summary** — `{ files_written, bytes_written, missing: string[] }` where `missing` names artifact types that had no rows in MongoDB (e.g. the session predates blob capture).
 
-### Idempotency
+#### Idempotency
 
 All writes overwrite unconditionally. The database content is the source of truth; re-running `restore_session` on the same machine is safe and self-correcting.
 
-## Files Changed
+### Files Changed
 
 | File | Change |
 |---|---|
@@ -146,7 +190,21 @@ No new dependencies. No schema migrations required (new collections, new indexes
 - **Unit — `restoreSession`**: use a real `tmpdir` as the target. Seed a local MongoDB with transcript lines, subagent lines, and blobs for a synthetic session. Run `restoreSession` and assert file tree matches expectations. Run twice; assert second run produces identical output (idempotency).
 - **Integration**: run the full daemon against a real local MongoDB, create a synthetic session directory with all four artifact types arriving over time, verify all documents appear in the correct collections with correct content and encoding.
 
+## Scope
+
+**In scope:**
+
+- Full fidelity in one build. All four artifact categories (five on-disk sources):
+- Main transcript — `~/.claude/projects/<proj>/<id>.jsonl` — already captured in `transcript_lines`.
+- Subagent transcripts — `…/<id>/subagents/agent-*.jsonl` — not captured before this design.
+- Subagent meta — `…/<id>/subagents/agent-*.meta.json` — not captured before this design.
+- Tool-result blobs — `…/<id>/tool-results/*` — not captured before this design.
+- File-history backups — `~/.claude/file-history/<id>/<hash>@v<n>` — not captured before this design.
+- Subagent `.jsonl` files are tailed continuously like the main transcript. Subagent meta and blobs are read once on appearance and re-read if the file changes.
+
+**Out of scope:**
+
 ## Open Questions
 
-- **Subagent meta mutability**: `.meta.json` files have been observed as write-once in practice, but the spec treats them as potentially mutable (re-read on change). If they are confirmed write-once, the per-file tracking set can be simplified to skip-if-seen.
-- **Tool-result blob mutability**: similarly, tool-result files appear to be write-once (named by UUID). Confirm before shipping.
+- [ ] **Subagent meta mutability**: `.meta.json` files have been observed as write-once in practice, but the spec treats them as potentially mutable (re-read on change). If they are confirmed write-once, the per-file tracking set can be simplified to skip-if-seen.
+- [ ] **Tool-result blob mutability**: similarly, tool-result files appear to be write-once (named by UUID). Confirm before shipping.

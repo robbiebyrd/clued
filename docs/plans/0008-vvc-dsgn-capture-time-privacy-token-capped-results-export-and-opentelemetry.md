@@ -6,7 +6,7 @@ status: complete
 priority: "2"
 effort: XL
 created: "2026-10-14T03:12:18.334Z"
-updated: "2026-10-14T14:46:28.948Z"
+updated: "2026-12-27T20:04:37.560Z"
 completed: "2026-10-14T14:46:28.948Z"
 tags:
   - session
@@ -23,10 +23,9 @@ links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
-  specs:
-    - docs/superpowers/specs/2026-09-23-session-portability-design.md
   plans:
     - ["0007-w5t", "depends"]
+    - ["0051-gl2", "depends"]
 progress:
   "7":
     status: complete

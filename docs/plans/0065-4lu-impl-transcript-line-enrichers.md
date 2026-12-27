@@ -1,55 +1,124 @@
+---
+id: 0065-4lu
+title: Transcript Line Enrichers Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:54:40.488Z"
+updated: "2026-12-27T20:04:32.009Z"
+completed: "2026-12-27T19:55:59.419Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - enrichers
+  - mongodb
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0052-blv", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+  "7":
+    status: complete
+  "7.1":
+    status: complete
+  "8":
+    status: complete
+  "8.1":
+    status: complete
+  "9":
+    status: complete
+  "9.1":
+    status: complete
+  "10":
+    status: complete
+  "10.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Transcript Line Enrichers Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Add nine enrichers that annotate `transcript_lines` MongoDB documents with structured metadata extracted from the raw Claude JSONL content, plus one disabled LLM-summary enricher, enabling efficient querying and dashboard analytics.
+
+**Problem:** `transcript_lines` documents hold raw Claude JSONL `line` objects of widely varying shape, and only the disabled `privacy-redact` enricher targets the collection, so MCP tools and dashboards have to parse the raw line on every query to learn what a line is, whether it failed, which tools or skills it used, or how large it is.
+
+**Approach:** Each enricher is a standalone `.ts` module in `enrichers/` exporting `name`, `collection`, `enabled`, `matches()`, and `enrich()`. The existing enrichment loop in `src/enricher.ts` runs all enrichers every 5 seconds. Two interface additions are required first: an optional `batchLimit` field (to cap docs per tick) and passing `mongo` as a second argument to `enrich()` (needed by `hook-linker` to query `hook_events`).
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** Each enricher is a standalone `.ts` module in `enrichers/` exporting `name`, `collection`, `enabled`, `matches()`, and `enrich()`. The existing enrichment loop in `src/enricher.ts` runs all enrichers every 5 seconds. Two interface additions are required first: an optional `batchLimit` field (to cap docs per tick) and passing `mongo` as a second argument to `enrich()` (needed by `hook-linker` to query `hook_events`).
 
 **Tech Stack:** TypeScript (strict ESM), Node.js built-in test runner (`node:test`), MongoDB driver (`mongodb`), no new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-09-23-transcript-line-enrichers-design.md`
+## Files
 
----
+| File | Change | Responsibility |
+|---|---|---|
+| `src/enricher.ts` | modify | add `batchLimit?: number` to `Enricher` interface; pass `mongo` as second arg to `enrich()` |
+| `enrichers/line-classifier.ts` | create | Enricher module (plan: Created) |
+| `enrichers/tool-use-summary.ts` | create | Enricher module (plan: Created) |
+| `enrichers/error-flag.ts` | create | Enricher module (plan: Created) |
+| `enrichers/message-stats.ts` | create | Enricher module (plan: Created) |
+| `enrichers/intent-classifier.ts` | create | Enricher module (plan: Created) |
+| `enrichers/code-language-detector.ts` | create | Enricher module (plan: Created) |
+| `enrichers/skill-detector.ts` | create | Enricher module (plan: Created) |
+| `enrichers/hook-linker.ts` | create | Enricher module (plan: Created) |
+| `enrichers/line-summary.ts` | create | Enricher module (plan: Created) |
+| `test/line-classifier.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/tool-use-summary.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/error-flag.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/message-stats.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/intent-classifier.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/code-language-detector.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/skill-detector.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/line-summary.test.ts` | create | Unit or integration test (plan: Tests created) |
+| `test/integration/hook-linker.test.ts` | create | Unit or integration test (plan: Tests created) |
 
-## File Structure
+## Phase 1: Extend the Enricher interface
 
-**Modified:**
-- `src/enricher.ts` — add `batchLimit?: number` to `Enricher` interface; pass `mongo` as second arg to `enrich()`
-
-**Created:**
-- `enrichers/line-classifier.ts`
-- `enrichers/tool-use-summary.ts`
-- `enrichers/error-flag.ts`
-- `enrichers/message-stats.ts`
-- `enrichers/intent-classifier.ts`
-- `enrichers/code-language-detector.ts`
-- `enrichers/skill-detector.ts`
-- `enrichers/hook-linker.ts`
-- `enrichers/line-summary.ts`
-
-**Tests created:**
-- `test/line-classifier.test.ts`
-- `test/tool-use-summary.test.ts`
-- `test/error-flag.test.ts`
-- `test/message-stats.test.ts`
-- `test/intent-classifier.test.ts`
-- `test/code-language-detector.test.ts`
-- `test/skill-detector.test.ts`
-- `test/line-summary.test.ts`
-- `test/integration/hook-linker.test.ts`
-
----
-
-## Task 1: Extend the Enricher interface
+### 1.1: Extend the Enricher interface
 
 **Files:**
 - Modify: `src/enricher.ts`
 - Modify: `test/enricher.test.ts`
 
-The `enrich()` method needs a `mongo` parameter (so `hook-linker` can query `hook_events` without module-level state). `batchLimit` caps docs per tick for expensive enrichers. Existing enrichers (`bash-binaries`, `privacy-redact`) use `enrich(doc)` with one argument — TypeScript allows fewer parameters than the declared type, so they don't need changes.
+**Depends on:** none
 
-- [ ] **Step 1: Update the interface and loop in `src/enricher.ts`**
+- [x] **Step 1: Update the interface and loop in `src/enricher.ts`** — The `enrich()` method needs a `mongo` parameter (so `hook-linker` can query `hook_events` without module-level state). `batchLimit` caps docs per tick for expensive enrichers. Existing enrichers (`bash-binaries`, `privacy-redact`) use `enrich(doc)` with one argument — TypeScript allows fewer parameters than the declared type, so they don't need changes.
 
 Replace the file contents with:
 
@@ -127,10 +196,7 @@ export function startEnrichmentLoop(
   return { stop: () => clearInterval(timer) };
 }
 ```
-
-- [ ] **Step 2: Update `test/enricher.test.ts` — add batchLimit test**
-
-The existing mock `enrich: async () => ...` lambdas do NOT need to be updated. The `Enricher.enrich` is declared using method shorthand syntax in the interface (`enrich(doc, mongo): Promise<unknown>`), which TypeScript checks bivariantly — a function with fewer parameters is assignable. `pnpm typecheck` will pass without modifying the existing mocks.
+- [x] **Step 2: Update `test/enricher.test.ts` — add batchLimit test** — The existing mock `enrich: async () => ...` lambdas do NOT need to be updated. The `Enricher.enrich` is declared using method shorthand syntax in the interface (`enrich(doc, mongo): Promise<unknown>`), which TypeScript checks bivariantly — a function with fewer parameters is assignable. `pnpm typecheck` will pass without modifying the existing mocks.
 
 Add this test at the end of `test/enricher.test.ts`:
 
@@ -162,40 +228,21 @@ test('startEnrichmentLoop respects batchLimit', async (t) => {
   assert.ok(queried.every(n => n === 25), `expected limit 25, got: ${queried}`);
 });
 ```
+- [x] **Step 3: Run the enricher tests** — Expected: all tests pass including the new batchLimit test. — `node --import tsx/esm --test 'test/enricher.test.ts'`
+- [x] **Step 4: Run typecheck** — Expected: no errors. — `pnpm typecheck`
+- [x] **Step 5: Commit** — `git add src/enricher.ts test/enricher.test.ts && git commit -m "feat: add batchLimit and mongo param to Enricher interface"`
 
-- [ ] **Step 3: Run the enricher tests**
+## Phase 2: `line-classifier`
 
-```
-node --import tsx/esm --test 'test/enricher.test.ts'
-```
-
-Expected: all tests pass including the new batchLimit test.
-
-- [ ] **Step 4: Run typecheck**
-
-```
-pnpm typecheck
-```
-
-Expected: no errors.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add src/enricher.ts test/enricher.test.ts
-git commit -m "feat: add batchLimit and mongo param to Enricher interface"
-```
-
----
-
-## Task 2: `line-classifier`
+### 2.1: `line-classifier`
 
 **Files:**
 - Create: `enrichers/line-classifier.ts`
 - Create: `test/line-classifier.test.ts`
 
-- [ ] **Step 1: Write the failing test — `test/line-classifier.test.ts`**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test — `test/line-classifier.test.ts`** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -267,17 +314,8 @@ test('classifies unknown when line is null', async () => {
   assert.deepEqual(r, { type: 'unknown' });
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/line-classifier.test.ts'
-```
-
-Expected: MODULE_NOT_FOUND or import error.
-
-- [ ] **Step 3: Implement `enrichers/line-classifier.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — Expected: MODULE_NOT_FOUND or import error. — `node --import tsx/esm --test 'test/line-classifier.test.ts'`
+- [x] **Step 3: Implement `enrichers/line-classifier.ts`** — 
 ```ts
 export const name       = 'line-classifier';
 export const collection = 'transcript_lines';
@@ -311,32 +349,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<{ type: Line
   return { type: 'unknown' };
 }
 ```
+- [x] **Step 4: Run tests** — Expected: all pass. — `node --import tsx/esm --test 'test/line-classifier.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/line-classifier.ts test/line-classifier.test.ts && git commit -m "feat: add line-classifier enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 3: `tool-use-summary`
 
-```
-node --import tsx/esm --test 'test/line-classifier.test.ts'
-```
-
-Expected: all pass.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/line-classifier.ts test/line-classifier.test.ts
-git commit -m "feat: add line-classifier enricher"
-```
-
----
-
-## Task 3: `tool-use-summary`
+### 3.1: `tool-use-summary`
 
 **Files:**
 - Create: `enrichers/tool-use-summary.ts`
 - Create: `test/tool-use-summary.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -418,15 +444,8 @@ test('handles missing or null content gracefully', async () => {
   assert.deepEqual(r, { tools: [], has_thinking: false });
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/tool-use-summary.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/tool-use-summary.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/tool-use-summary.test.ts'`
+- [x] **Step 3: Implement `enrichers/tool-use-summary.ts`** — 
 ```ts
 export const name       = 'tool-use-summary';
 export const collection = 'transcript_lines';
@@ -464,30 +483,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { tools, has_thinking };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/tool-use-summary.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/tool-use-summary.ts test/tool-use-summary.test.ts && git commit -m "feat: add tool-use-summary enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 4: `error-flag`
 
-```
-node --import tsx/esm --test 'test/tool-use-summary.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/tool-use-summary.ts test/tool-use-summary.test.ts
-git commit -m "feat: add tool-use-summary enricher"
-```
-
----
-
-## Task 4: `error-flag`
+### 4.1: `error-flag`
 
 **Files:**
 - Create: `enrichers/error-flag.ts`
 - Create: `test/error-flag.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -582,15 +591,8 @@ test('hook_error takes precedence over text pattern', async () => {
   assert.deepEqual(r, { is_error: true, error_type: 'hook_error' });
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/error-flag.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/error-flag.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/error-flag.test.ts'`
+- [x] **Step 3: Implement `enrichers/error-flag.ts`** — 
 ```ts
 export const name       = 'error-flag';
 export const collection = 'transcript_lines';
@@ -628,30 +630,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { is_error: false, error_type: null };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/error-flag.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/error-flag.ts test/error-flag.test.ts && git commit -m "feat: add error-flag enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 5: `message-stats`
 
-```
-node --import tsx/esm --test 'test/error-flag.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/error-flag.ts test/error-flag.test.ts
-git commit -m "feat: add error-flag enricher"
-```
-
----
-
-## Task 5: `message-stats`
+### 5.1: `message-stats`
 
 **Files:**
 - Create: `enrichers/message-stats.ts`
 - Create: `test/message-stats.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -713,15 +705,8 @@ test('word_count splits on whitespace', async () => {
   assert.equal(r.word_count, 3);
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/message-stats.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/message-stats.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/message-stats.test.ts'`
+- [x] **Step 3: Implement `enrichers/message-stats.ts`** — 
 ```ts
 export const name       = 'message-stats';
 export const collection = 'transcript_lines';
@@ -761,30 +746,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<Result> {
   return { char_count, word_count, block_count, token_estimate };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/message-stats.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/message-stats.ts test/message-stats.test.ts && git commit -m "feat: add message-stats enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 6: `intent-classifier`
 
-```
-node --import tsx/esm --test 'test/message-stats.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/message-stats.ts test/message-stats.test.ts
-git commit -m "feat: add message-stats enricher"
-```
-
----
-
-## Task 6: `intent-classifier`
+### 6.1: `intent-classifier`
 
 **Files:**
 - Create: `enrichers/intent-classifier.ts`
 - Create: `test/intent-classifier.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -855,15 +830,8 @@ test('falls through to feedback for display with no strong signal', async () => 
   assert.equal(r.intent, 'feedback');
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/intent-classifier.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/intent-classifier.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/intent-classifier.test.ts'`
+- [x] **Step 3: Implement `enrichers/intent-classifier.ts`** — 
 ```ts
 export const name       = 'intent-classifier';
 export const collection = 'transcript_lines';
@@ -901,30 +869,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<{ intent: In
   return { intent: 'feedback' };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/intent-classifier.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/intent-classifier.ts test/intent-classifier.test.ts && git commit -m "feat: add intent-classifier enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 7: `code-language-detector`
 
-```
-node --import tsx/esm --test 'test/intent-classifier.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/intent-classifier.ts test/intent-classifier.test.ts
-git commit -m "feat: add intent-classifier enricher"
-```
-
----
-
-## Task 7: `code-language-detector`
+### 7.1: `code-language-detector`
 
 **Files:**
 - Create: `enrichers/code-language-detector.ts`
 - Create: `test/code-language-detector.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -987,15 +945,8 @@ test('handles empty content array', async () => {
   assert.deepEqual(r, { languages: [] });
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/code-language-detector.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/code-language-detector.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/code-language-detector.test.ts'`
+- [x] **Step 3: Implement `enrichers/code-language-detector.ts`** — 
 ```ts
 export const name       = 'code-language-detector';
 export const collection = 'transcript_lines';
@@ -1024,30 +975,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<{ languages:
   return { languages: [...seen] };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/code-language-detector.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/code-language-detector.ts test/code-language-detector.test.ts && git commit -m "feat: add code-language-detector enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 8: `skill-detector`
 
-```
-node --import tsx/esm --test 'test/code-language-detector.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/code-language-detector.ts test/code-language-detector.test.ts
-git commit -m "feat: add code-language-detector enricher"
-```
-
----
-
-## Task 8: `skill-detector`
+### 8.1: `skill-detector`
 
 **Files:**
 - Create: `enrichers/skill-detector.ts`
 - Create: `test/skill-detector.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+**Depends on:** none
 
+- [x] **Step 1: Write the failing test** — 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1125,15 +1066,8 @@ test('multiple skill invocations in one message', async () => {
   assert.equal(r.skills.length, 2);
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/skill-detector.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/skill-detector.ts`**
-
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/skill-detector.test.ts'`
+- [x] **Step 3: Implement `enrichers/skill-detector.ts`** — 
 ```ts
 export const name       = 'skill-detector';
 export const collection = 'transcript_lines';
@@ -1165,29 +1099,20 @@ export async function enrich(doc: Record<string, unknown>): Promise<{ skills: Sk
   return { skills };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/skill-detector.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/skill-detector.ts test/skill-detector.test.ts && git commit -m "feat: add skill-detector enricher"`
 
-- [ ] **Step 4: Run tests**
+## Phase 9: `hook-linker`
 
-```
-node --import tsx/esm --test 'test/skill-detector.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/skill-detector.ts test/skill-detector.test.ts
-git commit -m "feat: add skill-detector enricher"
-```
-
----
-
-## Task 9: `hook-linker`
+### 9.1: `hook-linker`
 
 **Files:**
 - Create: `enrichers/hook-linker.ts`
 - Create: `test/integration/hook-linker.test.ts`
 
-This enricher queries `hook_events` to find the matching hook event for a tool_use ID. It receives `mongo` as the second argument to `enrich()` (added in Task 1). Before implementing, you **must verify the actual field name used in `hook_events` documents** to store the tool-use correlation ID — run this query against your local MongoDB instance:
+**Depends on:** none
+
+- [x] **Step 1: Verify the real `hook_events` field name before writing any code** — This enricher queries `hook_events` to find the matching hook event for a tool_use ID. It receives `mongo` as the second argument to `enrich()` (added in Task 1). Before implementing, you **must verify the actual field name used in `hook_events` documents** to store the tool-use correlation ID — run this query against your local MongoDB instance:
 
 ```bash
 # Connect to your local MongoDB (port 27017 for dev, 27018 for test)
@@ -1197,8 +1122,6 @@ mongosh --eval 'db = db.getSiblingDB("clued"); db.hook_events.findOne({ tool_nam
 
 Look for a field that looks like a UUID (e.g., `tool_use_id`, `toolUseId`). Update the constant `TOOL_USE_ID_FIELD` in the implementation below with the verified name.
 
-- [ ] **Step 0: Verify the real `hook_events` field name before writing any code**
-
 Run this against your local dev MongoDB (port 27017, database `clued`) to find the field that stores the tool-use correlation ID:
 
 ```bash
@@ -1206,9 +1129,7 @@ mongosh --eval 'db = db.getSiblingDB("clued"); printjson(db.hook_events.findOne(
 ```
 
 Look for a UUID-shaped field (e.g., `tool_use_id`, `toolUseId`). Set `TOOL_USE_ID_FIELD` in `hook-linker.ts` to whatever you find. **The integration tests insert their own documents using that same field name — they are self-consistent but will not catch a wrong field name against production data.** The manual check here is the only way to verify correctness against real hook events.
-
-- [ ] **Step 1: Write the failing integration test — `test/integration/hook-linker.test.ts`**
-
+- [x] **Step 2: Write the failing integration test — `test/integration/hook-linker.test.ts`** — 
 ```ts
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1324,18 +1245,8 @@ test('deduplicates tool_use_ids from both sources', async () => {
   assert.deepEqual(r.tool_use_ids, [toolUseId]);
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/integration/hook-linker.test.ts'
-```
-
-Expected: import error (module not found).
-
-- [ ] **Step 3: Implement `enrichers/hook-linker.ts`**
-
-**Before writing this file, verify `TOOL_USE_ID_FIELD` by inspecting a real `hook_events` doc as described above.**
+- [x] **Step 3: Run to confirm it fails** — Expected: import error (module not found). — `node --import tsx/esm --test 'test/integration/hook-linker.test.ts'`
+- [x] **Step 4: Implement `enrichers/hook-linker.ts`** — **Before writing this file, verify `TOOL_USE_ID_FIELD` by inspecting a real `hook_events` doc as described above.**
 
 ```ts
 import type { MongoDb } from '../src/mongo';
@@ -1381,39 +1292,27 @@ export async function enrich(
   return { tool_use_ids, hook_event_ids: events.map(e => e._id) };
 }
 ```
-
-- [ ] **Step 4: Run the integration tests** (requires MongoDB running on port 27018)
+- [x] **Step 5: Run the integration tests** — (requires MongoDB running on port 27018)
 
 ```
 pnpm test:integration
 ```
 
 Expected: all integration tests pass including hook-linker tests.
+- [x] **Step 6: Run typecheck** — `pnpm typecheck`
+- [x] **Step 7: Commit** — `git add enrichers/hook-linker.ts test/integration/hook-linker.test.ts && git commit -m "feat: add hook-linker enricher"`
 
-- [ ] **Step 5: Run typecheck**
+## Phase 10: `line-summary` (disabled)
 
-```
-pnpm typecheck
-```
-
-- [ ] **Step 6: Commit**
-
-```bash
-git add enrichers/hook-linker.ts test/integration/hook-linker.test.ts
-git commit -m "feat: add hook-linker enricher"
-```
-
----
-
-## Task 10: `line-summary` (disabled)
+### 10.1: `line-summary` (disabled)
 
 **Files:**
 - Create: `enrichers/line-summary.ts`
 - Create: `test/line-summary.test.ts`
 
-This enricher is disabled by default (`enabled = false`). Tests verify the disabled state and that `enrich()` returns null for non-qualifying lines — no real API calls are made.
+**Depends on:** none
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — This enricher is disabled by default (`enabled = false`). Tests verify the disabled state and that `enrich()` returns null for non-qualifying lines — no real API calls are made.
 
 ```ts
 import { test } from 'node:test';
@@ -1468,16 +1367,8 @@ test('returns null summary for assistant line above token threshold (API stub, n
   assert.deepEqual(r, { summary: null, model: null });
 });
 ```
-
-- [ ] **Step 2: Run to confirm it fails**
-
-```
-node --import tsx/esm --test 'test/line-summary.test.ts'
-```
-
-- [ ] **Step 3: Implement `enrichers/line-summary.ts`**
-
-The API call path is stubbed — it returns null until enabled and wired to a real Anthropic SDK import.
+- [x] **Step 2: Run to confirm it fails** — `node --import tsx/esm --test 'test/line-summary.test.ts'`
+- [x] **Step 3: Implement `enrichers/line-summary.ts`** — The API call path is stubbed — it returns null until enabled and wired to a real Anthropic SDK import.
 
 ```ts
 export const name        = 'line-summary';
@@ -1518,51 +1409,12 @@ export async function enrich(doc: Record<string, unknown>): Promise<{ summary: s
   return { summary: null, model: null };
 }
 ```
+- [x] **Step 4: Run tests** — `node --import tsx/esm --test 'test/line-summary.test.ts'`
+- [x] **Step 5: Commit** — `git add enrichers/line-summary.ts test/line-summary.test.ts && git commit -m "feat: add line-summary enricher stub (disabled)"`
 
-- [ ] **Step 4: Run tests**
+## Acceptance Criteria
 
-```
-node --import tsx/esm --test 'test/line-summary.test.ts'
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add enrichers/line-summary.ts test/line-summary.test.ts
-git commit -m "feat: add line-summary enricher stub (disabled)"
-```
-
----
-
-## Task 11: Full test suite pass
-
-- [ ] **Step 1: Run all unit tests**
-
-```
-pnpm test
-```
-
-Expected: all pass, zero failures.
-
-- [ ] **Step 2: Run integration tests**
-
-```
-pnpm test:integration
-```
-
-Expected: all pass.
-
-- [ ] **Step 3: Run typecheck and lint**
-
-```
-pnpm typecheck && pnpm lint
-```
-
-Expected: no errors.
-
-- [ ] **Step 4: Final commit if any fixes were needed**
-
-```bash
-git add -p
-git commit -m "fix: address typecheck/lint issues in enrichers"
-```
+- [x] Run all unit tests: `pnpm test` — expected: all pass, zero failures.
+- [x] Run integration tests: `pnpm test:integration` — expected: all pass.
+- [x] Run typecheck and lint: `pnpm typecheck && pnpm lint` — expected: no errors.
+- [x] Final commit if any fixes were needed: `git add -p; git commit -m "fix: address typecheck/lint issues in enrichers"`

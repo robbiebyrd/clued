@@ -1,11 +1,44 @@
+---
+id: 0059-lz7
+title: Account ID Enrichment Design
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:24.728Z"
+updated: "2026-12-27T19:56:40.730Z"
+completed: "2026-12-27T19:56:40.730Z"
+tags:
+  - historical
+  - design
+  - account
+  - isolation
+  - mongodb
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Account ID Enrichment Design
 
-**Date:** 2026-09-23
-**Author:** Robbie Byrd
+## Summary
+
+**Goal:** `clued` gains per-account isolation: an `account_id` field (the user's Anthropic account UUID) is stamped on every document written to MongoDB, all MCP queries are scoped to the current account, and a `git_branch` field is added to `sessions` alongside `git_origin`.
+
+**Problem:** Sessions from multiple Anthropic accounts on one machine could intermingle, and multiple users sharing one MongoDB instance could see each other's data: nothing stamped documents with the owning account or filtered MCP queries by it.
+
+**Approach:** Read `lastKnownAccountUuid` from the Claude desktop app's `config.json` once at startup in a shared `src/account.ts` utility; the daemon and backfill stamp `account_id` on every write, the MCP server prepends an `account_id` filter to every query, compound indexes support the account-scoped queries, and `getGitBranch` mirrors `getGitOrigin` for the new `git_branch` field.
 
 ---
 
-## Overview
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-23-account-id-design.md (written 2026-09-23). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 `clued` gains per-account isolation: an `account_id` field (the user's Anthropic account UUID) is stamped on every document written to MongoDB, and all MCP queries are scoped to the current account. A `git_branch` field is also added to `sessions` alongside the existing `git_origin`, captured the same way.
 
@@ -15,11 +48,24 @@
 
 Both are solved by the same mechanism: `account_id` on every document + `account_id` filter on every MCP query.
 
----
+## Decisions
 
-## Section 1: Data Source
+- **`account_id` is the user's Anthropic account UUID, read from the `lastKnownAccountUuid` key of the Claude desktop app's `config.json` (`~/Library/Application Support/Claude/config.json` on macOS).** — The Claude desktop app persists the authenticated account UUID there; it is a flat JSON object and the key is already present.
+- **Both threat-model scenarios (several accounts on one machine; several users on one MongoDB instance) are solved by the same mechanism: `account_id` on every document + `account_id` filter on every MCP query.** — Each user's data must be invisible to others and sessions of different accounts must not intermingle; stamping and filtering on one field covers both.
+- **Both the daemon and MCP server read the account UUID **once at startup** using a synchronous `readFileSync`; no TTL cache.** — No TTL cache is needed — the account UUID does not change during a running session.
+- **If the file is absent, unreadable, or the key is missing, `account_id` defaults to `"unknown"` and a warning (`clued: account ID unavailable — isolation is degraded`) is logged at startup; the daemon and MCP server continue to operate normally.** — Documents from two `"unknown"` processes intermingle — the same cross-pollution the feature is designed to prevent — but this is an acceptable degraded-mode behaviour, and the warning makes operators aware isolation is degraded.
+- **The config path is configurable via the `CLUED_CLAUDE_APP_CONFIG_PATH` env var and a new `claudeAppConfigPath` config field, with `expandHome` applied.** — Follows the existing pattern for `CLUED_PLAN_USAGE_PATH` and the `join(homedir(), ...)` default used for `projectsDir`.
+- **`readAccountId` is extracted to a shared utility (`src/account.ts`) imported by both `daemon.ts` and `mcp.ts`.** — To avoid duplication between daemon and MCP server; the implementation matches Section 1 exactly — including the startup warning.
+- **`git_branch` is captured with `git branch --show-current` through a new `getGitBranch(cwd)` in `src/git.ts`, fetched in parallel with `git_origin`, and captured only once — in the initial registration or the first successful retry.** — Mirrors the existing `getGitOrigin`; returns `null` for detached HEAD, non-git directories and git failures. Branch changes within a session are not tracked.
+- **Foreign sessions return `"session not found"` from the MCP tools, and `searchCommands` adds an ownership check to its `session_id` fast-path; downstream `hook_events` and `transcript_lines` queries also gain `account_id`.** — Identical to a nonexistent session, so no information leakage; the downstream filters are defence-in-depth since the ownership check fails first for foreign sessions.
+- **The existing `{ git_origin: 1 }` single-field index is retained and the `{ session_id: 1, seq: 1 }` unique index is not modified; five compound `account_id` indexes are added.** — The single-field index may serve legacy queries against pre-feature documents that lack `account_id`; `session_id` UUIDs are globally unique, so the unique index already enforces cross-account uniqueness.
+- **Running backfill after deploying stamps `account_id` onto all historical session and transcript line documents; `account_id` is computed once in the standalone entry point and passed through `backfill()` to `processSession`.** — Existing documents written before this feature lack `account_id` and are invisible to MCP queries until stamped. Hook events cannot be retroactively stamped (no backfill path for hook_events exists), so the setup documentation should note that a backfill run is recommended after upgrading.
 
-### Account ID — `lastKnownAccountUuid`
+## Design
+
+### Section 1: Data Source
+
+#### Account ID — `lastKnownAccountUuid`
 
 The Claude desktop app persists the authenticated account UUID in:
 
@@ -58,7 +104,7 @@ function readAccountId(path: string): string {
 }
 ```
 
-### Git branch — `git branch --show-current`
+#### Git branch — `git branch --show-current`
 
 A new `getGitBranch(cwd: string): Promise<string | null>` function is added to `src/git.ts`, mirroring `getGitOrigin`:
 
@@ -78,9 +124,7 @@ export async function getGitBranch(cwd: string): Promise<string | null> {
 
 Returns `null` for detached HEAD (empty stdout), non-git directories, and git command failures.
 
----
-
-## Section 2: Config Changes
+### Section 2: Config Changes
 
 **`src/config.ts`** — one new field:
 
@@ -104,11 +148,9 @@ In the post-processing block where `expandHome` is applied:
 cfg.claudeAppConfigPath = expandHome(cfg.claudeAppConfigPath);
 ```
 
----
+### Section 3: Daemon Changes (`src/daemon.ts`)
 
-## Section 3: Daemon Changes (`src/daemon.ts`)
-
-### 3a — Account ID constant
+#### 3a — Account ID constant
 
 At module level, read once at startup:
 
@@ -118,7 +160,7 @@ import { readFileSync } from 'fs';   // already imported after usage-enrichment 
 const account_id = readAccountId(config.claudeAppConfigPath);
 ```
 
-### 3b — Session tracking (`trackSession`)
+#### 3b — Session tracking (`trackSession`)
 
 `git_origin` and `git_branch` are fetched in parallel. Both are written to the session document.
 
@@ -166,7 +208,7 @@ if (!state.gitOriginFound && cwd) {
 
 `git_branch` is only captured once — either in the initial registration or the first successful retry — and not re-fetched afterwards. Branch changes within a session are not tracked.
 
-### 3c — Hook event enrichment
+#### 3c — Hook event enrichment
 
 `account_id` is spread into `insertOne`:
 
@@ -183,7 +225,7 @@ mongo.sessions.updateOne(
 ).catch(() => {});
 ```
 
-### 3d — Transcript line enrichment
+#### 3d — Transcript line enrichment
 
 `account_id` is added to the `$set` in the tailer `updateOne`:
 
@@ -195,9 +237,7 @@ mongo.transcriptLines.updateOne(
 ).catch(() => {});
 ```
 
----
-
-## Section 4: Backfill Changes (`src/backfill.ts`)
+### Section 4: Backfill Changes (`src/backfill.ts`)
 
 `account_id` is added to the session `$set` in `processSession`:
 
@@ -260,13 +300,11 @@ async function processSession(
 
 **Important:** Existing documents written before this feature lack `account_id`. Running backfill after deploying stamps `account_id` onto all historical session and transcript line documents. Hook events cannot be retroactively stamped (no backfill path for hook_events exists). The setup documentation should note that a backfill run is recommended after upgrading.
 
----
-
-## Section 5: MongoDB Indexes (`src/mongo.ts`)
+### Section 5: MongoDB Indexes (`src/mongo.ts`)
 
 All new indexes are added to the existing `Promise.allSettled` block.
 
-### `sessions` collection
+#### `sessions` collection
 
 ```ts
 // List all sessions for an account, sorted by recency
@@ -281,14 +319,14 @@ db.collection('sessions').createIndex({ account_id: 1, git_origin: 1, git_branch
 
 The existing `{ git_origin: 1 }` single-field index is retained — it may serve legacy queries against pre-feature documents that lack `account_id`.
 
-### `hook_events` collection
+#### `hook_events` collection
 
 ```ts
 // Account-scoped hook event queries, sorted by recency
 db.collection('hook_events').createIndex({ account_id: 1, session_id: 1, created_at: -1 }),
 ```
 
-### `transcript_lines` collection
+#### `transcript_lines` collection
 
 ```ts
 // Account-scoped transcript queries
@@ -297,9 +335,7 @@ db.collection('transcript_lines').createIndex({ account_id: 1, session_id: 1, se
 
 The existing `{ session_id: 1, seq: 1 }` unique index is **not modified** — `session_id` UUIDs are globally unique, so it already enforces cross-account uniqueness.
 
----
-
-## Section 6: MCP Changes (`src/mcp.ts`)
+### Section 6: MCP Changes (`src/mcp.ts`)
 
 At module level, read `account_id` once at startup, same as the daemon:
 
@@ -311,7 +347,7 @@ const account_id = readAccountId(config.claudeAppConfigPath);
 
 Every query gains an `account_id` filter:
 
-### `findSessions`
+#### `findSessions`
 
 ```ts
 const filter: Record<string, unknown> = { account_id };
@@ -319,7 +355,7 @@ const filter: Record<string, unknown> = { account_id };
 
 `account_id` is set unconditionally as the first key. The subsequent `project_path`, `git_origin`, and `query`/`$or` conditions are all ANDed with it — MongoDB evaluates `{ account_id, $or: [...] }` as an AND of the account filter with the `$or` clause, so all branches of `findSessions` are covered by this single assignment.
 
-### `getSessionContext`
+#### `getSessionContext`
 
 ```ts
 const session = await mongo.sessions.findOne({ session_id, account_id }, { projection: { _id: 0 } });
@@ -332,7 +368,7 @@ mongo.hookEvents.find({ session_id, account_id, ... })
 mongo.transcriptLines.find({ session_id, account_id })
 ```
 
-### `searchCommands`
+#### `searchCommands`
 
 When `session_id` is passed directly (the fast-path that skips the sessions lookup), an ownership check is added first:
 
@@ -356,7 +392,7 @@ mongo.sessions.find({ account_id, git_origin: { $regex: git_origin, $options: 'i
 filter.account_id = account_id;
 ```
 
-### `readTranscript`
+#### `readTranscript`
 
 ```ts
 const session = await mongo.sessions.findOne({ session_id, account_id });
@@ -370,9 +406,7 @@ The downstream `transcriptLines` queries also gain `account_id` for defence-in-d
 mongo.transcriptLines.find({ session_id, account_id }, ...)
 ```
 
----
-
-## Section 7: New Shared Utility (`src/account.ts`)
+### Section 7: New Shared Utility (`src/account.ts`)
 
 `readAccountId` is extracted to avoid duplication between daemon and MCP server. The implementation matches Section 1 exactly — including the startup warning:
 
@@ -393,9 +427,7 @@ export function readAccountId(path: string): string {
 }
 ```
 
----
-
-## Section 8: Error Handling
+### Error Handling
 
 | Scenario | Behaviour |
 |---|---|
@@ -405,40 +437,46 @@ export function readAccountId(path: string): string {
 | Session queried by wrong account | Returns `"session not found"` — same as nonexistent session |
 | Pre-feature documents lacking `account_id` | Invisible to MCP queries until backfill re-runs and stamps `account_id` |
 
----
+## Considerations
 
-## Section 9: Testing
+- **Security:** **Threat model:** Two scenarios are protected:
+1. One machine running multiple Anthropic accounts — their sessions must not intermingle.
+2. Multiple users sharing one MongoDB instance — each user's data must be invisible to others.
 
-### `test/config.test.ts`
+Both are solved by the same mechanism: `account_id` on every document + `account_id` filter on every MCP query.
+
+## Testing
+
+#### `test/config.test.ts`
 
 - Default `claudeAppConfigPath` expands to `~/Library/Application Support/Claude/config.json`
 - `CLUED_CLAUDE_APP_CONFIG_PATH` env var overrides the path
 - `expandHome` is applied
 
-### `test/account.test.ts` (new)
+#### `test/account.test.ts` (new)
 
 - Returns `lastKnownAccountUuid` value when file exists and key is present
 - Returns `"unknown"` when file is absent; asserts `console.warn` was called with `'clued: account ID unavailable — isolation is degraded'`
 - Returns `"unknown"` when key is missing; asserts `console.warn` was called with the same message
 - Returns `"unknown"` when file is invalid JSON
 
-### `test/git.test.ts` (new)
+#### `test/git.test.ts` (new)
 
 - `getGitBranch` returns the branch name for the current repo
 - Returns `null` for a non-git directory
 - Returns `null` for detached HEAD (simulate by writing an empty string stdout)
 
-### `test/integration/daemon.test.ts`
+#### `test/integration/daemon.test.ts`
 
 - Write a temp `config.json` with `lastKnownAccountUuid: "test-account-uuid"`. Set `CLUED_CLAUDE_APP_CONFIG_PATH`. Assert that session, hook_event, and transcript_line documents all have `account_id: "test-account-uuid"`.
 - Assert `git_branch` appears on session doc when daemon receives an event with a valid git `cwd`.
 - When `CLUED_CLAUDE_APP_CONFIG_PATH` points to a missing file, assert `account_id: "unknown"` on documents.
 
-### `test/integration/backfill.test.ts`
+#### `test/integration/backfill.test.ts`
 
 - Run backfill with `CLUED_CLAUDE_APP_CONFIG_PATH` pointing to a temp file containing `{ "lastKnownAccountUuid": "backfill-account-uuid" }`. Assert that all resulting `sessions` and `transcript_lines` documents have `account_id: "backfill-account-uuid"`.
 
-### `test/integration/mcp.test.ts`
+#### `test/integration/mcp.test.ts`
 
 - Seed two sessions: `sess-acct-1` with `account_id: "acct-a"` and `sess-acct-2` with `account_id: "acct-b"`. Also seed a `hook_events` doc for `sess-acct-2` with `tool_name: "Bash"` and `tool_input.command: "echo hello"`. Set module-level `account_id = "acct-a"`.
   - Assert `find_sessions` returns only `sess-acct-1`.
@@ -447,12 +485,12 @@ export function readAccountId(path: string): string {
   - Assert `search_commands({ session_id: "sess-acct-2", pattern: "echo" })` returns empty (ownership check blocks the foreign session_id fast-path).
   - Assert `read_transcript({ session_id: "sess-acct-2" })` throws `"session not found"`.
 
----
+## Scope
 
-## Out of Scope
+**Out of scope:**
 
 - Linux `claudeAppConfigPath` default (`~/.config/Claude/config.json`).
 - Tracking branch changes within an active session.
-- Migrating existing `hook_events` documents to add `account_id` (no backfill path exists for hook_events).
+- Migrating existing `hook_events` documents to add `account_id`. — No backfill path exists for hook_events.
 - Removing the existing single-field `{ git_origin: 1 }` index.
 - Per-account database name partitioning.

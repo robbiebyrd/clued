@@ -1,27 +1,62 @@
+---
+id: 0057-i60
+title: clued Plugin Design
+type: dsgn
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:13.710Z"
+updated: "2026-12-27T19:53:32.563Z"
+completed: "2026-12-27T19:53:32.563Z"
+tags:
+  - historical
+  - design
+  - mongodb
+  - enrichers
+  - capture
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # clued Plugin Design
 
-**Date:** 2026-09-22  
-**Author:** Robbie Byrd
+## Summary
+
+**Goal:** `clued` is a Claude Code plugin that mirrors all Claude Code session data (hook events and session transcripts) to a MongoDB database in real time.
+
+**Problem:** The existing session recorder had a fixed MongoDB connection, was not packaged as a Claude Code plugin with auto-installing hooks, did not backfill historical sessions, had no way to keep its recording daemon alive without OS-level service management, and offered no framework for post-processing stored hook events and transcript lines.
+
+**Approach:** It installs its own hooks, self-heals its background daemon, backfills historical sessions on startup, and provides a drop-in enricher framework for post-processing stored data.
 
 ---
 
-## Overview
+# Part 1 — Design
+
+## Current State
+
+Converted on 2026-12-27 from the design document docs/superpowers/specs/2026-09-22-clued-plugin-design.md (written 2026-09-22). It describes the intent at the time; the current behaviour is documented in README.md and mind-palace/README.md.
 
 `clued` is a Claude Code plugin that mirrors all Claude Code session data (hook events and session transcripts) to a MongoDB database in real time. It installs its own hooks, self-heals its background daemon, backfills historical sessions on startup, and provides a drop-in enricher framework for post-processing stored data.
 
----
+## Decisions
 
-## Goals
+- **Config is loaded once at daemon startup by `src/config.mjs` and injected into all modules. No module reads env vars or the config file directly.** — One resolution order (highest to lowest priority): environment variables, `~/.claude/plugins/data/clued/config.json`, hardcoded defaults. All `~` paths are expanded via `os.homedir()` — Node.js does not expand `~` natively.
+- **`hooks.json` is intentionally scoped to `SessionStart` only. All other hook types remain in the user's `~/.claude/settings.json` pointing at `event-relay`; the `/clued-setup` skill adds them during first-time setup.** — The plugin does not own these at install time. Future hook types owned by the plugin can be added to `hooks.json`; hook types that the user must opt into (relay hooks) stay in user settings and are managed by `/clued-setup`.
+- **`src/daemon.mjs` only runs in server mode — it does not self-spawn. The spawn decision is owned entirely by the `session-start` hook (health-check, spawn detached, poll `/health`, trigger backfill).** — Keeps the recording daemon alive without OS-level service management. The hook's exit code is always 0 — it must never block Claude Code from starting.
+- **`EADDRINUSE` → the daemon performs a `POST /event` HTTP call to the already-running server with the initial event, then exits 0.** — This is the only IPC between instances — no pipes, no shared state. There is no double-insert risk because the failed server never wrote to MongoDB.
+- **Seq-counter ownership: the caller (`daemon.mjs` / `trackSession`) maintains a per-session `seq` counter as a closure variable and passes it to the MongoDB insert. `tailer.mjs` is stateless with respect to seq — it only delivers raw line strings.** — The tailer stays a reusable module with one job (deliver non-empty lines, return a `stop()` handle); the sequence number belongs with the `{ session_id, seq }` key it is written under.
+- **`src/enricher.mjs` runs a background poll loop inside the daemon. It queries for unenriched documents and processes them asynchronously — entirely after the DB write, never blocking the HTTP path.** — Enrichment is post-processing of stored data; adding an enricher = drop a `.mjs` file in `enrichers/` and restart the daemon.
+- **Circuit breaker: if `enrich()` throws, the error is logged and `enriched.<name>_failed: { message, at }` is written to the document, which is excluded from all future poll cycles for that enricher. Each query is capped at 100 documents per enricher per cycle.** — Errors do not retry indefinitely; the cap bounds query cost on large backlogs. Enricher retry with exponential backoff is out of scope (circuit breaker is sufficient for now).
+- **Backfill upserts each line into `transcript_lines` keyed by `{ session_id, seq }` where `seq` is the 0-based line index, and is triggered by `session-start` on every session open (fire-and-forget, detached).** — Idempotency: upsert by `{ session_id, seq }` means re-runs pick up new lines appended to still-active sessions without duplicating existing ones.
+- **`privacy-redact.mjs` ships disabled by default and writes sanitized output to `enriched.privacy-redact.redacted_line`.** — Raw `line` data is never mutated. Users opt in by setting `enabled: true` or removing it from `disabledEnrichers`.
 
-1. Make MongoDB connection config user-configurable (env vars + config file).
-2. Package as a proper Claude Code plugin with auto-installing hooks.
-3. Backfill historical sessions on every plugin startup.
-4. Keep the recording daemon alive without OS-level service management.
-5. Provide a simple, drop-in enricher/parser framework for hook events and transcript lines.
+## Design
 
----
-
-## Repository Structure
+### Repository Structure
 
 ```
 clued/
@@ -43,9 +78,7 @@ clued/
   docker-compose.transcripts.yml       # MongoDB dev container (unchanged)
 ```
 
----
-
-## Section 1: Plugin Packaging
+### Section 1: Plugin Packaging
 
 The plugin follows the Claude Code marketplace-compatible format:
 
@@ -75,9 +108,7 @@ The plugin follows the Claude Code marketplace-compatible format:
 - A `/clued-setup` skill guides first-time configuration: writes `config.json`, appends relay hooks for `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `WorktreeCreate`, `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, and `FileChanged` to `~/.claude/settings.json` (each pointing at `event-relay`), and confirms the daemon is reachable.
 - The plugin is structured for local install (`/install <path>`) and future marketplace publish.
 
----
-
-## Section 2: Config Management
+### Section 2: Config Management
 
 Config is loaded once at daemon startup by `src/config.mjs` and injected into all modules. No module reads env vars or the config file directly. All `~` paths are expanded via `os.homedir()` — Node.js does not expand `~` natively.
 
@@ -107,9 +138,7 @@ CLUED_PROJECTS_DIR
 
 The `session-start` bash hook reads only `port` from the config file (via `jq`, falling back to 8085 if the file is absent or `jq` is unavailable), then applies the `CLUED_PORT` env var override if set.
 
----
-
-## Section 2a: `event-relay` Hook
+### Section 2a: `event-relay` Hook
 
 `hooks/event-relay` is the bash script wired to all non-SessionStart hooks (PreToolUse, PostToolUse, etc.). It reads the port using the same logic as `session-start` (jq + env override) and POSTs the stdin payload to the daemon:
 
@@ -125,9 +154,7 @@ PORT="${CLUED_PORT:-$(jq -r '.port // 8085' "${HOME}/.claude/plugins/data/clued/
 - Reads stdin (the hook event JSON) and forwards it verbatim to the daemon.
 - If the daemon is not running the curl fails silently; the `session-start` hook will relaunch the daemon on the next session open.
 
----
-
-## Section 3: Daemon & Self-Healing
+### Section 3: Daemon & Self-Healing
 
 `src/daemon.mjs` is the server entry point. It only runs in server mode — it does not self-spawn. The spawn decision is owned entirely by the `session-start` hook.
 
@@ -160,9 +187,7 @@ export function tailFile(filePath, onLine): { stop: () => void }
 
 Seq-counter ownership: the caller (`daemon.mjs` / `trackSession`) maintains a per-session `seq` counter as a closure variable and passes it to the MongoDB insert. `tailer.mjs` is stateless with respect to seq — it only delivers raw line strings.
 
----
-
-## Section 4: Enricher Framework
+### Section 4: Enricher Framework
 
 `src/enricher.mjs` runs a background poll loop inside the daemon. It queries for unenriched documents and processes them asynchronously — entirely after the DB write, never blocking the HTTP path.
 
@@ -196,9 +221,7 @@ export async function enrich(doc) {
 - `bash-binaries.mjs` (`enabled: true`) — targets `hook_events` where `tool_name === 'Bash'`; parses the command string and writes `enriched.bash-binaries.binaries: string[]`.
 - `privacy-redact.mjs` (`enabled: false`) — ships disabled by default; targets `transcript_lines`; applies hardcoded regex patterns for common secrets (API keys, email addresses) to `line`; writes sanitized output to `enriched.privacy-redact.redacted_line`. Raw `line` data is never mutated. Users opt in by setting `enabled: true` or removing it from `disabledEnrichers`.
 
----
-
-## Section 5: Historical Backfill Crawler
+### Section 5: Historical Backfill Crawler
 
 `src/backfill.mjs` is a standalone, idempotent script triggered by `session-start` on every session open (fire-and-forget, detached).
 
@@ -216,9 +239,7 @@ export async function enrich(doc) {
 
 **Scope:** backfill reads current file state only. It does not tail files (daemon's job) and does not start the daemon (hook's job).
 
----
-
-## Data Model
+### Data Model
 
 Three MongoDB collections:
 
@@ -228,9 +249,7 @@ Three MongoDB collections:
 | `hook_events` | `session_id` (index), `created_at` (index), `enriched.*` | One doc per hook event; `enriched.<name>` and `enriched.<name>_failed` added async |
 | `transcript_lines` | `session_id` + `seq` (compound unique index), `line`, `created_at`, `enriched.*` | One doc per JSONL line; same enriched field pattern |
 
----
-
-## Error Handling
+### Error Handling
 
 | Scenario | Behaviour |
 |---|---|
@@ -241,12 +260,24 @@ Three MongoDB collections:
 | Backfill file read error | Log per-file warning, continue with remaining sessions |
 | `EADDRINUSE` on daemon start | Exit 0 cleanly — events arrive via HTTP relay, not stdin, so no forwarding needed |
 
----
+## Testing
 
-## Out of Scope
+Not recorded in the original document.
 
-- Windows support (bash hooks only; polyglot wrapper can be added later).
+## Scope
+
+**In scope:**
+
+- Make MongoDB connection config user-configurable (env vars + config file).
+- Package as a proper Claude Code plugin with auto-installing hooks.
+- Backfill historical sessions on every plugin startup.
+- Keep the recording daemon alive without OS-level service management.
+- Provide a simple, drop-in enricher/parser framework for hook events and transcript lines.
+
+**Out of scope:**
+
+- Windows support. — bash hooks only; polyglot wrapper can be added later
 - Enricher hot-reload without daemon restart.
 - A query/read API on top of MongoDB.
 - Forwarding events to non-MongoDB destinations.
-- Enricher retry with exponential backoff (circuit breaker is sufficient for now).
+- Enricher retry with exponential backoff. — circuit breaker is sufficient for now

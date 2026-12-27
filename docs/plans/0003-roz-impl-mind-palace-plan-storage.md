@@ -6,14 +6,20 @@ status: complete
 priority: "2"
 effort: S
 created: "2026-10-10T02:46:02.952Z"
-updated: "2026-10-10T03:15:05.887Z"
+updated: "2026-12-27T20:04:34.411Z"
 completed: "2026-10-10T02:55:53.567Z"
+tags: []
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
 links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
-  specs:
-    - ./docs/superpowers/specs/2026-10-09-mind-palace-plan-storage-design.md
+  plans:
+    - ["0044-ac6", "parent"]
 progress:
   "1":
     status: complete

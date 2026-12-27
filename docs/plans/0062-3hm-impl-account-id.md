@@ -1,44 +1,115 @@
+---
+id: 0062-3hm
+title: Account ID Enrichment Implementation Plan
+type: impl
+status: complete
+priority: "3"
+created: "2026-12-27T19:52:41.814Z"
+updated: "2026-12-27T20:03:26.318Z"
+completed: "2026-12-27T19:56:59.714Z"
+tags:
+  - historical
+  - implementation
+  - typescript
+  - account
+  - isolation
+  - mongodb
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  plans:
+    - ["0059-lz7", "parent"]
+progress:
+  "1":
+    status: complete
+  "1.1":
+    status: complete
+  "2":
+    status: complete
+  "2.1":
+    status: complete
+  "3":
+    status: complete
+  "3.1":
+    status: complete
+  "4":
+    status: complete
+  "4.1":
+    status: complete
+  "5":
+    status: complete
+  "5.1":
+    status: complete
+  "6":
+    status: complete
+  "6.1":
+    status: complete
+  "7":
+    status: complete
+  "7.1":
+    status: complete
+  "8":
+    status: complete
+  "8.1":
+    status: complete
+  "9":
+    status: complete
+  "9.1":
+    status: complete
+sessions:
+  - 35de523a-31a2-4123-bef7-537c750f28a6
+---
+
 # Account ID Enrichment Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Summary
 
 **Goal:** Stamp every MongoDB document with an `account_id` (the user's Anthropic account UUID) and scope all MCP queries to the current account, plus add `git_branch` to session documents.
+
+**Problem:** Nothing stamped MongoDB documents with the owning Anthropic account or filtered MCP queries by it, so sessions of several accounts on one machine, or of several users sharing one MongoDB instance, could intermingle; session documents also lacked the git branch.
+
+**Approach:** A new shared utility `src/account.ts` reads `lastKnownAccountUuid` from the Claude desktop app's local config once at startup; the daemon writes it to every collection; the MCP server reads the same value and prepends it to every query filter. `git_branch` follows the existing `git_origin` pattern in `src/git.ts`.
+
+---
+
+# Part 2 — Implementation
 
 **Architecture:** A new shared utility `src/account.ts` reads `lastKnownAccountUuid` from the Claude desktop app's local config once at startup; the daemon writes it to every collection; the MCP server reads the same value and prepends it to every query filter. `git_branch` follows the existing `git_origin` pattern in `src/git.ts`.
 
 **Tech Stack:** Node.js, TypeScript, MongoDB driver, `node:test` (built-in test runner)
 
----
+## Files
 
-## File Map
+| File | Change | Responsibility |
+|---|---|---|
+| `src/account.ts` | create | `readAccountId(path)` — read UUID from Claude config, warn on fallback |
+| `src/git.ts` | modify | Add `getGitBranch(cwd)` alongside existing `getGitOrigin` |
+| `src/config.ts` | modify | Add `claudeAppConfigPath` field + env var + expandHome |
+| `src/mongo.ts` | modify | Add 5 new compound indexes |
+| `src/daemon.ts` | modify | Read account_id at startup; stamp all writes; update trackSession retry |
+| `src/backfill.ts` | modify | Add account_id + git_branch to processSession; update signatures |
+| `src/mcp.ts` | modify | Read account_id at startup; prepend to all query filters |
+| `test/account.test.ts` | create | Unit tests for readAccountId |
+| `test/git.test.ts` | modify | Add getGitBranch tests |
+| `test/config.test.ts` | modify | Add claudeAppConfigPath tests |
+| `test/integration/daemon.test.ts` | modify | account_id + git_branch integration tests |
+| `test/integration/backfill.test.ts` | modify | account_id integration test |
+| `test/integration/mcp.test.ts` | modify | Cross-account isolation tests; add account_id to existing seeds |
 
-| Action | File | Responsibility |
-|--------|------|----------------|
-| Create | `src/account.ts` | `readAccountId(path)` — read UUID from Claude config, warn on fallback |
-| Modify | `src/git.ts` | Add `getGitBranch(cwd)` alongside existing `getGitOrigin` |
-| Modify | `src/config.ts` | Add `claudeAppConfigPath` field + env var + expandHome |
-| Modify | `src/mongo.ts` | Add 5 new compound indexes |
-| Modify | `src/daemon.ts` | Read account_id at startup; stamp all writes; update trackSession retry |
-| Modify | `src/backfill.ts` | Add account_id + git_branch to processSession; update signatures |
-| Modify | `src/mcp.ts` | Read account_id at startup; prepend to all query filters |
-| Create | `test/account.test.ts` | Unit tests for readAccountId |
-| Modify | `test/git.test.ts` | Add getGitBranch tests |
-| Modify | `test/config.test.ts` | Add claudeAppConfigPath tests |
-| Modify | `test/integration/daemon.test.ts` | account_id + git_branch integration tests |
-| Modify | `test/integration/backfill.test.ts` | account_id integration test |
-| Modify | `test/integration/mcp.test.ts` | Cross-account isolation tests; add account_id to existing seeds |
+## Phase 1: `src/account.ts` — readAccountId utility
 
----
-
-## Task 1: `src/account.ts` — readAccountId utility
+### 1.1: `src/account.ts` — readAccountId utility
 
 **Files:**
 - Create: `test/account.test.ts`
 - Create: `src/account.ts`
 
-- [ ] **Step 1: Write the failing tests**
+**Depends on:** none
 
-Create `test/account.test.ts`:
+- [x] **Step 1: Write the failing tests** — Create `test/account.test.ts`:
 
 ```ts
 import { test, mock } from 'node:test';
@@ -92,16 +163,14 @@ test('returns "unknown" when file is invalid JSON', () => {
   assert.equal(readAccountId(p), 'unknown');
 });
 ```
-
-- [ ] **Step 2: Run tests to confirm they fail**
+- [x] **Step 2: Run tests to confirm they fail** —
 
 ```bash
 node --import tsx/esm --test 'test/account.test.ts'
 ```
 
 Expected: FAIL — `readAccountId` not found
-
-- [ ] **Step 3: Create `src/account.ts`**
+- [x] **Step 3: Create `src/account.ts`** —
 
 ```ts
 import { readFileSync } from 'fs';
@@ -119,33 +188,31 @@ export function readAccountId(path: string): string {
   }
 }
 ```
-
-- [ ] **Step 4: Run tests — expect PASS**
+- [x] **Step 4: Run tests — expect PASS** —
 
 ```bash
 node --import tsx/esm --test 'test/account.test.ts'
 ```
 
 Expected: 4 passing
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** —
 
 ```bash
 git add src/account.ts test/account.test.ts
 git commit -m "feat: add readAccountId utility"
 ```
 
----
+## Phase 2: `src/git.ts` — getGitBranch
 
-## Task 2: `src/git.ts` — getGitBranch
+### 2.1: `src/git.ts` — getGitBranch
 
 **Files:**
 - Modify: `src/git.ts`
 - Modify: `test/git.test.ts`
 
-- [ ] **Step 1: Add failing tests to `test/git.test.ts`**
+**Depends on:** none
 
-Append to the existing file (after the last test):
+- [x] **Step 1: Add failing tests to `test/git.test.ts`** — Append to the existing file (after the last test):
 
 ```ts
 import { execFileSync } from 'child_process';
@@ -191,18 +258,14 @@ Note: `execFileSync` and `getGitBranch` need to be added to the import at the to
 import { execFileSync } from 'child_process';   // add
 import { getGitBranch } from '../src/git';       // add alongside getGitOrigin
 ```
-
-- [ ] **Step 2: Run tests to confirm new ones fail**
+- [x] **Step 2: Run tests to confirm new ones fail** —
 
 ```bash
 node --import tsx/esm --test 'test/git.test.ts'
 ```
 
 Expected: existing tests pass, 4 new tests FAIL — `getGitBranch` not exported
-
-- [ ] **Step 3: Add `getGitBranch` to `src/git.ts`**
-
-Append to the existing file (after the closing brace of `getGitOrigin`):
+- [x] **Step 3: Add `getGitBranch` to `src/git.ts`** — Append to the existing file (after the closing brace of `getGitOrigin`):
 
 ```ts
 export async function getGitBranch(cwd: string): Promise<string | null> {
@@ -217,33 +280,31 @@ export async function getGitBranch(cwd: string): Promise<string | null> {
   }
 }
 ```
-
-- [ ] **Step 4: Run tests — expect PASS**
+- [x] **Step 4: Run tests — expect PASS** —
 
 ```bash
 node --import tsx/esm --test 'test/git.test.ts'
 ```
 
 Expected: all 7 passing
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** —
 
 ```bash
 git add src/git.ts test/git.test.ts
 git commit -m "feat: add getGitBranch utility"
 ```
 
----
+## Phase 3: `src/config.ts` — claudeAppConfigPath
 
-## Task 3: `src/config.ts` — claudeAppConfigPath
+### 3.1: `src/config.ts` — claudeAppConfigPath
 
 **Files:**
 - Modify: `src/config.ts`
 - Modify: `test/config.test.ts`
 
-- [ ] **Step 1: Add failing tests to `test/config.test.ts`**
+**Depends on:** none
 
-At line 29, add `'CLUED_CLAUDE_APP_CONFIG_PATH'` to `ENV_KEYS`:
+- [x] **Step 1: Add failing tests to `test/config.test.ts`** — At line 29, add `'CLUED_CLAUDE_APP_CONFIG_PATH'` to `ENV_KEYS`:
 
 ```ts
 const ENV_KEYS = ['CLUED_MONGO_URL', 'CLUED_DB_NAME', 'CLUED_PORT', 'CLUED_MCP_PORT', 'CLUED_PROJECTS_DIR', 'CLUED_CLAUDE_APP_CONFIG_PATH'];
@@ -282,18 +343,14 @@ test('claudeAppConfigPath expands ~ to home directory', () => {
   });
 });
 ```
-
-- [ ] **Step 2: Run tests to confirm new ones fail**
+- [x] **Step 2: Run tests to confirm new ones fail** —
 
 ```bash
 node --import tsx/esm --test 'test/config.test.ts'
 ```
 
 Expected: existing 7 tests pass, 3 new tests FAIL — `claudeAppConfigPath` undefined
-
-- [ ] **Step 3: Update `src/config.ts`**
-
-In the `Config` interface, add:
+- [x] **Step 3: Update `src/config.ts`** — In the `Config` interface, add:
 ```ts
 claudeAppConfigPath: string;
 ```
@@ -312,32 +369,30 @@ In the post-processing block (after the `cfg.projectsDir = expandHome(...)` line
 ```ts
 cfg.claudeAppConfigPath = expandHome(cfg.claudeAppConfigPath);
 ```
-
-- [ ] **Step 4: Run tests — expect PASS**
+- [x] **Step 4: Run tests — expect PASS** —
 
 ```bash
 node --import tsx/esm --test 'test/config.test.ts'
 ```
 
 Expected: all 10 passing
-
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** —
 
 ```bash
 git add src/config.ts test/config.test.ts
 git commit -m "feat: add claudeAppConfigPath config field"
 ```
 
----
+## Phase 4: `src/mongo.ts` — compound indexes
 
-## Task 4: `src/mongo.ts` — compound indexes
+### 4.1: `src/mongo.ts` — compound indexes
 
 **Files:**
 - Modify: `src/mongo.ts`
 
-No failing test to write — index creation is additive and the integration tests cover correctness implicitly. This task is mechanical.
+**Depends on:** none
 
-- [ ] **Step 1: Add indexes to the `Promise.allSettled` block in `src/mongo.ts`**
+- [x] **Step 1: Add indexes to the `Promise.allSettled` block in `src/mongo.ts`** — No failing test to write — index creation is additive and the integration tests cover correctness implicitly. This task is mechanical.
 
 After the last existing `createIndex` call (line 24, `{ session_id: 1, seq: 1 }`), append five new entries:
 
@@ -348,32 +403,30 @@ db.collection('sessions').createIndex({ account_id: 1, git_origin: 1, git_branch
 db.collection('hook_events').createIndex({ account_id: 1, session_id: 1, created_at: -1 }),
 db.collection('transcript_lines').createIndex({ account_id: 1, session_id: 1, seq: 1 }),
 ```
-
-- [ ] **Step 2: Confirm no TypeScript errors**
+- [x] **Step 2: Confirm no TypeScript errors** —
 
 ```bash
 pnpm run typecheck
 ```
 
 Expected: no errors
-
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit** —
 
 ```bash
 git add src/mongo.ts
 git commit -m "feat: add compound account_id indexes"
 ```
 
----
+## Phase 5: Daemon — write failing integration tests
 
-## Task 5: Daemon — write failing integration tests
+### 5.1: Daemon — write failing integration tests
 
 **Files:**
 - Modify: `test/integration/daemon.test.ts`
 
-- [ ] **Step 1: Add TMP_DIR setup to `before()` and write a temp Claude config**
+**Depends on:** none
 
-Add a `TMP_DIR` constant and a `writeFileSync` import if not present. Current imports include `mkdirSync` and `rmSync` from `'fs'` — add `writeFileSync` to that import.
+- [x] **Step 1: Add TMP_DIR setup to `before()` and write a temp Claude config** — Add a `TMP_DIR` constant and a `writeFileSync` import if not present. Current imports include `mkdirSync` and `rmSync` from `'fs'` — add `writeFileSync` to that import.
 
 Add `TMP_DIR` constant near the top of the file (after `const ROOT = ...`):
 
@@ -411,8 +464,7 @@ In `after()`, add cleanup:
 ```ts
 rmSync(TMP_DIR, { recursive: true, force: true });
 ```
-
-- [ ] **Step 2: Add 3 failing tests at the end of the file**
+- [x] **Step 2: Add 3 failing tests at the end of the file** —
 
 ```ts
 test('POST /event stamps account_id on hook event document', async () => {
@@ -510,32 +562,30 @@ test('account_id falls back to "unknown" when claude config is absent', async ()
   }
 });
 ```
-
-- [ ] **Step 3: Run tests to confirm new ones fail**
+- [x] **Step 3: Run tests to confirm new ones fail** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/daemon.test.ts'
 ```
 
 Expected: existing tests pass, 5 new tests FAIL — documents have no `account_id` and no `git_branch`
-
-- [ ] **Step 4: Commit failing tests**
+- [x] **Step 4: Commit failing tests** —
 
 ```bash
 git add test/integration/daemon.test.ts
 git commit -m "test: add failing daemon account_id and git_branch tests"
 ```
 
----
+## Phase 6: Daemon — implementation
 
-## Task 6: Daemon — implementation
+### 6.1: Daemon — implementation
 
 **Files:**
 - Modify: `src/daemon.ts`
 
-- [ ] **Step 1: Add imports at the top of `src/daemon.ts`**
+**Depends on:** none
 
-Add after existing imports:
+- [x] **Step 1: Add imports at the top of `src/daemon.ts`** — Add after existing imports:
 
 ```ts
 import { readAccountId } from './account';
@@ -543,16 +593,12 @@ import { getGitBranch } from './git';
 ```
 
 Do **not** add `import { readFileSync } from 'fs'` — `readAccountId` handles file reading internally and `daemon.ts` has no other need for it.
-
-- [ ] **Step 2: Read account_id at module level (after `const config = loadConfig()`)**
+- [x] **Step 2: Read account_id at module level (after `const config = loadConfig()`)** —
 
 ```ts
 const account_id = readAccountId(config.claudeAppConfigPath);
 ```
-
-- [ ] **Step 3: Update `trackSession` — initial registration path**
-
-Replace the existing `Promise.resolve(cwd ? getGitOrigin(cwd) : null).then(...)` block (lines 53–62 in the current file) in its entirety with:
+- [x] **Step 3: Update `trackSession` — initial registration path** — Replace the existing `Promise.resolve(cwd ? getGitOrigin(cwd) : null).then(...)` block (lines 53–62 in the current file) in its entirety with:
 
 ```ts
 Promise.all([
@@ -572,10 +618,7 @@ Promise.all([
 ```
 
 The `if (!transcript_path) return;` guard and `tailFile(...)` call that follow remain in place, outside the `.then()`.
-
-- [ ] **Step 4: Update `trackSession` — retry path**
-
-Replace the current retry block (lines 33–46 in the current file, the `if (tracked.has(session_id))` block) with:
+- [x] **Step 4: Update `trackSession` — retry path** — Replace the current retry block (lines 33–46 in the current file, the `if (tracked.has(session_id))` block) with:
 
 ```ts
 if (tracked.has(session_id)) {
@@ -595,10 +638,7 @@ if (tracked.has(session_id)) {
   return;
 }
 ```
-
-- [ ] **Step 5: Update hook event insertion (inside `req.on('end', ...)` handler)**
-
-Change:
+- [x] **Step 5: Update hook event insertion (inside `req.on('end', ...)` handler)** — Change:
 
 ```ts
 await mongo.hookEvents.insertOne({ ...data, created_at: new Date() });
@@ -609,10 +649,7 @@ to:
 ```ts
 await mongo.hookEvents.insertOne({ ...data, account_id, created_at: new Date() });
 ```
-
-- [ ] **Step 6: Update last_seen heartbeat updateOne**
-
-Change:
+- [x] **Step 6: Update last_seen heartbeat updateOne** — Change:
 
 ```ts
 mongo.sessions.updateOne({ session_id: data.session_id }, { $set: { last_seen: new Date() } }).catch(() => {});
@@ -623,10 +660,7 @@ to:
 ```ts
 mongo.sessions.updateOne({ session_id: data.session_id, account_id }, { $set: { last_seen: new Date() } }).catch(() => {});
 ```
-
-- [ ] **Step 7: Update transcript line upsert in tailer callback**
-
-Change:
+- [x] **Step 7: Update transcript line upsert in tailer callback** — Change:
 
 ```ts
 { $set: { session_id, seq, line }, $setOnInsert: { created_at: new Date() } },
@@ -639,33 +673,31 @@ to:
 ```
 
 **Note:** The spec's Section 3d snippet shows `...extraFields` in this `$set`. That variable does not exist in the current `daemon.ts` and must NOT be included here. The plan snippet above is correct. `extraFields` is only relevant if the usage-enrichment feature is implemented first; it is absent from the current codebase.
-
-- [ ] **Step 8: Run daemon integration tests — expect PASS**
+- [x] **Step 8: Run daemon integration tests — expect PASS** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/daemon.test.ts'
 ```
 
 Expected: all tests passing (including the 4 new ones)
-
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit** —
 
 ```bash
 git add src/daemon.ts
 git commit -m "feat: stamp account_id and git_branch on all daemon writes"
 ```
 
----
+## Phase 7: Backfill — failing test + implementation
 
-## Task 7: Backfill — failing test + implementation
+### 7.1: Backfill — failing test + implementation
 
 **Files:**
 - Modify: `test/integration/backfill.test.ts`
 - Modify: `src/backfill.ts`
 
-- [ ] **Step 1: Add a failing test to `test/integration/backfill.test.ts`**
+**Depends on:** none
 
-Add `writeFileSync` to the existing `fs` import. Add a `TMP_CLAUDE` path after the existing `TMP` constant:
+- [x] **Step 1: Add a failing test to `test/integration/backfill.test.ts`** — Add `writeFileSync` to the existing `fs` import. Add a `TMP_CLAUDE` path after the existing `TMP` constant:
 
 ```ts
 import { mkdirSync, writeFileSync, rmSync } from 'fs'; // add writeFileSync
@@ -716,27 +748,20 @@ test('backfill stamps account_id on sessions and transcript lines', async () => 
   }
 });
 ```
-
-- [ ] **Step 2: Run tests to confirm the new test fails**
+- [x] **Step 2: Run tests to confirm the new test fails** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/backfill.test.ts'
 ```
 
 Expected: existing tests pass, new test FAILS — `backfill` takes 2 arguments, not 3; no `account_id` on docs
-
-- [ ] **Step 3: Update `src/backfill.ts` — imports**
-
-Add to the top-level imports:
+- [x] **Step 3: Update `src/backfill.ts` — imports** — Add to the top-level imports:
 
 ```ts
 import { getGitBranch } from './git';
 import { readAccountId } from './account';
 ```
-
-- [ ] **Step 4: Update `processSession` signature and body**
-
-Change the signature from:
+- [x] **Step 4: Update `processSession` signature and body** — Change the signature from:
 
 ```ts
 async function processSession(
@@ -791,10 +816,7 @@ In the `ops` map, update the `$set` in each bulk write op:
 ```ts
 update: { $set: { session_id: sessionId, seq, line, account_id }, $setOnInsert: { created_at: now } },
 ```
-
-- [ ] **Step 5: Update `backfill()` signature and call sites**
-
-Change:
+- [x] **Step 5: Update `backfill()` signature and call sites** — Change:
 
 ```ts
 export async function backfill(config: Pick<Config, 'projectsDir'>, mongo: MongoDb): Promise<void>
@@ -811,10 +833,7 @@ In the inner loop where `processSession` is called, add `account_id` as the 5th 
 ```ts
 batch.map(s => processSession(mongo, s.projectPath, s.sessionId, s.filePath, account_id))
 ```
-
-- [ ] **Step 6: Update the standalone entry point (bottom of `src/backfill.ts`)**
-
-Replace:
+- [x] **Step 6: Update the standalone entry point (bottom of `src/backfill.ts`)** — Replace:
 
 ```ts
 await backfill(config, mongo);
@@ -828,10 +847,7 @@ await backfill(config, mongo, account_id);
 ```
 
 The `backfill()` function signature keeps `Pick<Config, 'projectsDir'>` unchanged — `claudeAppConfigPath` is consumed only in the standalone entry before `backfill()` is called, so the `Pick` type does not need to change.
-
-- [ ] **Step 7: Update existing backfill test call sites**
-
-There are **four** existing call sites in `test/integration/backfill.test.ts`. Add `''` as the third argument to each:
+- [x] **Step 7: Update existing backfill test call sites** — There are **four** existing call sites in `test/integration/backfill.test.ts`. Add `''` as the third argument to each:
 
 - Line 43: `await backfill(TEST_CONFIG, mongo, '');`
 - Line 56: `await backfill(TEST_CONFIG, mongo, '');`
@@ -839,32 +855,30 @@ There are **four** existing call sites in `test/integration/backfill.test.ts`. A
 - Line 86: `await backfill(gitConfig, gitMongo, '');`  ← note: different config and mongo variables
 
 Since these tests don't check `account_id`, passing `''` keeps them passing without any other changes.
-
-- [ ] **Step 8: Run tests — expect PASS**
+- [x] **Step 8: Run tests — expect PASS** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/backfill.test.ts'
 ```
 
 Expected: all tests passing
-
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit** —
 
 ```bash
 git add src/backfill.ts test/integration/backfill.test.ts
 git commit -m "feat: add account_id and git_branch to backfill"
 ```
 
----
+## Phase 8: MCP — failing integration tests
 
-## Task 8: MCP — failing integration tests
+### 8.1: MCP — failing integration tests
 
 **Files:**
 - Modify: `test/integration/mcp.test.ts`
 
-The MCP server will filter by `account_id` after Task 9. That means the existing seeded sessions (which have no `account_id`) will become invisible, breaking existing tests. This task updates the seed data AND adds the new cross-account isolation tests — all while pointing at a temp Claude config with a known UUID.
+**Depends on:** none
 
-- [ ] **Step 1: Add TMP_DIR and claude config setup to `before()`**
+- [x] **Step 1: Add TMP_DIR and claude config setup to `before()`** — The MCP server will filter by `account_id` after Task 9. That means the existing seeded sessions (which have no `account_id`) will become invisible, breaking existing tests. This task updates the seed data AND adds the new cross-account isolation tests — all while pointing at a temp Claude config with a known UUID.
 
 Add imports at the top:
 
@@ -902,10 +916,7 @@ mcpProc = spawn(process.execPath, ['--import', 'tsx/esm', MCP_PATH], {
   stdio: 'pipe',
 });
 ```
-
-- [ ] **Step 2: Add `account_id` to all existing session seeds in `before()`**
-
-In the `insertMany` call for sessions, add `account_id: TEST_ACCOUNT` to each document:
+- [x] **Step 2: Add `account_id` to all existing session seeds in `before()`** — In the `insertMany` call for sessions, add `account_id: TEST_ACCOUNT` to each document:
 
 ```ts
 await mongo.sessions.insertMany([
@@ -921,7 +932,7 @@ await mongo.sessions.insertMany([
 ]);
 ```
 
-- [ ] **Step 3: Add cross-account seed data in `before()`** (after the existing insertMany calls)
+- [x] **Step 3: Add cross-account seed data in `before()`** (after the existing insertMany calls)
 
 ```ts
 // Cross-account isolation test data
@@ -937,10 +948,7 @@ await mongo.transcriptLines.insertMany([
   { session_id: 'sess-acct-2', account_id: 'other-account', seq: 0, line: { type: 'human' }, created_at: now },
 ]);
 ```
-
-- [ ] **Step 4: Add cross-account isolation tests at end of file**
-
-Use IDs starting at 100 to avoid collisions with existing tests:
+- [x] **Step 3: Add cross-account isolation tests at end of file** — Use IDs starting at 100 to avoid collisions with existing tests:
 
 ```ts
 test('find_sessions does not return sessions from other accounts', async () => {
@@ -1000,52 +1008,46 @@ test('read_transcript returns "session not found" for foreign account session', 
   assert.equal((result.error as { message: string }).message, 'session not found');
 });
 ```
-
-- [ ] **Step 5: Add `after()` cleanup for TMP_DIR**
-
-In the existing `after()`:
+- [x] **Step 4: Add `after()` cleanup for TMP_DIR** — In the existing `after()`:
 
 ```ts
 rmSync(TMP_DIR, { recursive: true, force: true });
 ```
-
-- [ ] **Step 6: Run tests — confirm existing pass, new ones fail**
+- [x] **Step 5: Run tests — confirm existing pass, new ones fail** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/mcp.test.ts'
 ```
 
 Expected: existing tests continue to pass (seeds now have account_id), 5 new tests FAIL — MCP doesn't filter yet
-
-- [ ] **Step 7: Commit failing tests**
+- [x] **Step 6: Commit failing tests** —
 
 ```bash
 git add test/integration/mcp.test.ts
 git commit -m "test: add failing MCP cross-account isolation tests"
 ```
 
----
+## Phase 9: MCP — implementation
 
-## Task 9: MCP — implementation
+### 9.1: MCP — implementation
 
 **Files:**
 - Modify: `src/mcp.ts`
 
-- [ ] **Step 1: Add imports at the top of `src/mcp.ts`**
+**Depends on:** none
+
+- [x] **Step 1: Add imports at the top of `src/mcp.ts`** —
 
 ```ts
 import { readAccountId } from './account';
 ```
 
-- [ ] **Step 2: Read account_id at module level** (after `const config = loadConfig()`)
+- [x] **Step 2: Read account_id at module level** (after `const config = loadConfig()`)
 
 ```ts
 const account_id = readAccountId(config.claudeAppConfigPath);
 ```
-
-- [ ] **Step 3: Update `findSessions`**
-
-Change:
+- [x] **Step 2: Update `findSessions`** — Change:
 
 ```ts
 const filter: Record<string, unknown> = {};
@@ -1056,10 +1058,7 @@ to:
 ```ts
 const filter: Record<string, unknown> = { account_id };
 ```
-
-- [ ] **Step 4: Update `getSessionContext`**
-
-Change the session lookup:
+- [x] **Step 3: Update `getSessionContext`** — Change the session lookup:
 
 ```ts
 const session = await mongo.sessions.findOne({ session_id }, { projection: { _id: 0 } });
@@ -1090,10 +1089,7 @@ Also update `countDocuments`:
 ```ts
 const total = await mongo.transcriptLines.countDocuments({ session_id, account_id });
 ```
-
-- [ ] **Step 5: Update `searchCommands`**
-
-Add the ownership check at the top of the `session_id` fast-path:
+- [x] **Step 4: Update `searchCommands`** — Add the ownership check at the top of the `session_id` fast-path:
 
 ```ts
 if (session_id) {
@@ -1118,10 +1114,7 @@ After the `const filter: Record<string, unknown> = { ... }` line, add:
 ```ts
 filter.account_id = account_id;
 ```
-
-- [ ] **Step 6: Update `readTranscript`**
-
-Change the session lookup:
+- [x] **Step 5: Update `readTranscript`** — Change the session lookup:
 
 ```ts
 const session = await mongo.sessions.findOne({ session_id });
@@ -1144,16 +1137,14 @@ Also update `countDocuments`:
 ```ts
 const total = await mongo.transcriptLines.countDocuments({ session_id, account_id });
 ```
-
-- [ ] **Step 7: Run MCP tests — expect all pass**
+- [x] **Step 6: Run MCP tests — expect all pass** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/integration/mcp.test.ts'
 ```
 
 Expected: all tests passing
-
-- [ ] **Step 8: Run all tests**
+- [x] **Step 7: Run all tests** —
 
 ```bash
 CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/*.test.ts'
@@ -1161,30 +1152,14 @@ CLUED_MONGO_URL=mongodb://localhost:27017 node --import tsx/esm --test 'test/int
 ```
 
 Expected: all passing
-
-- [ ] **Step 9: Commit**
+- [x] **Step 8: Commit** —
 
 ```bash
 git add src/mcp.ts
 git commit -m "feat: scope all MCP queries to account_id"
 ```
 
----
+## Acceptance Criteria
 
-## Final check
-
-- [ ] **Run full type check**
-
-```bash
-pnpm run typecheck
-```
-
-Expected: no errors
-
-- [ ] **Run linter**
-
-```bash
-pnpm run lint
-```
-
-Expected: no errors
+- [x] Run full type check: `pnpm run typecheck` — Expected: no errors
+- [x] Run linter: `pnpm run lint` — Expected: no errors
