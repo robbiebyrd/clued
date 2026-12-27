@@ -476,7 +476,7 @@ func TestExportOfClaudeCodeAsksForNoOriginals(t *testing.T) {
 	s := aCodexSession(t)
 	must(t, st.UpsertSession(ctx, s))
 	must(t, st.UpsertTranscriptLines(ctx, linesOf(t, s, "{}")))
-	if _, err := export.Load(ctx, noOriginals{st}, account, s.SessionID); err == nil {
+	if _, err := load(t, noOriginals{st}, account, s.SessionID); err == nil {
 		t.Error("the error of the originals of a Codex session is not reported")
 	}
 }

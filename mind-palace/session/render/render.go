@@ -77,7 +77,57 @@ const resultChars = 2000
 
 // Build reads the input into the model.
 func Build(in Input) Model {
-	s := in.Session
+	var b Builder
+	for _, doc := range in.Lines {
+		b.Add(doc)
+	}
+	return b.Model(in.Session, in.Usage)
+}
+
+// Builder makes the model of a session whose lines come one after the other. It
+// keeps of a line only what the document shows.
+type Builder struct{ lines []shownLine }
+
+// shownLine is what one line adds to the document.
+type shownLine struct {
+	role      string
+	at        string
+	entries   []Entry
+	unsettled []unsettled
+	failed    []string // the calls that it says failed, without their output
+	redacted  bool
+}
+
+// unsettled is a result that its own line does not call failed. Another line
+// can.
+type unsettled struct {
+	entry int
+	call  string
+	body  string // what the result says if it failed
+}
+
+// Add takes the next line, in seq order.
+func (b *Builder) Add(doc session.Doc) {
+	r := agentline.OfDoc(doc)
+	var l shownLine
+	_, l.redacted = doc["redacted"]
+	for _, e := range r.Events {
+		if a := e.Action; a != nil && a.Output == nil && a.Errored && a.NativeID() != "" {
+			l.failed = append(l.failed, a.NativeID())
+		}
+	}
+	l.role, l.entries, l.unsettled = entriesOf(r)
+	if len(l.entries) > 0 {
+		l.at = when(r.Timestamp)
+	}
+	b.lines = append(b.lines, l)
+}
+
+// Truncate drops all lines but the first n.
+func (b *Builder) Truncate(n int) { b.lines = b.lines[:n] }
+
+// Model is the document of the session record s with the lines added so far.
+func (b *Builder) Model(s session.Doc, u *Usage) Model {
 	m := Model{Title: str(s, "project_path")}
 	if m.Title == "" {
 		m.Title = str(s, "session_id")
@@ -92,31 +142,31 @@ func Build(in Input) Model {
 	fact("Branch", str(s, "git_branch"))
 	fact("Started", when(s["started_at"]))
 	fact("Last seen", when(s["last_seen"]))
-	if u := in.Usage; u != nil && u.Messages > 0 {
+	if u != nil && u.Messages > 0 {
 		usage := fmt.Sprintf("%d messages, %d input, %d cache and %d output tokens", u.Messages, u.InputTokens, u.CacheTokens, u.OutputTokens)
 		if u.CostUSD != nil {
 			usage += fmt.Sprintf(", about $%.2f", *u.CostUSD)
 		}
 		fact("Usage", usage)
 	}
-	records := make([]record.Record, len(in.Lines))
-	failed := map[string]bool{} // the calls a line without their output says failed
-	for i, doc := range in.Lines {
-		records[i] = agentline.OfDoc(doc)
-		for _, e := range records[i].Events {
-			if a := e.Action; a != nil && a.Output == nil && a.Errored && a.NativeID() != "" {
-				failed[a.NativeID()] = true
-			}
+	failed := map[string]bool{}
+	for _, l := range b.lines {
+		for _, call := range l.failed {
+			failed[call] = true
 		}
 	}
-	for i, doc := range in.Lines {
-		if _, ok := doc["redacted"]; ok {
-			m.Redacted = true
-		}
-		role, entries := entriesOf(records[i], failed)
-		if len(entries) == 0 {
+	for _, l := range b.lines {
+		m.Redacted = m.Redacted || l.redacted
+		if len(l.entries) == 0 {
 			continue
 		}
+		entries := slices.Clone(l.entries)
+		for _, u := range l.unsettled {
+			if failed[u.call] {
+				entries[u.entry].Error, entries[u.entry].Body = true, u.body
+			}
+		}
+		role := l.role
 		// A user line made only of tool results belongs to the assistant's
 		// turn that called the tools.
 		if role == record.SourceUser && allResults(entries) && len(m.Turns) > 0 && m.Turns[len(m.Turns)-1].Role == record.RoleAssistant {
@@ -126,7 +176,7 @@ func Build(in Input) Model {
 			m.Turns[n-1].Entries = append(m.Turns[n-1].Entries, entries...)
 			continue
 		}
-		m.Turns = append(m.Turns, Turn{Role: role, Time: when(records[i].Timestamp), Entries: entries})
+		m.Turns = append(m.Turns, Turn{Role: role, Time: l.at, Entries: entries})
 	}
 	return m
 }
@@ -141,16 +191,16 @@ func allResults(entries []Entry) bool {
 }
 
 // entriesOf reads what one line shows and whose turn it is: no entries when
-// the line is no part of the conversation. failed are the calls another line
-// says failed.
-func entriesOf(r record.Record, failed map[string]bool) (role string, entries []Entry) {
+// the line is no part of the conversation. open are the results that another line
+// can still call failed.
+func entriesOf(r record.Record) (role string, entries []Entry, open []unsettled) {
 	claudeCode := r.Agent == session.AgentClaudeCode
 	role = record.RoleAssistant // who calls the tools
 	if claudeCode {
 		// The type of the line, which is also the role of a message that
 		// names none.
 		if role, _, _ = strings.Cut(r.Native, ":"); role != record.SourceUser && role != record.RoleAssistant {
-			return "", nil // a system record, or the copy of a request
+			return "", nil, nil // a system record, or the copy of a request
 		}
 	}
 	for _, e := range r.Events {
@@ -173,16 +223,22 @@ func entriesOf(r record.Record, failed map[string]bool) (role string, entries []
 				entries = append(entries, callEntry(a, claudeCode))
 			}
 			if a.Output != nil {
-				entry := Entry{Kind: Result, Body: strings.TrimRight(a.OutputText(), "\n"), Error: a.Errored || a.Error != nil || failed[a.NativeID()]}
-				if entry.Error && entry.Body == "" && !claudeCode {
-					entry.Body = failureOf(a)
+				entry := Entry{Kind: Result, Body: strings.TrimRight(a.OutputText(), "\n"), Error: a.Errored || a.Error != nil}
+				ifFailed := entry.Body
+				if ifFailed == "" && !claudeCode {
+					ifFailed = failureOf(a)
 				}
-				entry.Body = clip(entry.Body, resultChars)
+				entry.Body, ifFailed = clip(entry.Body, resultChars), clip(ifFailed, resultChars)
+				if entry.Error {
+					entry.Body = ifFailed
+				} else if id := a.NativeID(); id != "" {
+					open = append(open, unsettled{len(entries), id, ifFailed})
+				}
 				entries = append(entries, entry)
 			}
 		}
 	}
-	return role, entries
+	return role, entries, open
 }
 
 // stoppedExit is the exit code Codex gives a command that had none of its own.

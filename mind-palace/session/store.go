@@ -127,6 +127,44 @@ const (
 	MaxOriginalBytes = 4 << 20
 )
 
+// MaxPartDocs and MaxPartBytes end one part of EachPart: the documents it holds
+// and about how many bytes they have together. A longer document stands alone.
+const (
+	MaxPartDocs  = 500
+	MaxPartBytes = 4 << 20
+)
+
+// Parts collects documents into the parts that EachPart gives.
+type Parts struct {
+	fn       func(at int, docs []Doc) error
+	at, size int
+	docs     []Doc
+}
+
+// NewParts gives its parts to fn, the first one at place 0.
+func NewParts(fn func(at int, docs []Doc) error) *Parts { return &Parts{fn: fn} }
+
+// Add takes the next document, which has about size bytes.
+func (p *Parts) Add(d Doc, size int) error {
+	if len(p.docs) == MaxPartDocs || len(p.docs) > 0 && p.size+size > MaxPartBytes {
+		if err := p.Flush(); err != nil {
+			return err
+		}
+	}
+	p.docs, p.size = append(p.docs, d), p.size+size
+	return nil
+}
+
+// Flush gives the documents that are left.
+func (p *Parts) Flush() error {
+	if len(p.docs) == 0 {
+		return nil
+	}
+	docs, at := p.docs, p.at
+	p.docs, p.size, p.at = nil, 0, at+len(docs)
+	return p.fn(at, docs)
+}
+
 // Lines is the most lines an answer to q names.
 func (q OriginalQuery) Lines() int {
 	if q.Limit <= 0 {
@@ -794,6 +832,16 @@ type Store interface {
 	// are the lists to join, none for all; a list that is not asked for is not
 	// read and has no key.
 	FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (Doc, error)
+	// EachPart calls fn with the documents of one list (of FullLists) of the
+	// session, part by part and in the order of the list, so that the reader
+	// need not hold a long list. They are the documents FullSession joins, but a blob has
+	// its content. at is the place in the list of the part's first document. It
+	// is how many documents were given before, or less when a remote store finds
+	// that lines came in or went away among those: the reader then drops what it
+	// has from at on (ListTranscript only). fn may keep and change the
+	// documents, and its error ends the read. The session itself is not looked
+	// up: one that the account does not have has no parts.
+	EachPart(ctx context.Context, accountID, sessionID, list string, fn func(at int, docs []Doc) error) error
 	// HookEvents is one page of the hook events FullSession joins, the same
 	// documents in the same order. It ends at the limit or before the event
 	// that would take it over MaxHookEventBytes, but has at least one event

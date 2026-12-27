@@ -50,6 +50,16 @@ func seed(t *testing.T, st session.Store, id, project string) {
 		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "ls"}}}))
 }
 
+// load is what a raw zip holds of a session, as import reads it.
+func load(t *testing.T, st session.Store, account, id string) (b export.Bundle, err error) {
+	t.Helper()
+	res, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{id}, Format: export.Zip, Raw: true, Out: filepath.Join(t.TempDir(), "out.zip")})
+	if err == nil {
+		must(t, json.Unmarshal([]byte(unzipped(t, res.Path)["session.json"]), &b))
+	}
+	return b, err
+}
+
 func lines(t *testing.T, st session.Store, id string) []any {
 	t.Helper()
 	docs, err := st.TranscriptLines(ctx, session.LineQuery{AccountID: account, SessionID: id})
@@ -194,7 +204,7 @@ func TestAnExportHoldsOnlyTheCurrentAccountsPart(t *testing.T) {
 			must(t, st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: id, Content: "x", Encoding: "utf8", AccountID: id}))
 			must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": id, "hook_event_name": id, "created_at": time.Now()}))
 		}
-		b, err := export.Load(ctx, st, account, "s1")
+		b, err := load(t, st, account, "s1")
 		must(t, err)
 		if len(b.TranscriptLines) != 1 || len(b.SubagentLines) != 1 || len(b.Blobs) != 1 || len(b.HookEvents) != 1 {
 			t.Fatalf("bundle holds %d lines, %d subagent lines, %d blobs, %d hook events, want 1 of each",
@@ -203,8 +213,8 @@ func TestAnExportHoldsOnlyTheCurrentAccountsPart(t *testing.T) {
 		if b.SubagentLines[0]["subagent_id"] != "agent-"+account || b.Blobs[0]["name"] != account || b.HookEvents[0]["hook_event_name"] != account {
 			t.Errorf("the bundle holds another account's part: %v", b)
 		}
-		if _, err := export.Load(ctx, st, "unknown", "s1"); !errors.Is(err, session.ErrNotFound) {
-			t.Errorf("Load for the earlier account: err = %v, want ErrNotFound", err)
+		if _, err := load(t, st, "unknown", "s1"); !errors.Is(err, session.ErrNotFound) {
+			t.Errorf("an export for the earlier account: err = %v, want ErrNotFound", err)
 		}
 	})
 }

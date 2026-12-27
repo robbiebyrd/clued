@@ -1152,21 +1152,11 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, li
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []struct {
-		collection string
-		sort       bson.D
-		stripped   []string
-	}{
-		{transcriptLines, key("seq", 1), append([]string{"host"}, hiddenLineFields...)},
-		{subagentLines, key("subagent_id", 1, "seq", 1), append([]string{"host"}, hiddenLineFields...)},
-		{blobs, key("blob_type", 1, "name", 1), []string{"content"}},
-		{hookEvents, key("created_at", 1), nil},
-	} {
+	for _, part := range fullParts {
 		if len(lists) > 0 && !slices.Contains(lists, part.collection) {
 			continue
 		}
-		projection := leaveOut(key("_id", 0, "session_id", 0, "account_id", 0), part.stripped)
-		docs, err := s.find(ctx, part.collection, key("account_id", accountID, "session_id", sessionID), projection, part.sort, 0, 0)
+		docs, err := s.find(ctx, part.collection, key("account_id", accountID, "session_id", sessionID), leaveOut(joined(), part.stripped), part.sort, 0, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -1177,6 +1167,55 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, li
 		full[part.collection] = list
 	}
 	return full, nil
+}
+
+// fullParts are the lists of a full session: the order of each and what is left
+// out of its documents, beside what the session has (joined).
+var fullParts = []struct {
+	collection string
+	sort       bson.D
+	stripped   []string
+}{
+	{transcriptLines, key("seq", 1), append([]string{"host"}, hiddenLineFields...)},
+	{subagentLines, key("subagent_id", 1, "seq", 1), append([]string{"host"}, hiddenLineFields...)},
+	{blobs, key("blob_type", 1, "name", 1), []string{"content"}},
+	{hookEvents, key("created_at", 1), nil},
+}
+
+// joined leaves out of a document in a list what the session itself has.
+func joined() bson.D { return key("_id", 0, "session_id", 0, "account_id", 0) }
+
+// EachPart reads one cursor, document by document.
+func (s *Store) EachPart(ctx context.Context, accountID, sessionID, list string, fn func(at int, docs []session.Doc) error) error {
+	for _, part := range fullParts {
+		if part.collection != list {
+			continue
+		}
+		projection := key("_id", 0) // Blobs gives a blob as it is stored
+		if list != blobs {
+			projection = leaveOut(joined(), part.stripped)
+		}
+		cur, err := s.coll(list).Find(ctx, key("account_id", accountID, "session_id", sessionID), options.Find().SetProjection(projection).SetSort(part.sort))
+		if err != nil {
+			return err
+		}
+		defer cur.Close(ctx)
+		parts := session.NewParts(fn)
+		for cur.Next(ctx) {
+			var raw bson.D
+			if err := cur.Decode(&raw); err != nil {
+				return err
+			}
+			if err := parts.Add(normalizeDoc(raw), len(cur.Current)); err != nil {
+				return err
+			}
+		}
+		if err := cur.Err(); err != nil {
+			return err
+		}
+		return parts.Flush()
+	}
+	return fmt.Errorf("%q is no list of a session", list)
 }
 
 // eventPlace is a place in the hook events of a session by created_at, whose

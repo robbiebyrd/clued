@@ -263,6 +263,12 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 // they never replace Authorization, User-Agent, Accept or Content-Type.
 // A 412 wraps ErrPrecondition.
 func (c *Client) DoHeader(ctx context.Context, method, path string, header http.Header, in, out any) error {
+	return c.do(ctx, method, path, header, in, out, nil)
+}
+
+// do is DoHeader; with read, the body of a 2xx answer goes to read as it
+// arrives, and out is not used.
+func (c *Client) do(ctx context.Context, method, path string, header http.Header, in, out any, read func(io.Reader) error) error {
 	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -275,14 +281,14 @@ func (c *Client) DoHeader(ctx context.Context, method, path string, header http.
 	if err != nil {
 		return err
 	}
-	err = c.send(ctx, method, path, header, payload, out, token)
+	err = c.send(ctx, method, path, header, payload, out, read, token)
 	if c.key != "" && errors.Is(err, ErrUnauthorized) {
 		token, rerr := c.renew(ctx, token)
 		if rerr != nil {
 			// The exchange says why (a revoked key, no exchange at all).
 			return rerr
 		}
-		err = c.send(ctx, method, path, header, payload, out, token)
+		err = c.send(ctx, method, path, header, payload, out, read, token)
 	}
 	return err
 }
@@ -316,13 +322,13 @@ func (c *Client) Send(ctx context.Context, method, path string, header http.Head
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.roundTrip(ctx, method, path, header, contentType, body, token)
+	resp, err := c.roundTrip(ctx, method, path, header, contentType, body, nil, token)
 	if err == nil && c.key != "" && resp.Status == http.StatusUnauthorized {
 		token, rerr := c.renew(ctx, token)
 		if rerr != nil {
 			return nil, rerr
 		}
-		resp, err = c.roundTrip(ctx, method, path, header, contentType, body, token)
+		resp, err = c.roundTrip(ctx, method, path, header, contentType, body, nil, token)
 	}
 	return resp, err
 }
@@ -336,8 +342,10 @@ func WithTimeout(ctx context.Context, d time.Duration) context.Context {
 }
 
 // roundTrip performs one request with token as the bearer ("" sends none)
-// and reads the response; payload is sent with contentType when not nil.
-func (c *Client) roundTrip(ctx context.Context, method, path string, header http.Header, contentType string, payload []byte, token string) (*Response, error) {
+// and reads the response; payload is sent with contentType when not nil. The
+// body of a 2xx answer goes to read when that is not nil: the Response then has
+// only the status, and the time limit covers what read does.
+func (c *Client) roundTrip(ctx context.Context, method, path string, header http.Header, contentType string, payload []byte, read func(io.Reader) error, token string) (*Response, error) {
 	var body io.Reader
 	if payload != nil {
 		body = bytes.NewReader(payload)
@@ -375,9 +383,25 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, header http
 		return nil, fmt.Errorf("remote: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+	unread := func(err error) error {
+		// The end of the time can show as a closed connection.
+		if ended := ctx.Err(); ended != nil && !errors.Is(err, ended) {
+			err = fmt.Errorf("%w: %w", ended, err)
+		}
+		return fmt.Errorf("remote: %s %s: reading response: %w", method, path, &url.Error{Op: method, URL: req.URL.String(), Err: err})
+	}
+	if read != nil && succeeded(resp.StatusCode) {
+		content := &answerBody{Reader: resp.Body}
+		if err := read(content); content.err != nil {
+			return nil, unread(content.err)
+		} else if err != nil {
+			return nil, err
+		}
+		return &Response{Status: resp.StatusCode}, nil
+	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("remote: %s %s: reading response: %w", method, path, &url.Error{Op: method, URL: req.URL.String(), Err: err})
+		return nil, unread(err)
 	}
 
 	out := &Response{Status: resp.StatusCode}
@@ -397,11 +421,30 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, header http
 	return out, nil
 }
 
+// answerBody is the body of an answer. It keeps the failure to read it.
+type answerBody struct {
+	io.Reader
+	err error
+}
+
+func (b *answerBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		b.err = err
+	}
+	return n, err
+}
+
+func succeeded(status int) bool { return status >= 200 && status <= 299 }
+
 // send performs one request with token as the bearer ("" sends none).
-func (c *Client) send(ctx context.Context, method, path string, header http.Header, payload []byte, out any, token string) error {
-	resp, err := c.roundTrip(ctx, method, path, header, "application/json", payload, token)
+func (c *Client) send(ctx context.Context, method, path string, header http.Header, payload []byte, out any, read func(io.Reader) error, token string) error {
+	resp, err := c.roundTrip(ctx, method, path, header, "application/json", payload, read, token)
 	if err != nil {
 		return err
+	}
+	if read != nil && succeeded(resp.Status) {
+		return nil
 	}
 	hasEnvelope, message := resp.Envelope, resp.Message
 
@@ -433,7 +476,7 @@ func (c *Client) send(ctx context.Context, method, path string, header http.Head
 		}
 		return e
 	}
-	if resp.Status < 200 || resp.Status > 299 || (!hasEnvelope && resp.Status != http.StatusNoContent) {
+	if !succeeded(resp.Status) || (!hasEnvelope && resp.Status != http.StatusNoContent) {
 		msg := message
 		if msg == "" {
 			msg = http.StatusText(resp.Status)

@@ -177,7 +177,7 @@ func TestExportEndsWhenAPageDoesNotMoveOn(t *testing.T) {
 			lines := linesOf(t, s, "{ \"a\":1 }\n{ \"a\":2 }")
 			lines[1].Seq = c.last
 			must(t, st.UpsertTranscriptLines(ctx, lines))
-			b, err := export.Load(ctx, &fewReads{Store: st, left: 5, ignoreFrom: c.ignoreFrom}, account, name)
+			b, err := load(t, &fewReads{Store: st, left: 5, ignoreFrom: c.ignoreFrom}, account, name)
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				continue

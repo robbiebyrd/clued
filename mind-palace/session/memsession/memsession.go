@@ -1538,27 +1538,52 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string, list
 	if base == nil {
 		return nil, session.ErrNotFound
 	}
-	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) }
-
 	full := without(base, "_id")
-	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
 	for _, list := range lists {
-		switch list {
-		case session.ListTranscript:
-			lines := s.filter(transcriptLines, forSession)
-			sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
-			full[list] = copies(lines, stripped...)
-		case session.ListSubagents:
-			agents := s.filter(subagentLines, forSession)
-			sortSubagentLines(agents)
-			full[list] = copies(agents, stripped...)
-		case session.ListBlobs:
-			full[list] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
-		case session.ListHookEvents:
-			full[list] = copies(s.eventsOf(accountID, sessionID), "_id", "session_id", "account_id")
+		if docs, err := s.joined(accountID, sessionID, list); err == nil {
+			full[list] = docs
 		}
 	}
 	return full, nil
+}
+
+// EachPart gives the list as one part.
+func (s *Store) EachPart(ctx context.Context, accountID, sessionID, list string, fn func(at int, docs []session.Doc) error) error {
+	docs, err := s.listOf(ctx, accountID, sessionID, list)
+	if err != nil || len(docs) == 0 {
+		return err
+	}
+	return fn(0, docs)
+}
+
+func (s *Store) listOf(ctx context.Context, accountID, sessionID, list string) ([]session.Doc, error) {
+	if list == session.ListBlobs {
+		return s.Blobs(ctx, accountID, sessionID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.joined(accountID, sessionID, list)
+}
+
+// joined is one list of a full session. The caller holds the lock.
+func (s *Store) joined(accountID, sessionID, list string) ([]session.Doc, error) {
+	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) }
+	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
+	switch list {
+	case session.ListTranscript:
+		lines := s.filter(transcriptLines, forSession)
+		sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
+		return copies(lines, stripped...), nil
+	case session.ListSubagents:
+		agents := s.filter(subagentLines, forSession)
+		sortSubagentLines(agents)
+		return copies(agents, stripped...), nil
+	case session.ListBlobs:
+		return copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content"), nil
+	case session.ListHookEvents:
+		return copies(s.eventsOf(accountID, sessionID), "_id", "session_id", "account_id"), nil
+	}
+	return nil, fmt.Errorf("%q is no list of a session", list)
 }
 
 // eventsOf are the account's hook events of the session by created_at, those

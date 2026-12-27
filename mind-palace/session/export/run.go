@@ -1,10 +1,10 @@
 package export
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -81,34 +81,6 @@ func Run(ctx context.Context, store session.Store, accountID string, o Options) 
 	if !o.Raw {
 		r, _ = redact.New(o.RedactPatterns)
 	}
-	svc := &query.Service{Store: store, AccountID: accountID, Prices: o.Prices}
-	var bundles []Bundle
-	models := map[string]render.Model{}
-	for _, id := range ids {
-		b, err := Load(ctx, store, accountID, id)
-		if err != nil {
-			return Result{}, err
-		}
-		if r != nil {
-			b = b.Redact(r)
-		}
-		bundles = append(bundles, b)
-		models[id] = b.Model(usageOf(ctx, svc, id))
-	}
-	var body bytes.Buffer
-	switch o.Format {
-	case Markdown:
-		body.Write(render.Markdown(models[ids[0]]))
-	case HTML:
-		body.Write(render.HTML(models[ids[0]]))
-	case JSONL:
-		err = bundles[0].WriteJSONL(&body)
-	case Zip:
-		err = WriteZip(&body, bundles, models)
-	}
-	if err != nil {
-		return Result{}, err
-	}
 	out := o.Out
 	if out == "" {
 		out = ids[0] + "." + o.Format
@@ -116,20 +88,50 @@ func Run(ctx context.Context, store session.Store, accountID string, o Options) 
 			out = "clued-sessions-" + time.Now().UTC().Format(time.DateOnly) + ".zip"
 		}
 	}
-	if err := writeFile(out, body.Bytes(), o.Force); err != nil {
+	if _, err := os.Lstat(out); err == nil && !o.Force { // known before the sessions are read
+		return Result{}, existsError(out)
+	}
+	svc := &query.Service{Store: store, AccountID: accountID, Prices: o.Prices}
+	e := &exporter{store: store, accountID: accountID, r: r, dir: folderOf(out),
+		usage: func(ctx context.Context, id string) *render.Usage { return usageOf(ctx, svc, id) }}
+	// The file is written whole or not at all, so it is made beside its place
+	// first.
+	body, err := tempFile(e.dir)
+	if err != nil {
+		return Result{}, err
+	}
+	defer drop(body)
+	if err := e.write(ctx, body, o.Format, ids); err != nil {
+		return Result{}, err
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return Result{}, err
+	}
+	if err := writeFile(out, body, o.Force); err != nil {
 		return Result{}, err
 	}
 	abs, _ := filepath.Abs(out)
-	res := Result{Path: abs, Format: o.Format, Sessions: ids, Redacted: !o.Raw}
-	for _, b := range bundles {
-		if o.Format == JSONL || o.Format == Zip {
-			res.LinesWithoutOriginal += withoutOriginal(b.TranscriptLines)
-		}
-		if o.Format == Zip {
-			res.LinesWithoutOriginal += withoutOriginal(b.SubagentLines)
-		}
+	return Result{Path: abs, Format: o.Format, Sessions: ids, Redacted: !o.Raw, LinesWithoutOriginal: e.withoutOriginal}, nil
+}
+
+// write writes the sessions, one unless format is Zip, to w.
+func (e *exporter) write(ctx context.Context, w io.Writer, format string, ids []string) error {
+	switch format {
+	case JSONL:
+		return e.jsonl(ctx, w, ids[0])
+	case Zip:
+		return e.zip(ctx, w, ids)
 	}
-	return res, nil
+	m, err := e.document(ctx, ids[0])
+	if err != nil {
+		return err
+	}
+	text := render.Markdown
+	if format == HTML {
+		text = render.HTML
+	}
+	_, err = w.Write(text(m))
+	return err
 }
 
 func selectSessions(ctx context.Context, store session.Store, accountID string, o Options) ([]string, error) {
@@ -169,21 +171,34 @@ func usageOf(ctx context.Context, svc *query.Service, id string) *render.Usage {
 		CacheTokens: t.CacheCreationInputTokens + t.CacheReadInputTokens, CostUSD: t.CostUSD}
 }
 
-// writeFile writes data to path with mode 0600 (an export holds a whole
+// folderOf is where the temporary files of an export to path go: beside it, but
+// not beside a device such as /dev/stdout.
+func folderOf(path string) string {
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return os.TempDir()
+	}
+	return filepath.Dir(path)
+}
+
+func existsError(path string) error {
+	return fmt.Errorf("%s exists; choose another --out or pass --force", path)
+}
+
+// writeFile writes content to path with mode 0600 (an export holds a whole
 // conversation), refusing to replace a file unless force.
-func writeFile(path string, data []byte, force bool) error {
+func writeFile(path string, content io.Reader, force bool) error {
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
 	f, err := os.OpenFile(path, flags, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%s exists; choose another --out or pass --force", path)
+		return existsError(path)
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := io.Copy(f, content); err != nil {
 		f.Close()
 		return err
 	}

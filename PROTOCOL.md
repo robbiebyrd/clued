@@ -3157,8 +3157,11 @@ and the trace sent at the end of a session read a session in requests that do
 not grow with it: `GET /sessions/{id}`, `/transcript-lines/query` in pages of
 500 lines, `/subagents` and one `/subagent-lines/query` for each subagent, and
 `/hook-events/query` page by page. A trace asks for no subagent lines and no
-blobs; `session full` gets the blobs' names with `/full?lists=blobs`, and an
-export their content with `/blobs/query`. Each page of lines starts with the
+blobs; `session full` gets the blobs' names with `/full?lists=blobs`, and a
+zip export their content with `/blobs/query`. An export as `md`, `html` or
+`jsonl` asks only for the session and its transcript lines. An export writes
+what it reads part by part, and decodes an answer without parts as it arrives,
+so it holds no list in memory. Each page of lines starts with the
 last line of the one before. When it does not, lines came in or went away
 further up, and the client drops the last lines it has, more each time, and
 reads them again, until a page starts with the last line it kept. So no line is
@@ -3175,9 +3178,10 @@ quickly grow again to 500. Before it asks for a single one, the client asks for
 `GET /sessions/{id}`, and gives up when that does not come in time either: a
 server that has stopped answering by then costs at most three time limits. The
 lines of one subagent, the blobs of a session, `/full` and a page of a single
-line or event have no parts: such a request may take 5 minutes. `/full` with
-all lists is asked for only when the hook events are wanted from a server
-without `/hook-events/query`, which gives them in no other way.
+line or event have no parts: such a request may take 5 minutes, which in an
+export includes writing what it brings. `/full` for the hook events is asked
+for only of a server without `/hook-events/query`, which gives them in no other
+way.
 `get_full_session` asks for the lines and events of its page, 50 at a time, the
 subagents up to its page (`/full?lists=subagent_lines` when one has an id that
 is not a single path element), and the blobs' names (`/full?lists=blobs`; a
@@ -4913,9 +4917,14 @@ Claude Code that the JSONL or the zip holds only as the decoded `line`,
 masked as the rest, because they have no `original`, or one that is not UTF-8
 or does not decode to the line. `md` and `html` hold no line as it was written
 and count none. A Codex session on a server without the capability
-`transcriptLines` (section 7.3) is not exported: the error says that the
-server is too old. A `session.json` above 4 GiB, the most that
-`session import` reads, is an error that names the session, and no zip is
+`transcriptLines` (section 7.3) is not exported as `jsonl` or `zip`: the error
+says that the server is too old. An export needs memory for the text that `md`
+shows, not for the session: until it is whole it is in temporary files without
+a name in the folder of `--out` (Windows shows them there as
+`.clued-export-*`), which take about the size of the session uncompressed. An
+export that fails while it reads the session writes no file and leaves the one
+it was to replace. A session that is forgotten meanwhile is an error. A
+`session.json` above 4 GiB, the most that `session import` reads, is an error that names the session, and no zip is
 written.
 `session import` reads
 a JSONL transcript of Claude Code (the session id from the file name or the lines'
@@ -4927,7 +4936,9 @@ apply). A zip keeps the session's `agent` and `rollout_files` and each line's
 says how capture goes on after that); a JSONL names no agent and is read as Claude
 Code's, so import a Codex session from a zip. A JSONL with a Codex
 `session_meta` line, or of a session stored for another agent than Claude
-Code, is an error, and nothing is written. A `session.json` that is
+Code, is an error, and nothing is written. A `session.json` is read to its end
+once to check it, and then again for each of its lists, transcript lines first;
+no list is held in memory. One that is
 above 4 GiB, is not JSON of the format `clued-session/1` or has a line whose
 `seq` is not a whole number from 0 to 2147483647 is not imported, and nothing
 of it is written; the other sessions of the zip are (see `failed` below).

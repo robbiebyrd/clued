@@ -106,7 +106,7 @@ func inOneAnswer(t *testing.T, st session.Store, id string) string {
 			}
 		}
 	}
-	return genericJSON(t, want)
+	return genericJSON(t, session.JSONTimes(want))
 }
 
 func genericJSON(t *testing.T, v any) string {
@@ -139,7 +139,7 @@ func TestABundleReadInPartsIsTheSame(t *testing.T) {
 			for _, old := range []bool{false, true} {
 				srv := remotetest.New(t, st, account)
 				srv.Old = old
-				b, err := export.Load(ctx, srv.Store(0), account, c.name)
+				b, err := load(t, srv.Store(0), account, c.name)
 				must(t, err)
 				if got := genericJSON(t, b); got != want {
 					t.Errorf("%s, a server from before the parts %v: the bundle differs%s", c.name, old, firstDifference(got, want))
@@ -149,7 +149,7 @@ func TestABundleReadInPartsIsTheSame(t *testing.T) {
 					t.Errorf("%s, a server from before the parts %v: %d requests for the whole session", c.name, old, full)
 				}
 			}
-			b, err := export.Load(ctx, st, account, c.name)
+			b, err := load(t, st, account, c.name)
 			must(t, err)
 			if got := genericJSON(t, b); got != want {
 				t.Errorf("%s, a local store: the bundle differs%s", c.name, firstDifference(got, want))
@@ -182,13 +182,13 @@ func TestALargeSessionOnASlowConnection(t *testing.T) {
 		must(t, st.UpsertTranscriptLines(ctx, lines))
 		srv := remotetest.New(t, st, account)
 		srv.BytesPerSecond = perSecond
-		b, err := export.Load(ctx, srv.Store(limit), account, "large")
+		b, err := load(t, srv.Store(limit), account, "large")
 		must(t, err)
 		if len(b.TranscriptLines) != n {
 			t.Errorf("the export has %d lines, want %d", len(b.TranscriptLines), n)
 		}
 		for i, l := range b.TranscriptLines {
-			if l["seq"] != i {
+			if l["seq"] != float64(i) {
 				t.Fatalf("line %d has seq %v", i, l["seq"])
 			}
 		}
@@ -223,7 +223,7 @@ func TestLinesThatArriveDuringAnExport(t *testing.T) {
 			must(t, st.UpsertTranscriptLines(ctx, more))
 			added += len(more)
 		}
-		b, err := export.Load(ctx, srv.Store(0), account, "live")
+		b, err := load(t, srv.Store(0), account, "live")
 		must(t, err)
 		if requests < 3 {
 			t.Fatalf("%d requests for lines: nothing arrived between them", requests)
