@@ -1,0 +1,303 @@
+# Reviewer CLIs without a terminal: what they really do
+
+Tried on 2026-12-27 on Linux x86_64 with **codex-cli 0.179.0** and **Claude
+Code 2.1.358**. Antigravity (`agy`) and Gemini CLI (`gemini`) were not
+installed, so nothing here describes them (see the end). The recordings are
+redacted: no account, machine path, host, key, session id or request id is
+left, ids are numbered placeholders, `<repo>` and `<scratch>` stand for
+folders, and the plan is cut to a marker. The check
+`grep -rn -i -E '<user>|<home folder>|<host>|<e-mail>|<key shapes>'` over this
+folder printed nothing.
+
+This is for whoever writes `planreview/codex.go` and `planreview/claude.go`.
+What was not seen is marked **not observed**.
+
+Every run had no terminal (`setsid`), the prompt on stdin from a file, and a
+600 s limit. "Good answer" runs reviewed the design 0043-r7l (a 23 KB prompt).
+Durations are single runs.
+
+## In short
+
+- Both CLIs answer without a terminal, use the login, and return the findings
+  format. Nothing hung, except that `claude` without network needs about
+  3 minutes to give up.
+- Leave `$schema` out of the findings schema: `claude` refuses the 2020-12 one.
+- Read `is_error`, not `subtype`, from `claude`: a failure also says
+  `"subtype": "success"`.
+- Neither CLI is kept from the unmasked plan file. Codex can read any file the
+  user can read; `claude --restricted` any file in the repository.
+
+## The schema that worked
+
+Accepted by both CLIs as it stands:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings", "questions"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["ready", "needs_changes", "rethink"]},
+    "summary": {"type": "string"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "section", "title", "problem", "evidence", "suggestion"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+          "section": {"type": "string"},
+          "title": {"type": "string"},
+          "problem": {"type": "string"},
+          "evidence": {"type": "string"},
+          "suggestion": {"type": "string"}
+        }
+      }
+    },
+    "questions": {"type": "array", "items": {"type": "string"}}
+  }
+}
+```
+
+| Construct | `codex --output-schema` | `claude --json-schema` |
+|---|---|---|
+| `$schema` 2020-12 | accepted (together with `$id` and `title`) | **refused**: `no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`, exit 1, before any request |
+| `$schema` draft-07 | not tried | accepted by the check at start (with `title`) |
+| `$id` | accepted | accepted by the check at start |
+| top-level `title` | accepted | accepted by the check at start (with draft-07) |
+| a property missing from `required` | **refused** by the API, HTTP 400 `invalid_json_schema` | not tried |
+| no `additionalProperties: false` | **refused** by the API, HTTP 400 `invalid_json_schema` | not tried |
+| `minLength`, `maxLength`, `pattern`, `maxItems` | accepted; whether they are enforced was not observed | not tried |
+| not JSON | exit 1, `Output schema file … is not valid JSON: …` | exit 1, `Error: --json-schema is not valid JSON: …` |
+
+"Accepted by the check at start" means that the run got as far as the login
+check; no model answered with that schema. `codex` takes a file, `claude` the
+schema's text as an argument.
+
+## Codex CLI 0.179.0
+
+### Recommended command
+
+```
+codex exec - --sandbox read-only --ephemeral --ignore-user-config
+  --disable hooks --disable apps --disable plugins --disable remote_plugin
+  -c approval_policy="never" --model <model> --json
+  --output-schema <file> -o <file>
+```
+
+Folder: the repository. Prompt: stdin.
+
+| Part | Why |
+|---|---|
+| `-` | The prompt comes from stdin |
+| `--sandbox read-only` | Commands can not write and have no network. They **can read outside the repository**: `codex sandbox` in this mode read a file in the home folder and listed `~/.codex` |
+| `--ephemeral` | No rollout file. The same failing run in a scratch `CODEX_HOME` left one rollout without the flag and none with it; the good runs added nothing under `~/.codex/sessions` |
+| `--ignore-user-config` | `config.toml` is not read: no user MCP servers, and no hook trust, so user hooks do not run. The login is still used |
+| `--disable hooks` | A second lock: with trust bypassed, hooks ran under `--ignore-user-config` and did not with this flag |
+| `--disable apps`, `plugins`, `remote_plugin` | Without them a run fetched the account's app tools and **updated an installed remote plugin** under `~/.codex/plugins/cache`. With them only `models_cache.json` changed. The three were tried together, not one by one |
+| `-c approval_policy="never"` | Removes the approval warning on stderr. `exec` rejects approval requests in any case. `-c` is called deprecated in `--help`, and works |
+| `--model` | `--json` never names the model, so the adapter has to know it. The default was `gpt-6.3-astra` |
+| `--json` | Token usage by kind, and errors as events. Without it stderr has one total only |
+| `-o` | The last message alone, so the answer need not be searched in the events |
+
+Set `CLUED_NO_CAPTURE=1`. Remove the variables listed under Claude Code
+(`CLAUDE_CODE_MESSAGING_TOKEN` among them is a secret that Codex's commands
+would inherit). `CODEX_SANDBOX_NETWORK_DISABLED` is the one variable
+`codex sandbox` adds to a child; whether it changes a nested `codex` was not
+observed.
+
+### Check, offline
+
+- Not installed: `codex` is not on `PATH`.
+- Signed in: `codex login status` exits 0 and prints `Logged in using ChatGPT`;
+  not signed in: exits 1, `Not logged in`. Both texts are on stderr. It worked
+  in a network namespace without network, in 0.1 s. It says that a login is
+  stored, not that the server still accepts it.
+- It ignores `CODEX_API_KEY`: with the variable set and no login it still says
+  `Not logged in`, although `exec` then uses the key. Which of the two wins
+  when both exist was not observed.
+
+### Output
+
+| What | With `--json` | Without |
+|---|---|---|
+| Answer | the `-o` file, no newline at the end; also `item.completed` with `item.type` `agent_message` and `phase` `final_answer`, its `text` a JSON string | the `-o` file; stdout is the same text plus a newline |
+| Other messages | `agent_message` with `phase` `commentary`: not the answer | stderr |
+| Usage | `turn.completed.usage`: `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` | stderr, last two lines: `tokens used` and a total such as `22,923` |
+| Model | nowhere | stderr header, `model: …` |
+
+### Scenarios
+
+| Scenario | Exit | Duration | Where it shows | Fixture (`codex/`) |
+|---|---|---|---|---|
+| Good answer, recommended command | 0 | 23.7 s; 78,386 tokens in (57,040 cached), 719 out | `-o` file, stdout; stderr empty | `good.jsonl`, `good.last.json` |
+| Good answer, the design's command (no `--json`, `--model` or `--disable`) | 0 | 35.2 s | stdout, `-o` file, log on stderr | `good-plain.stdout.json`, `good-plain.stderr.txt` |
+| No login (empty `CODEX_HOME`, no `--json`) | 1 | 0.5 s | stderr: ``Error: Not logged in. Run `codex login` or set CODEX_API_KEY.``; stdout empty. The warning before it comes from the scratch folder being under `/tmp` | `no-login.stderr.txt` |
+| Rejected key (`CODEX_API_KEY` invalid, no `--json`) | 1 | 15 s, after its own retries | stderr: `unexpected status 401 Unauthorized` | `invalid-key.stderr.txt` |
+| Unknown model | 1 | 1.4 s | stdout: events `error` and `turn.failed`, `The '…' model is not supported when using Codex with a ChatGPT account.` | `unknown-model.jsonl` |
+| Schema refused | 1 | 1.6 s | stdout: `turn.failed`, whose `message` is itself a JSON string with `code` `invalid_json_schema` | `schema-refused.jsonl` |
+| Not a git repository | 1 | 0.2 s | stderr; `--skip-git-repo-check` is the flag it names, not tried | `not-a-repository.stderr.txt` |
+| Ended by SIGTERM (offline) | killed by the signal (143 in a shell) | | stdout empty | none |
+| Refusal by the model | not observed | | | none |
+
+After a failure the `-o` file exists and is **empty** (it is absent only when
+the schema file could not be read). Look at the exit code first.
+
+### Hooks and MCP servers
+
+Tried in a scratch `CODEX_HOME` with trusted probe hooks, a probe MCP server
+and an invalid key, so that no model was asked:
+
+| Run | MCP server | Hooks |
+|---|---|---|
+| user config read | started | ran |
+| `--ignore-user-config` | not started | did not run |
+| the same with `--dangerously-bypass-hook-trust` | not started | ran |
+| the same with `--disable hooks` | not started | did not run |
+
+The hooks stop because their trust is kept in `config.toml`. This machine's
+real `~/.codex` had no `hooks.json` and no MCP server.
+
+## Claude Code 2.1.358
+
+### Recommended command
+
+```
+claude -p --restricted --tools "Read,Grep,Glob" --strict-mcp-config
+  --no-session-persistence --output-format json --json-schema <schema text>
+  --model <model>
+```
+
+Folder: the repository. Prompt: stdin. Every flag of the design exists under
+that name.
+
+| Part | Why |
+|---|---|
+| `--restricted` | No user, project or local settings, so no user plugins or hooks. File tools stay in the folder: `… is outside <repo>; --restricted confines the file tools to the working directory.` for `Read` and `Glob` (`Grep` and symlinks not tried). The login is used |
+| `--tools "Read,Grep,Glob"` | The session had these three and `StructuredOutput`, which the schema adds |
+| `--strict-mcp-config` | No MCP server was listed |
+| `--no-session-persistence` | No transcript under `~/.claude/projects` |
+| `--output-format json` | One object on stdout |
+| `--model` | Without it the account's default ran (`claude-fable-5-2`, 0.77 USD at list price for one review). `haiku` was tried as a value |
+
+The context held no CLAUDE.md, AGENTS.md or memory (the model's own statement;
+the debug log says that project memory is off), but a git status.
+
+### Environment
+
+Set `CLUED_NO_CAPTURE=1`. Remove `ANTHROPIC_API_KEY` when a login exists: **the
+variable wins over the login**. With an invalid key the run failed with 401.
+
+Names found in the environment inside Claude Code:
+
+`CLAUDECODE`, `CLAUDE_CODE_BRIDGE_SESSION_ID`, `CLAUDE_CODE_CHILD_NOTES_DIR`,
+`CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_EXECPATH`,
+`CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`,
+`CLAUDE_CODE_PERSONS_COREDUMP_FILTER`, `CLAUDE_CODE_SESSION_ATTENDED`,
+`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_SSE_PORT`,
+`CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, `CLAUDE_EFFORT`, `CLAUDE_PID`.
+
+None of them had to be removed: with all kept, the nested run answered, got a
+session id of its own, loaded no user plugin and was not captured. Debug logs
+with and without them showed no difference that mattered (invalid key, one run
+each). They were tried together, not one by one. Remove them all the same:
+they describe another session, and one is a token. Do not remove
+`CLAUDE_CONFIG_DIR` by a `CLAUDE*` pattern: it says where the login is.
+
+### Check, offline
+
+- Not installed: `claude` is not on `PATH`.
+- `claude auth status` prints JSON and exits 0 with `"loggedIn": true`, or 1
+  with `"loggedIn": false`. It worked without network, in 0.3 s. Its output
+  holds the e-mail address and organisation: read `loggedIn` and `authMethod`
+  (`claude.ai`, `api_key`, `none`) and never log it.
+- Run it **without `ANTHROPIC_API_KEY`** to learn whether a login exists: with
+  the variable set, even an invalid one, it says `loggedIn: true`, `authMethod:
+  api_key`.
+- A login that comes from the user's settings (`apiKeyHelper`, `env`) was not
+  tried; `--restricted` ignores those files.
+
+### Output
+
+| What | Field |
+|---|---|
+| Answer | `structured_output` (an object); `result` is the same as a JSON string |
+| Success | exit 0 and `is_error: false`. `subtype` is `success` in failures too |
+| Error | `is_error: true`, text in `result`, kind in `api_error`, `api_error_status`, `api_error_type`; `terminal_reason: "api_error"`; no `structured_output` |
+| Model | the keys of `modelUsage` |
+| Usage | `usage.input_tokens` (without cache), `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`; `total_cost_usd` |
+
+`stop_reason` is `tool_use` in a good answer, because the answer is a tool call.
+
+### Scenarios
+
+| Scenario | Exit | Duration | Text | Fixture (`claude/`) |
+|---|---|---|---|---|
+| Good answer | 0 | 69.5 s; 8 tokens in, 30,167 cache written, 59,985 cache read, 6,798 out | stderr empty | `good.json` |
+| No login (empty `CLAUDE_CONFIG_DIR`) | 1 | 0.5 s | `Not logged in · Please run /login`, `api_error: "no_credential"` | `no-login.json` |
+| Rejected key | 1 | 1.7 s | `Invalid API key · Fix external API key`, status 401, `authentication_error` | `invalid-key.json`, `invalid-key.stderr.txt` |
+| Unknown model | 1 | 1.5 s | `There's an issue with the selected model (…)`, status 404, `not_found_error` | `unknown-model.json`, `unknown-model.stderr.txt` |
+| Schema refused | 1 | 0.4 s | on stderr only; stdout is empty, not JSON | `schema-refused.stderr.txt` |
+| No network | 1 | 172 s and 180 s | `API Error: Can't reach the API server …`, `api_error: "connection_failed"` | `no-network.json` |
+| Files outside the folder (`stream-json`, `haiku`, messages only) | 0 | 4.1 s | the refusals, also in `permission_denials` | `outside-folder.stream.jsonl` |
+| Ended by SIGTERM (offline) | killed by the signal (143 in a shell) | | stdout empty | none |
+| Refusal by the model | not observed | | | none |
+
+Without `--restricted` and `--strict-mcp-config` the user's 35 plugins, their
+hooks and MCP servers (clued's included) did start.
+
+## Claude Code started from inside Codex
+
+The first three rows ran `claude` under `codex sandbox` (no model of Codex),
+the last as a tool call of `codex exec` (`codex/runs-claude.jsonl`):
+
+| Sandbox | Result |
+|---|---|
+| `read-only` | no network: exit 1 after 180 s |
+| `workspace-write` | no network: exit 1 after 172 s |
+| `workspace-write` with `sandbox_workspace_write.network_access=true` | exit 0, with the login |
+| the same, as a tool call | exit 0, with the login |
+
+The network is what stops it. Reading `~/.claude` was not stopped. A login
+that has to be renewed, which writes there, was not observed.
+
+So a user in Codex has to approve running the command outside the sandbox, or
+allow network in the workspace-write sandbox. `codex exec` rejects every
+approval request, so there only the setting helps. The approval question of
+the interactive Codex was not observed. A review started without network looks
+like a hang for 3 minutes.
+
+## Was anything captured by clued?
+
+No. `session find` listed none of the runs' session ids, and no session of the
+folder, after all runs. Two limits: the clued server refused this machine's
+token during the runs, so the list was read once it answered again, with no
+list from before to compare; and clued's Codex hooks were not installed here,
+so for Codex the evidence is that no rollout file was written.
+
+- Codex: `CLUED_NO_CAPTURE=1` in every run with the login.
+- Claude Code: one run without `CLUED_NO_CAPTURE` (`outside-folder`) was not
+  captured either, because `--restricted` loads no plugin. Keep the variable
+  as a second lock.
+
+## The open questions of plan 0069-8a8, section 1.1
+
+| Question | Answer |
+|---|---|
+| Codex: is the login used with `--ignore-user-config`? | Yes |
+| Codex: do the user's hooks and MCP servers run? | Not with `--ignore-user-config`; `--disable hooks` stops hooks by itself. Account apps and plugins need `--disable apps`, `plugins`, `remote_plugin` |
+| Codex: does `--ephemeral` leave no rollout file? | None is left |
+| Claude Code: is the login used, and are files outside the folder refused? | Yes, and yes |
+| Claude Code: which credential wins? | `ANTHROPIC_API_KEY` |
+| Claude Code: which variables must be removed inside Claude Code? | None had to be. Remove the 15 above and `ANTHROPIC_API_KEY` |
+| From inside Codex: what is stopped, and what is approved? | The network. The user allows network, or a run outside the sandbox |
+| Antigravity: does `agy -p` finish without a terminal? | Not tried here: not installed |
+| Antigravity: can it be kept from running commands? | Not tried here: not installed |
+| Gemini CLI: does `gemini --approval-mode plan` answer without asking? | Not tried here: not installed |
+
+For a machine that has `agy` or `gemini`, also: version; output, exit code and
+duration for a good answer, no login and an unknown model; where answer, model
+and usage are; whether the schema above is accepted (`agy --json-schema`);
+whether the prompt can come from stdin; how to see a login offline; and which
+files outside the repository it reads.
