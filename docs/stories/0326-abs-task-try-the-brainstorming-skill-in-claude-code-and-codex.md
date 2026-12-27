@@ -1,0 +1,63 @@
+---
+id: 0326-abs
+title: Try the brainstorming skill in Claude Code and Codex
+purpose: The skill is judged by the designs it produces.
+type: task
+status: pending
+priority: "3"
+effort: M
+created: "2026-12-27T20:20:17.739Z"
+updated: "2026-12-27T20:20:17.739Z"
+tags:
+  - skills
+  - plans
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued
+    files:
+      - skills/clued-brainstorm/SKILL.md
+  stories:
+    - ["0324-czs", "depends"]
+  plans:
+    - ["0068-a00", "included", ["3.1"]]
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+---
+
+# Try the brainstorming skill in Claude Code and Codex
+
+## Problem Statement
+
+Tests check the skill's text, not the interviews it leads.
+
+**Impact:** A skill that asks too much or stops too early would ship unnoticed.
+
+## Steps
+
+### 1: Run three interviews in each agent
+
+A new idea, an idea with history, and one stopped early and continued in a new session.
+
+### 2: Correct the skill
+
+Turn each needless question and each gap into a change.
+
+## Acceptance Criteria
+
+- [ ] [MANUAL] All three interviews in Claude Code end in a valid design or a draft that can be continued
+- [ ] [MANUAL] The same in Codex
+- [ ] [MANUAL] In the interview with history, nothing that clued has recorded is asked again
+
+## Files
+
+- `skills/clued-brainstorm/SKILL.md`
+
+## Work Log
