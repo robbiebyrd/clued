@@ -144,7 +144,9 @@ func privateMatchers(redactor *redact.Redactor, texts ...string) []*regexp.Regex
 	}
 	both := func(text string) {
 		add(text)
-		if masked, fired := redactor.String(text); len(fired) > 0 {
+		// Not when the rules leave next to nothing of it: their own marks are
+		// no private text.
+		if masked, fired := redactor.String(text); len(fired) > 0 && len(strings.Join(strings.Fields(redactionMark.ReplaceAllString(masked, "")), "")) >= minPrivate {
 			add(masked)
 		}
 	}
@@ -166,43 +168,60 @@ func privateMatchers(redactor *redact.Redactor, texts ...string) []*regexp.Regex
 	return matchers
 }
 
+// redactionMark matches what the rules put in the place of a secret.
+var redactionMark = regexp.MustCompile(`\[REDACTED:[^\]]*\]|\[PRIVATE\]`)
+
 // maskAnswer masks a text that a reviewer wrote: with the rules that masked
-// the prompt, then what the private spans held, then the rules once more. The
-// rules go first, because a private line found inside a credential would
-// break it up and leave its rest unmasked.
+// the prompt, and what the private spans held. The two can get in each
+// other's way: a private line found inside a credential breaks it up and
+// leaves its rest, and a rule that fires across the end of a private span
+// leaves the rest of the span. Either shows as a difference between the two
+// orders, and then nothing of the text is shown.
 func (p Prompt) maskAnswer(s string) string {
-	s, _ = p.redactor.String(s)
-	for _, private := range p.private {
-		s = private.ReplaceAllLiteralString(s, privateMask)
+	rules := func(s string) string {
+		s, _ = p.redactor.String(s)
+		return s
 	}
-	s, _ = p.redactor.String(s)
-	return s
+	spans := func(s string) string {
+		for _, private := range p.private {
+			s = private.ReplaceAllLiteralString(s, privateMask)
+		}
+		return s
+	}
+	rulesFirst := rules(spans(rules(s)))
+	if len(p.private) > 0 && rulesFirst != rules(spans(s)) {
+		return privateMask
+	}
+	return rulesFirst
 }
 
 // maskAnswerText is maskAnswer for the text of an answer that did not fit the
 // format. It is shown, not parsed again, so it need not stay as it was: a
-// secret can be written with JSON escapes, which the rules do not see, and
-// then the text is masked as it reads once decoded.
+// secret can be written with JSON escapes, which the rules do not see. The
+// text is masked as it is written first, and then once more as it reads
+// decoded; the decoded form is shown only when it held something more.
 func (p Prompt) maskAnswerText(s string) string {
-	decoder := json.NewDecoder(strings.NewReader(s))
+	masked := p.maskAnswer(s)
+	decoder := json.NewDecoder(strings.NewReader(masked))
 	decoder.UseNumber()
 	var value any
 	if decoder.Decode(&value) == nil && !decoder.More() && onlySpace(decoder.Buffered()) {
-		var out bytes.Buffer
-		encoder := json.NewEncoder(&out)
-		encoder.SetEscapeHTML(false)
-		if encoder.Encode(p.maskValue(value)) == nil {
-			return p.maskAnswer(strings.TrimSuffix(out.String(), "\n"))
+		var before, after bytes.Buffer
+		for out, v := range map[*bytes.Buffer]func() any{&before: func() any { return value }, &after: func() any { return p.maskValue(value) }} {
+			encoder := json.NewEncoder(out)
+			encoder.SetEscapeHTML(false)
+			if encoder.Encode(v()) != nil {
+				return privateMask
+			}
 		}
+		if before.String() == after.String() {
+			return masked
+		}
+		return p.maskAnswer(strings.TrimSuffix(after.String(), "\n"))
 	}
-	masked := p.maskAnswer(s)
-	decoded := unescapeJSON(s)
-	if decoded == s {
-		return masked
-	}
-	// Does the decoded text hold something that the text as written hid?
-	if both := p.maskAnswer(decoded); both != unescapeJSON(masked) {
-		return both
+	decoded := unescapeJSON(masked)
+	if again := p.maskAnswer(decoded); again != decoded {
+		return again
 	}
 	return masked
 }

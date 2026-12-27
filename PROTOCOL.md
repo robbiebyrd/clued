@@ -4704,8 +4704,9 @@ whose status is still open; write `mind-palace plan review`.
 `plan review` sends a design (type `dsgn` or `drft`; any other is
 `BadRequest`) to the named reviewers at the same time, masked with the
 built-in rules, the `<private>` spans and `redactPatterns`. `--reviewer`
-takes a name that `plan reviewers` lists (`codex`, `claude`, `gemini-cli`,
-`antigravity`, `openai`, `gemini`, `anthropic`), with an optional model that
+takes a name that `plan reviewers` lists (`codex`, `claude`, `openai`,
+`gemini`, `anthropic`; `gemini-cli` and `antigravity` are names kept for
+reviewers that are not built yet), with an optional model that
 wins over `planReview.models`. `--focus` says what to look at most.
 `--timeout` is the time limit of each reviewer (default
 `planReview.timeoutSeconds`). It prints:
@@ -4755,8 +4756,9 @@ run would send. `bytes` is the size of `prompt`; `reviewers` are the
 
 ```json
 {"ok": true, "result": {"reviewers": [
-  {"name": "codex", "company": "OpenAI", "kind": "cli", "state": "not_installed", "reason": "…", "fix": "<command>", "preselected": false},
-  {"name": "openai", "company": "OpenAI", "kind": "api", "state": "ready", "notice": "…", "preselected": true, "key_source": "OPENAI_API_KEY"}],
+  {"name": "codex", "company": "OpenAI", "kind": "cli", "state": "ready", "notice": "…", "preselected": false},
+  {"name": "claude", "company": "Anthropic", "kind": "cli", "state": "not_installed", "reason": "…", "fix": "<command>", "preselected": false},
+  {"name": "openai", "company": "OpenAI", "kind": "api", "state": "ready", "preselected": true, "key_source": "OPENAI_API_KEY"}],
  "unknown_preselected": ["<name in planReview.reviewers that no reviewer has>"]}}
 ```
 
@@ -4768,7 +4770,7 @@ commands that Codex runs get only `HOME`, `PATH` and the like. `state` is `ready
 `not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
 user before the first use), `key_source` (the provider's variable or
 `config.json`, for an `api` reviewer with a key) and `unknown_preselected` are
-left out when empty. `preselected`: the name is in `planReview.reviewers`.
+left out when empty. `codex`, `claude` and `gemini` have a `notice`. `preselected`: the name is in `planReview.reviewers`.
 
 `plan review-key set` reads the key from the terminal without echo, or the
 first line of stdin when that is no terminal, and stores it in the plugin
@@ -5571,7 +5573,7 @@ the environment:
 | `memory.minPrompts` | | `2` | fewest prompts a session needs for a note |
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
-| `planReview.reviewers` | `CLUED_PLAN_REVIEW_REVIEWERS` | `[]` | the reviewers preselected when a plan review is offered (`["codex", "gemini"]`; the variable: `codex,gemini`), shown to the user and never used without asking: `codex`, `claude`, `gemini-cli`, `antigravity`, `openai`, `gemini`, `anthropic`. Loading the file does not check the names. Nothing in `planReview` can be set by `mind-palace.config.yaml` (section 11.2), where it is an unknown key and so an error, and `session config-pull` neither sends it nor takes it from a server |
+| `planReview.reviewers` | `CLUED_PLAN_REVIEW_REVIEWERS` | `[]` | the reviewers preselected when a plan review is offered (`["codex", "gemini"]`; the variable: `codex,gemini`), shown to the user and never used without asking: `codex`, `claude`, `openai`, `gemini`, `anthropic` (`gemini-cli` and `antigravity` are not built yet). Loading the file does not check the names. Nothing in `planReview` can be set by `mind-palace.config.yaml` (section 11.2), where it is an unknown key and so an error, and `session config-pull` neither sends it nor takes it from a server |
 | `planReview.models` | `CLUED_PLAN_REVIEW_MODELS` | `{}` | the model a reviewer uses instead of its default, by reviewer (`{"<reviewer>": "<model>"}`). The variable, `<reviewer>=<model>` pairs separated by commas, replaces the whole map; a pair without both parts is skipped, and with no usable pair the file's map stays |
 | `planReview.timeoutSeconds` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | `300` | the time limit of each reviewer, a whole number of seconds; one that is not positive means 300 in the file and is ignored in the variable |
 | `planReview.keys` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | `{}` | API keys by provider (`openai`, `anthropic`, `gemini`), stored by `plan review-key set`. The provider's own variable, when not blank, wins over the stored key; there is no `CLUED_*` variable. Secrets: never printed, logged or sent to a clued server |

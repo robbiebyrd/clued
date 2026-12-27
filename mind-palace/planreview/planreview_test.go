@@ -743,6 +743,35 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 		}
 	})
 
+	t.Run("a pattern of the user that reaches over the end of a private span", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>the merger with Initech</private>\n"
+		r := ask(t, in, Options{RedactPatterns: []string{"Initech soon"}}, summary("They plan the merger with Initech soon, I think."))
+		for _, hidden := range []string{"merger", "Initech", "soon"} {
+			if strings.Contains(r.Summary, hidden) {
+				t.Errorf("%q came back: %q", hidden, r.Summary)
+			}
+		}
+	})
+
+	t.Run("a private span with backslashes in text that is not JSON", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>C:\\new\\table of margins</private>\n"
+		r := ask(t, in, Options{}, invalid(`It quotes C:\new\table of margins here.`))
+		if strings.Contains(r.Answer, "of margins") || !strings.Contains(r.Answer, "[PRIVATE]") {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+
+	t.Run("a second credential beside a private one keeps the rest of the text", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>" + secretKey + "</private>\n"
+		r := ask(t, in, Options{}, summary("Another key, sk-zyxwvutsrqponmlkjihgfedcba654321, is in the code."))
+		if strings.Contains(r.Summary, "sk-zyx") || !strings.Contains(r.Summary, "is in the code") {
+			t.Errorf("summary = %q", r.Summary)
+		}
+	})
+
 	t.Run("an answer without anything to mask stays as it is", func(t *testing.T) {
 		const text = "I can not answer in <JSON> & \\n more."
 		if r := ask(t, input, Options{}, invalid(text)); r.Answer != text {
