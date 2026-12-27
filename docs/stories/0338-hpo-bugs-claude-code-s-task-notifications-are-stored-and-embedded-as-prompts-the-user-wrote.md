@@ -3,11 +3,12 @@ id: 0338-hpo
 title: Claude Code's task notifications are stored and embedded as prompts the user wrote
 purpose: Stop the harness's background-task notifications from counting as the user's prompts, so they are not embedded, summarised or shown as conversation.
 type: bugs
-status: pending
+status: in_progress
 priority: "2"
 effort: S
 created: "2026-12-27T21:01:42.444Z"
-updated: "2026-12-27T21:01:42.444Z"
+updated: "2026-12-27T21:20:17.672Z"
+started: "2026-12-27T21:08:44.818Z"
 tags:
   - session-capture
   - claude-code
@@ -31,13 +32,13 @@ links:
     - ["0322-ehx", "depends"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # Claude Code's task notifications are stored and embedded as prompts the user wrote
@@ -70,9 +71,9 @@ Run the audit program (the enricher's own `EmbedText` over an export of the acco
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test -race ./session/agents/claudecode/ ./session/enrichers/
-- [ ] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./...
-- [ ] [MANUAL] The audit over the account's exported lines shows no `<task-notification>` text among the lines `EmbedText` selects, and the prompts the user typed are all still selected.
+- [x] VERIFY: cd mind-palace && go test -race ./session/agents/claudecode/ ./session/enrichers/
+- [x] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./...
+- [x] [MANUAL] The audit over the account's exported lines shows no `<task-notification>` text among the lines `EmbedText` selects, and the prompts the user typed are all still selected.
 
 ## Files
 
@@ -84,3 +85,5 @@ Run the audit program (the enricher's own `EmbedText` over an export of the acco
 ## Work Log
 
 ### 2026-12-27T21:02:00.000Z - Raised from the embedding audit of 2026-12-27 (session 089e1e84-a5b2-404f-bae4-49ae15abeeb6): 2,200 of 11,238 embeddable lines, 43% of the bytes, are task notifications; the audit program is in that session's scratchpad and reads an export of `transcript_lines` with `enrichers.EmbedText`.
+
+### 2026-12-27T21:12:13.151Z - Fix on branch fix/task-notifications-injected (worktree ~/clued-wt-0338): `harnessTurn` in claudecode.go marks a user line injected when promptSource is system, turnOrigin is task_notification or origin.kind is task-notification; three fixture lines in testdata/extra.jsonl (two notifications, one typed prompt with an origin) and TestATaskNotificationIsInjectedAndAHumanPromptIsNot, watched failing first; goldens accepted (user.txt gains the three records); PROTOCOL.md embedding passage and docs/session-capture.md enricher row name the rule. Step 4 measured with the audit program over the 2026-12-26 export: EmbedText now selects 9,015 lines and 5.5 MB (was 11,238 and 10.0 MB), no task-notification text remains, exact duplicates fall from 876 to 420 lines (3.6% to 2.6% of bytes), prompts with promptSource typed/queued/sdk still selected. Lines already embedded on clued.cloud keep their vectors until re-indexed.
