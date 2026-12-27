@@ -265,6 +265,17 @@ An event type (`mind-palace/events/`), all in one commit:
 
 A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or background, priority, timeout), with its rules in `hookguard/`; then `go generate ./cli` (`mind-palace hook generate --agent claude-code`) rewrites `hooks/hooks.json`. The synchronous listeners of one Codex event must fit Codex's [entry timeout](#the-codex-adapter).
 
+A reviewer for `plan review` (`mind-palace/planreview/`), all in one commit:
+
+1. For a CLI, try it out first, without a terminal, and record in `planreview/testdata/README.md` its version, flags, output, exit codes, how a login shows offline and which files it can read, with redacted fixtures beside it. What was not seen is marked as not observed.
+2. `planreview/<name>.go` implements `Reviewer`, with `<name>_test.go` beside it: a fake executable on `PATH` for a CLI, `httptest` for an API. No test contacts a provider or runs an installed CLI.
+3. In `settings.go` the `Name*` constant and its case in `Kind`, and a `Company*` and `Provider*` constant when they are new; one line in `All` (`reviewers.go`), in the order of the `Name*` constants. A new key provider also goes into `PlanReviewProviders` and `PlanReviewKeyEnv` (`session/plan_review.go`).
+4. `Check` contacts nobody. It gives a reason and, where a command helps, the `Fix`; a reviewer that can read more than the text it is sent, or whose provider's terms matter to the user, has a `Notice`.
+5. `Review` sends the prompt once, neither retries nor cuts it, and returns soon after its context is done. A CLI goes through `runCLI`, with the prompt on stdin and its environment from `childEnv`, which drops every variable that looks like a secret apart from those you name, such as the provider's own key when there is no login; an API goes through `apiCall.post`.
+6. Failures are mapped to `ErrRefused`, `ErrUnauthorized`, `ErrRateLimited`, `ErrTooLarge` and `ErrInvalidAnswer` (from `ParseAnswer`). No error text holds a key, the prompt or a response body.
+7. `Usage` counters do not overlap: take cached tokens out of `InputTokens` when the provider counts them in it, and count reasoning as output. Set the model and the usage also beside an error.
+8. PROTOCOL.md (section 9, and `planReview` in 11.1), the reviewers' table in [plans-and-stories.md](../plans-and-stories.md#who-receives-what) and the names in [session-capture.md](../session-capture.md#configuration).
+
 ## Build, test, CI and release
 
 The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in [development.md](../development.md) and its [Release binaries](../development.md#release-binaries) section.
