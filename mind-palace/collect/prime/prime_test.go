@@ -187,7 +187,7 @@ func TestCollectSectionsInOrder(t *testing.T) {
 	for _, s := range r.Sections {
 		names = append(names, s.Name)
 	}
-	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:main", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "MEMORY", "BUILD"}
+	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:main", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "LINKS", "MEMORY", "BUILD"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("sections = %v, want %v", names, want)
 	}
@@ -560,8 +560,8 @@ func TestBudgetFallsBackButRendersTheRest(t *testing.T) {
 	if !strings.Contains(m["ENV"], "cwd: ") || m["BRANCH"] != "main (clean)" {
 		t.Errorf("earlier sections must still render: ENV=%q BRANCH=%q", m["ENV"], m["BRANCH"])
 	}
-	if len(m) != 12 {
-		t.Errorf("report has %d sections, want 12", len(m))
+	if len(m) != 13 {
+		t.Errorf("report has %d sections, want 13", len(m))
 	}
 }
 
@@ -601,10 +601,10 @@ func TestPanickingSourceFallsBack(t *testing.T) {
 func TestNilProbes(t *testing.T) {
 	c := &Collector{Root: t.TempDir()}
 	m := sectionMap(t, c.Collect(context.Background(), Options{}))
-	if len(m) != 12 {
+	if len(m) != 13 {
 		t.Fatalf("sections = %d", len(m))
 	}
-	if m["FILES"] != "[FALLBACK: FILES]" || m["BRANCH"] != collect.NotGitRepo || m["SESSION"] != collect.StoreDisabled || m["MEMORY"] != collect.StoreDisabled {
+	if m["FILES"] != "[FALLBACK: FILES]" || m["BRANCH"] != collect.NotGitRepo || m["SESSION"] != collect.StoreDisabled || m["LINKS"] != collect.StoreDisabled || m["MEMORY"] != collect.StoreDisabled {
 		t.Errorf("nil probes: %v", m)
 	}
 	if strings.Contains(m["ENV"], "account_id") || strings.Contains(m["ENV"], "host:") {

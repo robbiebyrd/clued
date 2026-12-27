@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -67,7 +68,17 @@ func fullCollector(t *testing.T) (*Collector, string) {
 		SessionID: "sess-9", Model: "claude-x", LiveState: "waiting", Hotness: "warm",
 		StartedAt: t0, LastSeen: t0.Add(time.Hour), TopCommands: []string{"go test ./...", "ls"},
 	}}
+	c.Links = fakeLinks{
+		{Kind: "ticket", ID: "ACME-7", Title: "Add new", URL: "https://acme.atlassian.net/browse/ACME-7", Source: "user"},
+		{Kind: "pull_request", ID: "o/r#12", URL: "https://github.com/o/r/pull/12", Source: "session"},
+	}
 	return c, root
+}
+
+type fakeLinks []ctxdata.Link
+
+func (f fakeLinks) Links(context.Context, string, string, string) ([]ctxdata.Link, error) {
+	return f, nil
 }
 
 // normalize replaces the machine-specific temporary root in a report.

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
@@ -263,9 +265,11 @@ func TestMetadataOnlyCaptureSendsNoContent(t *testing.T) {
 
 	must(t, store.SetSessionMeta(ctx, account, sid, session.Doc{"title": "Rotate " + secrets[0], "title_kind": "ai", "entrypoint": "cli"}))
 	must(t, store.SetSessionMeta(ctx, account, sid, session.Doc{"title": "only a title"}))
+	link := session.Doc{"0123456789abcdef": session.Doc{"kind": "ticket", "id": "ACME-1"}}
+	must(t, store.SetSessionMeta(ctx, account, sid, session.Doc{session.LinksField: link, session.UserLinksField: link}))
 	rec, err := inner.GetSession(ctx, account, sid)
 	must(t, err)
-	if rec["title"] != nil || rec["title_kind"] != nil || rec["entrypoint"] != "cli" {
+	if rec["title"] != nil || rec["title_kind"] != nil || rec[session.LinksField] != nil || rec[session.UserLinksField] != nil || rec["entrypoint"] != "cli" {
 		t.Errorf("session meta under metadata-only capture = %v", rec)
 	}
 }
@@ -747,5 +751,27 @@ func TestAnExcludedSessionKeepsItsModelAndState(t *testing.T) {
 	must(t, err)
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("after = %v, want %v", after, before)
+	}
+}
+
+// A link's address may carry a secret; its key and its other attributes are
+// what later writes are merged by.
+func TestLinksAreMaskedButKeepTheirKeys(t *testing.T) {
+	inner, on := memsession.New(), true
+	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})
+	must(t, err)
+	ctx := context.Background()
+	must(t, store.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/repo"}))
+	found := links.Link{Kind: links.KindLink, URL: "https://wiki.acme.com/x?token=" + secrets[0], Title: "Rotate " + secrets[0]}
+	fields := links.Fields([]links.Link{found, {Kind: links.KindTicket, ID: "ACME-1"}}, time.Now())
+	must(t, store.SetSessionMeta(ctx, account, "s1", fields))
+	rec, err := inner.GetSession(ctx, account, "s1")
+	must(t, err)
+	stored := rec.Map(session.LinksField)
+	if len(stored) != 2 || stored[found.Key()] == nil {
+		t.Errorf("keys changed: %v", stored)
+	}
+	if strings.Contains(fmt.Sprint(stored), secrets[0]) {
+		t.Errorf("the secret is stored: %v", stored)
 	}
 }

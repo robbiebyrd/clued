@@ -16,7 +16,7 @@ var configEnvKeys = []string{
 	"CLUED_MONGO_URL", "CLUED_DB_NAME", "CLUED_PORT", "CLUED_PROJECTS_DIR",
 	"CLUED_FILE_HISTORY_DIR", "CLUED_CLAUDE_APP_CONFIG_PATH", "CLUED_WAL_PATH",
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
-	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
+	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CAPTURE_LINKS", "CLUED_TICKET_PROJECTS", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
 	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH", "CLUED_OTLP_PORT",
 	"CLUED_PEER_GUARD", "CLUED_CODEX_CAPTURE", "CLUED_CODEX_SESSIONS_DIR", "CODEX_HOME",
 }
@@ -785,5 +785,24 @@ func TestLoadConfigCodexDefaultDoesNotTouchTheFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(codexHome); !os.IsNotExist(err) {
 		t.Fatalf("loading the config touched %s (err %v)", codexHome, err)
+	}
+}
+
+func TestLoadConfigLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if cfg := LoadConfig(path); !cfg.CapturesLinks() || cfg.TicketProjects != nil {
+		t.Errorf("defaults: %v %v", cfg.CapturesLinks(), cfg.TicketProjects)
+	}
+	if err := os.WriteFile(path, []byte(`{"ticketProjects":[" acme ",""],"captureContent":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := LoadConfig(path); cfg.CapturesLinks() || !reflect.DeepEqual(cfg.TicketProjects, []string{"ACME"}) {
+		t.Errorf("file: %v %v", cfg.CapturesLinks(), cfg.TicketProjects)
+	}
+	t.Setenv("CLUED_TICKET_PROJECTS", "ops, web")
+	t.Setenv("CLUED_CAPTURE_CONTENT", "true")
+	t.Setenv("CLUED_CAPTURE_LINKS", "false")
+	if cfg := LoadConfig(path); cfg.CapturesLinks() || !reflect.DeepEqual(cfg.TicketProjects, []string{"OPS", "WEB"}) {
+		t.Errorf("environment: %v %v", cfg.CapturesLinks(), cfg.TicketProjects)
 	}
 }

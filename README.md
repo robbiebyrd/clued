@@ -121,8 +121,8 @@ call. To host a clued server for several machines, see
 and inject the prime report: the environment, the clued
 config in use, the first lines of README.md, AGENTS.md and CLAUDE.md, the branch and
 its divergence from the base branch, the last commits, the diff stat, the
-open stories and plans, the last captured session and the project's memory
-bundle, then the build tool it detected. Ask for it again with
+open stories and plans, the last captured session, the linked tickets and
+documents and the project's memory bundle, then the build tool it detected. Ask for it again with
 `/clued-prime`; `/clued-context` answers one question from the same
 collector instead of running ad-hoc shell commands.
 
@@ -136,6 +136,11 @@ we decide about X" goes through `search_transcripts` and `search_memory`.
 and a pinned note work the same way, and clued rolls them up on its own: a
 note per day, one for the last 7 days and an archive per month
 ([docs/memory.md](docs/memory.md)).
+
+**Linked work.** clued links each session to the tickets, pull requests and
+documents that your prompts and commands name; `/clued-link` asks you for the
+rest. The next session on the branch starts with them
+([docs/session-capture.md](docs/session-capture.md#linked-artifacts)).
 
 **Plans and stories.** "Write a plan for X" ends in `plan_create`, not a
 loose file: the plan lands under `docs/plans/` with YAML front matter, a

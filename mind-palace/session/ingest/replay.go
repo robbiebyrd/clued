@@ -183,6 +183,9 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	if off, _ := ev.String(MemoryOffField); off == "off" {
 		s.markMemoryOff(r.later, account, seen.id)
 	}
+	if found := s.linksOf(decoded); len(found) > 0 {
+		s.link(r.later, account, seen.id, found, at)
+	}
 	return nil
 }
 

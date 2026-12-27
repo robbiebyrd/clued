@@ -670,6 +670,7 @@ func TestRules(t *testing.T) {
 		"verify":   {"Verify", true, 0, false, false},
 		"budget":   {"Budget", true, 0, false, false},
 		"peers":    {"Peers", true, 0, false, false},
+		"links":    {"Links", true, 0, false, false},
 		"impact":   {"Impact", false, 60 * time.Second, true, false},
 	}
 	if len(r) != len(table) {
@@ -708,6 +709,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"budget": &ctxdata.Budget{},
 		"peers":  &ctxdata.Peers{},
 		"impact": &ctxdata.Impact{},
+		"links":  &ctxdata.Links{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)

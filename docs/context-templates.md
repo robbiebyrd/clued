@@ -152,6 +152,7 @@ you say anything about them:
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
 | `.Verify` | The build and test checks captured sessions ran here in the last `Days` (7) days: `Runs` (the newest run of each check, newest first, at most 10). Read from the sessions whose working directory is exactly the repository's top level or the render directory, and only the runs whose leading `cd` stays inside the top level. Disabled (`store disabled`) without a session store or with `--no-store`; unavailable when the store or git fails, never reported current because staleness could not be checked |
 | `.Peers` | The other agents working in the repository now (see [`peers`](#peers)): `Items` (seen most recently first), `Within` (the window in minutes, 30), `SelfUnknown` (the current session was not found, so its own main thread may be among the items), `Note` (why `Items` is empty although peers may exist: `the server has no agent events`; else empty). Fresh and empty outside a repository or without an `origin` remote; disabled (`store disabled`) without a session store or with `--no-store` |
+| `.Links` | The tickets, pull requests, documents and designs this work is linked to (see [Linked artifacts](session-capture.md#linked-artifacts)): `Items` (the user's own first, then the ones named last, at most 20) and `Branch` (the branch whose sessions of the last 30 days they are from, in any clone; empty on the default branch or a detached HEAD, where they are the current session's and the newest other one's of the directory) |
 | `.Budget` | How much of its budgets the current session and the account used (see [`budget`](#budget)): `Model`; `HasContext`, `ContextTokens`, `ContextPct` and `ContextSize` (both 0 when the window's size is unknown), `ContextAt`, `ContextFrom` (`status-line`: the session's newest status-line sample; `transcript`: its newest main-thread request); `FiveHour` and `SevenDay` (nil when no status-line sample of the last 6 hours has that window), `LimitsAt` (the newer of their samples); `HasSessionCost`, `SessionCostUSD`, `SessionCostFrom` (`status-line`: Claude Code's own; `usage`: estimated from the session's priced usage); `TodayCostUSD` (estimated) and `TodayTokens`, over the account's captured messages of today on every machine, `TodayPriced`, `Unpriced` (the models of today without a price, left out of the cost). No sample and no transcript is fresh with `HasContext` false. Disabled (`store disabled`) without a session store or with `--no-store` |
 | `.Impact` | The symbols the branch changed against its base and their callers outside the changed files, from the clued server's code graph (see [`impact`](#impact)): `Base` (short, `origin/main`), `View` (what the answer read: `session 398e2f1b on branch feat/x`, `branch feat/x`, `the default branch`), `Note` (a fallback the reader must know: the graph did not know the session), `Status` (`ready`, `indexing`, `empty`), `Files` (the changed files sent; 0: nothing changed), `MoreFiles` (the branch changed more than the 100 sent), `Items` (exported first, then by callers outside the change, most first), `Contained` (how many items have no caller outside), `Unindexed` (changed paths the graph has no file for), `Truncated` (the answer was cut). Disabled in local mode (`needs a clued server with the code graph`), on a server without `graph/impact` (`code graph not available`) and without a base (`no base branch to compare with`); unavailable with the graph's failure as its cause (`code graph unavailable (unreachable)`) |
 | `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root has a mise config, followed by the tools its `[tools]` table pins (`go 1.26`, one per line, at most 20) or `no tools pinned`, read from the file without running mise; the version commands always run in the root) |
@@ -167,6 +168,7 @@ List entries:
 | `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
 | `.Peers.Items` | `SessionID`, `AgentID` (empty for a session's main thread), `AgentType` (a subagent's), `Agent` (the agent that recorded the session, `claude-code` or `codex`), `LiveState` (its session's: `working`, `waiting`), `LastSeen` (the session's last activity for a main thread, the subagent's newest event for a subagent), `Cwd` and `Dir` (the session's working directory; `Dir` with the home directory as `~`), `ProjectPath`, `StartedOn` (the branch its session started on), `Host` (empty when it is this machine), `Files` (the paths it wrote or edited in the window, newest first, at most 10, relative to its project path when under it), `Edited` (how many paths in all), `Overlap` (the `Files` the current session's main thread also edited in the window, or that `git status` reports changed here) |
+| `.Links.Items` | `Kind` (`ticket`, `pull_request`, `document`, `design`, `link`), `Provider` (`jira`, `github`, `confluence`, ...), `ID` (`ACME-123`, `owner/repo#7`; empty for a document), `URL` (empty for a ticket known by its key alone), `Title`, `Source` (`user`, `prompt`, `command`, `tool`, `session`, `branch`), `SessionID`, `SeenAt` |
 | `.Budget.FiveHour`, `.Budget.SevenDay` | `UsedPct`, `ResetsAt` (zero when the sample did not say) |
 | `.Impact.Items` | `Kind`, `Name`, `Location` (`path:start-end`), `Exported`, `Deleted` (a symbol the branch removed: `Location` is its place on the default branch, at its old path for a renamed file), `Callers` (outside the changed files, at most 5), `More` (the callers outside left out), `InChanged` (callers inside the changed files, not listed) |
 | `.Impact.Items.Callers` | `Relation` (`callers`, `references`, `implementations`), `Name` (the caller's qualified name, else its name), `Location` (the line of the reference, `path:line`) |
@@ -211,7 +213,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|
-| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify`, `.Peers`, `.Budget` | Never cached: asked on every render |
+| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify`, `.Peers`, `.Links`, `.Budget` | Never cached: asked on every render |
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
@@ -260,6 +262,7 @@ network. Besides the functions of `text/template` (`len`, `index`, `eq`,
 | `trunc n s` | The first `n` characters of `s` |
 | `indent s` | `s` with each non-empty line indented two spaces |
 | `join list sep` | The strings of `list` with `sep` between them |
+| `linkLine link` | An entry of `.Links.Items` on one line: `ticket: ACME-123 Log in with a passkey https://...` |
 | `default d v` | `v`, or `d` when `v` is empty or zero |
 | `age t` | The time since `t`: `<1m`, `5m`, `3h`, `2d`; empty for no time |
 | `rfc3339 t` | `t` in UTC, RFC 3339; empty for no time |
@@ -327,7 +330,7 @@ templates as you would its scripts, and treat rendered output as data.
 ## The built-in templates
 
 `prime` is the report that primes a session: the sections ENV, CLUED, FILES,
-BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY and BUILD. `context
+BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, LINKS, MEMORY and BUILD. `context
 prime`, `/clued-prime`, `prime_context` and the `ContextCollected` event
 always use the built-in one.
 
@@ -360,21 +363,23 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{end}}{{end}}{{end}}
 ```
 
-`work`, the branch, active stories and plans, and the newest handoff or
-pinned note:
+`work`, the branch, active stories and plans, the first five linked tickets
+and documents, and the newest handoff or pinned note:
 
 ```tmpl
 ---
-description: Branch, active stories and plans, and the newest handoff or pinned note
+description: Branch, active stories and plans, linked tickets and documents, and the newest handoff or pinned note
 maxChars: 2500
-sources: [git, stories, plans, memory]
+sources: [git, stories, plans, links, memory]
 ---
 branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}
 {{if .Stories.Items}}stories:
 {{range .Stories.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
 {{end}}{{end}}{{if .Plans.Items}}plans:
 {{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
-{{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
+{{end}}{{end}}{{if .Links.Items}}links:
+{{range $i, $l := .Links.Items}}{{if lt $i 5}}  {{linkLine $l}}
+{{end}}{{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
 {{indent (trunc 800 $best.Text)}}
 {{else if eq .Memory.State "fresh"}}note: none
 {{end}}

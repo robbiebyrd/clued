@@ -644,6 +644,20 @@ func setSessionMeta(t *testing.T, s session.Store) {
 	eq(t, "nested field", a.Map("worktree")["path"], "/w")
 	eq(t, "other sessions untouched", ok(s.GetSession(ctx, "acc", "c"))["title"], nil)
 
+	const k1, k2 = "00000000000000a1", "00000000000000a2"
+	must(t, s.SetSessionMeta(ctx, "acc", "a", session.Doc{session.LinksField: session.Doc{k1: session.Doc{"kind": "ticket", "id": "ACME-1", "url": "https://x/browse/ACME-1"}}}))
+	must(t, s.SetSessionMeta(ctx, "acc", "a", session.Doc{session.LinksField: session.Doc{k1: session.Doc{"kind": "ticket", "source": "prompt"}, k2: session.Doc{"kind": "ticket", "id": "ACME-2"}}}))
+	must(t, s.SetSessionMeta(ctx, "acc", "a", session.Doc{session.UserLinksField: session.Doc{k1: session.Doc{"kind": "ticket", "state": "removed"}}}))
+	for name, d := range map[string]session.Doc{
+		"get":  ok(s.GetSession(ctx, "acc", "a")),
+		"find": ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 10}))[2],
+	} {
+		first, second := d.Map(session.LinksField).Map(k1), d.Map(session.LinksField).Map(k2)
+		eq(t, name+": links are merged by attribute", []any{first["id"], first["url"], first["source"], second["id"]}, []any{"ACME-1", "https://x/browse/ACME-1", "prompt", "ACME-2"})
+		eq(t, name+": the user's links are apart", []any{d.Map(session.UserLinksField).Map(k1)["state"], first["state"]}, []any{"removed", nil})
+	}
+	eq(t, "links leave the other fields", ok(s.GetSession(ctx, "acc", "a"))["title"], "Release work")
+
 	found := ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", TitleRe: "build", Limit: 10}))
 	eq(t, "title filter is a case-insensitive regex", strs(found, "session_id"), []string{"b"})
 	eq(t, "projection", []any{found[0]["title"], found[0]["slug"], found[0]["permission_mode"]}, []any{"Build the thing", "sunny", "plan"})

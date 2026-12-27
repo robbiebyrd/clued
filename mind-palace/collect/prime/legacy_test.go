@@ -66,6 +66,18 @@ func (c *legacyCollector) CollectResult(ctx context.Context, opts Options) Resul
 			found.Unlock()
 			return "SESSION", body
 		}},
+		// LINKS came after the old collector, which has no source for it.
+		{"LINKS", func(ctx context.Context) (string, string) {
+			if c.Links == nil || opts.NoStore {
+				return "LINKS", collect.StoreDisabled
+			}
+			found, _ := c.Links.Links(ctx, c.Root, "", "")
+			var lines []string
+			for _, l := range found {
+				lines = append(lines, strings.TrimSpace(strings.ReplaceAll(l.Kind, "_", " ")+": "+l.ID+" "+l.Title)+" "+l.URL)
+			}
+			return "LINKS", strings.Join(lines, "\n")
+		}},
 		{"MEMORY", func(ctx context.Context) (string, string) { return "MEMORY", c.memory(ctx, root, opts) }},
 		{"BUILD", func(ctx context.Context) (string, string) { return "BUILD", c.build(ctx) }},
 	}

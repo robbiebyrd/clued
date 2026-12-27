@@ -133,6 +133,16 @@ type Config struct {
 	// boolean) overrides it.
 	CaptureContent *bool `json:"captureContent,omitempty"`
 
+	// CaptureLinks, when false, stops the detection of the tickets, pull
+	// requests and documents that prompts and commands name (session/links);
+	// unset means on. Those the user adds are stored whatever it says.
+	// CLUED_CAPTURE_LINKS (a boolean) overrides it.
+	CaptureLinks *bool `json:"captureLinks,omitempty"`
+	// TicketProjects are the ticket projects (ACME of ACME-123) whose bare
+	// keys count as tickets; without any, every key does that is not a known
+	// other name (UTF-8). CLUED_TICKET_PROJECTS (comma-separated) overrides it.
+	TicketProjects []string `json:"ticketProjects,omitempty"`
+
 	// CodeSync turns on code collection (session/codesync): in remote mode,
 	// the files of each worktree a session works in are mirrored to the
 	// server. Unset means off; CLUED_CODE_SYNC (a boolean) overrides it, and
@@ -222,6 +232,12 @@ func (c Config) RedactsAtCapture() bool { return c.RedactAtCapture != nil && *c.
 // CapturesContent reports whether capture keeps content (transcript lines,
 // artifact files, the content of hook events), which is the default.
 func (c Config) CapturesContent() bool { return c.CaptureContent == nil || *c.CaptureContent }
+
+// CapturesLinks reports whether the artifacts a session names are detected:
+// they are content, so not when capture is metadata-only.
+func (c Config) CapturesLinks() bool {
+	return (c.CaptureLinks == nil || *c.CaptureLinks) && c.CapturesContent()
+}
 
 // CodeSyncEnabled reports whether code sync may run on this machine: it
 // is opted in (CodeSync set and true), the plugin is in remote mode, and
@@ -404,6 +420,15 @@ func LoadConfig(path string) Config {
 			cfg.CaptureContent = &b
 		}
 	}
+	if v := os.Getenv("CLUED_CAPTURE_LINKS"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.CaptureLinks = &b
+		}
+	}
+	if v := os.Getenv("CLUED_TICKET_PROJECTS"); v != "" {
+		cfg.TicketProjects = strings.Split(v, ",")
+	}
+	cfg.TicketProjects = ticketProjects(cfg.TicketProjects)
 	if v := os.Getenv("CLUED_CODE_SYNC"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			cfg.CodeSync = &b
@@ -452,6 +477,17 @@ func LoadConfig(path string) Config {
 	setFromEnv(&cfg.SocketPath, "CLUED_SOCKET_PATH")
 	cfg.SocketPath = socketPath(cfg.SocketPath, path)
 	return cfg
+}
+
+// ticketProjects is the configured list in upper case, without blanks.
+func ticketProjects(configured []string) []string {
+	var out []string
+	for _, p := range configured {
+		if p = strings.ToUpper(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // walPath is the write-ahead log of a config file at configPath: the file's

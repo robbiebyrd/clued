@@ -323,6 +323,7 @@ func TestContextPrime(t *testing.T) {
 		"=== STORIES ===\nno plans dir",
 		"=== PLANS ===\nno plans dir",
 		"=== SESSION ===\nsession: s-prime",
+		"=== LINKS ===\nnone",
 		"=== MEMORY ===\nnone",
 		"=== BUILD ===\n=== Node Project ===",
 	} {
@@ -330,8 +331,8 @@ func TestContextPrime(t *testing.T) {
 			t.Errorf("prime lacks %q:\n%s", want, report)
 		}
 	}
-	if strings.Count(report, "\n\n=== ") != 11 {
-		t.Errorf("prime should have 12 sections:\n%s", report)
+	if strings.Count(report, "\n\n=== ") != 12 {
+		t.Errorf("prime should have 13 sections:\n%s", report)
 	}
 
 	report = answerOf(t, runContext(t, root, "prime", "--no-store", "--no-docs"))

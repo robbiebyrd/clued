@@ -32,6 +32,7 @@ func (s *Service) FullPage(ctx context.Context, sessionID string, wanted []strin
 	if err != nil {
 		return nil, fmt.Errorf("session %s: %w", sessionID, err)
 	}
+	withLinks(doc)
 	p := &FullPage{Session: doc, svc: s, id: sessionID}
 	var whole []string
 	for _, list := range wanted {

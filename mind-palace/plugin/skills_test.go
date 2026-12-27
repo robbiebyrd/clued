@@ -79,7 +79,7 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 			t.Errorf("%s: empty description", path)
 		}
 	}
-	for _, name := range []string{"clued-setup", "clued-uninstall", "clued-prime", "clued-remember"} {
+	for _, name := range []string{"clued-setup", "clued-uninstall", "clued-prime", "clued-remember", "clued-link"} {
 		if !have[name] {
 			t.Errorf("skills/%s is missing", name)
 		}

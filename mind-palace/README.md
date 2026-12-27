@@ -377,7 +377,7 @@ write to, for the files beside it; an absolute path or
 The other keys (`socketPath`, `otlpPort`, `statusLine`, `codexCapture`,
 `codexSessionsDir`, the `server*` keys below, `primeOnStart`,
 `primeTemplate`, `peerGuard`, `modelPrices`, `redactAtCapture`,
-`redactPatterns`, `excludePaths`, `captureContent`, `codeSync`,
+`redactPatterns`, `excludePaths`, `captureContent`, `captureLinks`, `ticketProjects`, `codeSync`,
 `codeSyncMaxFileBytes`, `codeSyncExclude`, `retentionDays`, `otelEndpoint`,
 `otelHeaders`, `memory`), each with its `CLUED_*` override, are listed in
 PROTOCOL.md.
@@ -386,6 +386,7 @@ PROTOCOL.md.
 
 ```bash
 mind-palace session find [--project-path re] [--git-origin re] [--query re] [--limit n]
+mind-palace session links [session] [--add ref [--kind k] [--title t]] [--remove ref]
 mind-palace session search-commands <pattern> [--session id] [--git-origin re] [--limit n]
 mind-palace session search <words…> [--session id] [--git-origin re] [--project re] [--limit n]
 mind-palace session usage [--by session|model|day] [--session id] [--git-origin re] [--project re] [--since day] [--until day] [--limit n]
@@ -448,7 +449,7 @@ panicking enricher is recorded, not fatal. Restore writes only under the
 projects and file-history directories and produces equivalent JSON whose key
 order may differ from the original file.
 
-**MCP tools.** `find_sessions`, `get_session_context`, `get_full_session`,
+**MCP tools.** `find_sessions`, `get_session_context`, `get_full_session`, `session_links`,
 `search_commands`, `search_memory`, `file_history`, `find_errors`, `get_limits`,
 `get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session`, `remember`, `forget_memory`, `prime_context`
 (the context collector's report for a `cwd`; see `mind-palace context --help`),
@@ -574,6 +575,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/agents/claudecode` | The `agentline` adapter for Claude Code's lines |
 | `session/redact` | Capture-time redaction (`redactAtCapture`, `redactPatterns`), exclusion (`excludePaths`) and metadata-only capture (`captureContent: false`, `session.WithoutContent`) as a `session.Store` decorator every client store is wrapped in, so no write path stores a secret |
 | `session/ingest` | Hook-event bookkeeping shared by the daemon and `hook run --background`: session tracking (a session of another agent than Claude Code is stored with its `agent`, from `clued_agent`, and the `project_path` its cwd gives), stamping, store write, WAL fallback; `Relabel`, behind `session migrate session-agents`, gives the sessions stored before that their agent |
+| `session/links` | The tickets, pull requests, documents and designs a session is linked to: their form in the session fields `links` and `user_links`, reading one from an address or key, and the scanner that finds them in hook events |
 | `session/codesync` | Code sync, run by `hook run --background` and `session code-sync`: resolves the worktree (id, ref, HEAD, upstream, default branch, project), enumerates with git, filters through `codefilter`, redacts and hashes changed files, uploads missing blobs and commits the change through `code/remotecode` within a budget, with state and lock files per worktree under `<config dir>/codesync/` and 24-hour back-offs on refusals; remote mode only, opt-in with `codeSync`; the hook runs it last on file-changing events, `session code-sync` runs it unbudgeted |
 | `session/catchup` | One-shot replacement for the tailers: pushes a session's transcript delta and changed artifact files, with state and lock files per session under `<config dir>/catchup/`; what `hook run --background` runs in remote mode instead of a resident tailer. `Codex` does the same for Codex's rollout files, in batches, with an offset per file (`codex.go`, `codexstate.go`), and gives a line that needs longer than a hook has a try of up to 60 seconds (`codexlong.go`) |
 | `session/embed/voyage` | The Voyage AI `session.Embedder` (int8 output at the configured dimension, plain `net/http`; no error carries the key) for the `embedding` enricher and `search_semantic` |

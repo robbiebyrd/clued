@@ -47,6 +47,7 @@ is) and absent when it refuses the project.
 | Which sessions worked here, newest first (by project, cwd, git origin, live state or hotness) | `find_sessions` | any |
 | What one session was about: model, state, title, pull request, last commands, first and last lines, memory, usage | `get_session_context` | any |
 | The whole record of a session, section by section within a budget | `get_full_session` | any |
+| Which tickets, pull requests, documents and designs a session is linked to; add or remove some | `session_links` | any |
 | Its transcript in order, page by page | `read_transcript` | any |
 | Whole lines by `seq` after a search | `get_lines` | any |
 | Where a topic was discussed (ranked word search over prompts, replies, tool calls) | `search_transcripts` | any |
@@ -96,6 +97,7 @@ are CLI subcommands (`mind-palace plan|story set-due-date|add-tag|…`).
 | `clued-prime` | Prints the clued context report for this repository: branch, divergence from the base branch, open pull request, stories, plans, last captured session and build tool | you or the user |
 | `clued-context` | Answers a question about the working tree, git state, open pull requests, project config files, toolchain or what clued captured, through the context collector rather than ad-hoc shell commands | you |
 | `clued-remember` | Writes the handoff note for the next session on this project: what was done, what is half-done, what to do next | you or the user |
+| `clued-link` | Asks the user which tickets, pull requests, documents and designs the session is about, and links them to it | you or the user |
 | `plan-storage` | Routes a design (a plan of type `dsgn`) or an implementation plan through the `mind-palace` tools instead of files under `docs/superpowers/` | you, whenever you write or read a plan |
 | `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only), offers the block in `AGENTS.md` or `CLAUDE.md` | the user only |
 | `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, takes the block out of `AGENTS.md` or `CLAUDE.md`, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
@@ -119,6 +121,7 @@ tools behave the same unless this table says otherwise.
 | `search_memory`, `remember`, `forget_memory` | Work. Automatic notes of a Codex session need the hooks and `codexCapture` |
 | `restore_session` | Works for both. A Codex session goes back into Codex's sessions folder; leave out `project_path` and `projects_dir`, which are refused for it. Give the user the `resume_command` of the result and its `notice`, when it has one: text that was masked at capture stays masked. It never replaces a file. When it refuses, the error names the cause and [clued in Codex](../codex.md#when-it-refuses) says what to do |
 | `forget_session`, `export_session` | Work. A Codex session comes back after `forget_session` when Codex changes its file, when the daemon restarts within 24 hours of the file's last change, and with the next import; [clued in Codex](../codex.md#what-is-recorded) says how to keep it out |
+| `session_links` | Works. Give `session_id` (from `find_sessions`), since Codex does not say which session calls |
 | `prime_context`, `render_context`, `list_context_templates` | Work on the repository of the call. "The current session" is the newest captured one of the directory, since Codex does not say which session calls |
 | `code_search`, `code_symbol`, `code_neighbors`, `code_outline`, `code_context`, `code_impact` | Work as in Claude Code: remote mode, project indexed |
 | `plan_*`, `story_*`, `getConfig`, `sync` | Work. A change made from Codex names no session in the document |

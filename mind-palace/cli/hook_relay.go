@@ -23,6 +23,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
@@ -141,6 +142,7 @@ func relayService(cfg session.Config, configDir string, store session.Store, pro
 		WALPath: cfg.WalPath,
 		Timeout: relayBudget,
 		Remote:  true,
+		Links:   links.ScannerFor(cfg),
 
 		MayStore: relayMayStore(cfg, configDir, problems),
 	}

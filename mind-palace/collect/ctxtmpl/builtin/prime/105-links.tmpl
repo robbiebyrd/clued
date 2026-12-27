@@ -1,0 +1,5 @@
+{{- section "LINKS"}}
+{{if ne .Links.State "fresh"}}{{.Links.Sentinel}}{{else}}
+{{- range $i, $l := .Links.Items}}{{if $i}}
+{{end}}{{linkLine $l}}{{else}}none{{end}}
+{{- end}}
