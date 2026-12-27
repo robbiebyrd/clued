@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "2"
 created: "2026-12-27T20:14:40.432Z"
-updated: "2026-12-27T20:16:50.265Z"
+updated: "2026-12-27T20:24:15.117Z"
 started: "2026-12-27T20:16:50.265Z"
 tags:
   - enrichers
@@ -27,11 +27,11 @@ links:
       - mind-palace/session/embed/voyage/voyage.go
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # A rate-limited embedding batch fails its lines for good
@@ -63,3 +63,5 @@ When Voyage AI answers 429 (the free tier allows 3 requests and 10K tokens a min
 - [ ] [MANUAL] On clued.cloud, after the release, a 429 from Voyage logs a Warn and the lines are embedded on a later pass; `transcript_lines` gains no new `enrichments.embedding_failed` with message `voyage: rate limited`.
 
 ## Work Log
+
+### 2026-12-27T20:23:52.295Z - Root cause confirmed on clued.cloud: 123 `transcript_lines` carry `enrichments.embedding_failed` with `voyage: rate limited` (53 embedded) fifteen minutes after the opt-in at 20:05 UTC; the Voyage key is on the free tier (3 requests, 10K tokens a minute). Fix on branch `fix/transient-embedding` (worktree ~/clued-wt-embed): `session.ErrTransient` and `session.Transient`, `enrich.settle` logs a Warn and writes nothing, `runEnricher` reports a `held` result that `watermark.done` leaves untouched so the next pass re-reads the same range; `voyage.ErrRateLimited` and a transport error are transient. Tests first (compile failure as RED), then green: `go test -race ./...` whole module, gofmt, vet on Linux and Windows. PROTOCOL.md (embedding enricher and Voyage passages) and docs/session-capture.md updated. Open: the 123 failed lines need a one-off requeue once the fix is deployed.
