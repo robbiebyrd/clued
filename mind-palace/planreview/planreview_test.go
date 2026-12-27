@@ -681,3 +681,72 @@ func TestAnEscapedSecretInAnAnswerIsMasked(t *testing.T) {
 		t.Errorf("summary = %q", decoded["summary"])
 	}
 }
+
+// pemKey is a private key block as a reviewer could quote one.
+func pemKey(body string) string {
+	return "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----"
+}
+
+func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
+	ask := func(t *testing.T, in Input, opts Options, review func(context.Context, int) (Answer, error)) Review {
+		t.Helper()
+		return mustRun(t, []Reviewer{&fake{name: "a", review: review}}, in, opts).Reviews[0]
+	}
+	summary := func(text string) func(context.Context, int) (Answer, error) {
+		return func(context.Context, int) (Answer, error) {
+			return Answer{Verdict: VerdictReady, Summary: text}, nil
+		}
+	}
+	invalid := func(text string) func(context.Context, int) (Answer, error) {
+		return failing(&InvalidAnswerError{Text: text, Problem: "it is not in the format"})
+	}
+
+	t.Run("other white space between the words of a private span", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>the merger\u00a0with Initech</private>\n"
+		for _, quoted := range []string{"the merger with Initech", "the\u00a0merger\u2003with\u00a0Initech", "the merger\u0085with Initech"} {
+			if r := ask(t, in, Options{}, summary("It names "+quoted+".")); strings.Contains(r.Summary, "Initech") {
+				t.Errorf("%q came back: %q", quoted, r.Summary)
+			}
+		}
+	})
+
+	t.Run("a private span with a credential in it", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>the vault opens with " + secretKey + " on Fridays</private>\n"
+		r := ask(t, in, Options{}, summary("It says the vault opens with "+secretKey+" on Fridays."))
+		if strings.Contains(r.Summary, "vault") || strings.Contains(r.Summary, "Fridays") || strings.Contains(r.Summary, secretKey) {
+			t.Errorf("summary = %q", r.Summary)
+		}
+	})
+
+	t.Run("a private key in the plan and another one in the answer", func(t *testing.T) {
+		in := input
+		in.Content = "Plan.\n<private>" + pemKey("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nPLANKEYLINE2PLANKEYLINE2PLANKEY2") + "</private>\n"
+		r := ask(t, in, Options{}, summary("Found:\n"+pemKey("OTHERKEYLINE1OTHERKEYLINE1OTHERK\nOTHERKEYLINE2OTHERKEYLINE2OTHERK")))
+		if strings.Contains(r.Summary, "OTHERKEYLINE") {
+			t.Errorf("summary = %q", r.Summary)
+		}
+	})
+
+	t.Run("an escaped secret in text that is not JSON", func(t *testing.T) {
+		r := ask(t, input, Options{}, invalid(`Here it is: {"summary":"key sk\u002dabcdefghijklmnopqrstuvwxyz123456"} and more`))
+		if strings.Contains(r.Answer, secretKey) || strings.Contains(unescapeJSON(r.Answer), secretKey) || r.Answer == "" {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+
+	t.Run("a number in a JSON answer", func(t *testing.T) {
+		r := ask(t, input, Options{RedactPatterns: []string{`\b4\d{15}\b`}}, invalid(`{"verdict":"perhaps","card":4111111111111111,"n":3}`))
+		if strings.Contains(r.Answer, "4111111111111111") || !strings.Contains(r.Answer, `"n":3`) {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+
+	t.Run("an answer without anything to mask stays as it is", func(t *testing.T) {
+		const text = "I can not answer in <JSON> & \\n more."
+		if r := ask(t, input, Options{}, invalid(text)); r.Answer != text {
+			t.Errorf("answer = %q", r.Answer)
+		}
+	})
+}

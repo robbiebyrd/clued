@@ -1,6 +1,7 @@
 package planreview
 
 import (
+	"bytes"
 	"cmp"
 	_ "embed"
 	"encoding/json"
@@ -8,7 +9,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
@@ -57,7 +61,7 @@ func BuildPrompt(in Input, patterns []string) (Prompt, error) {
 		"{{plan}}", strings.TrimRight(in.Content, "\n"),
 	).Replace(promptTemplate))
 	names := redact.Merge(append([]string{}, masked...), fired)
-	private := privateMatchers(in.Focus, in.Content)
+	private := privateMatchers(redactor, in.Focus, in.Content)
 	return Prompt{Text: text, Bytes: len(text), Masked: names, redactor: redactor, private: private}, nil
 }
 
@@ -117,10 +121,16 @@ func privateTexts(s string) []string {
 	}
 }
 
+// betweenWords matches what strings.Fields takes for white space, which is
+// more than \s: the no-break space and the other Unicode spaces too.
+const betweenWords = `[\s\v\x{85}\p{Z}]+`
+
 // privateMatchers match what the private spans of the texts hold, each span
 // as a whole and line by line, with any white space between its words. A
-// reviewer that reads the plan file sees the spans, and may quote them.
-func privateMatchers(texts ...string) []*regexp.Regexp {
+// reviewer that reads the plan file sees the spans, and may quote them. Each
+// is also matched as the redactor leaves it, because maskAnswer runs the
+// redactor first.
+func privateMatchers(redactor *redact.Redactor, texts ...string) []*regexp.Regexp {
 	var patterns []string
 	add := func(text string) {
 		words := strings.Fields(text)
@@ -130,13 +140,19 @@ func privateMatchers(texts ...string) []*regexp.Regexp {
 		for i, word := range words {
 			words[i] = regexp.QuoteMeta(word)
 		}
-		patterns = append(patterns, strings.Join(words, `\s+`))
+		patterns = append(patterns, strings.Join(words, betweenWords))
+	}
+	both := func(text string) {
+		add(text)
+		if masked, fired := redactor.String(text); len(fired) > 0 {
+			add(masked)
+		}
 	}
 	for _, text := range texts {
 		for _, span := range privateTexts(text) {
-			add(span)
+			both(span)
 			for line := range strings.Lines(span) {
-				add(line)
+				both(line)
 			}
 		}
 	}
@@ -150,9 +166,12 @@ func privateMatchers(texts ...string) []*regexp.Regexp {
 	return matchers
 }
 
-// maskAnswer masks a text that a reviewer wrote: what the private spans held,
-// then the rules that masked the prompt.
+// maskAnswer masks a text that a reviewer wrote: with the rules that masked
+// the prompt, then what the private spans held, then the rules once more. The
+// rules go first, because a private line found inside a credential would
+// break it up and leave its rest unmasked.
 func (p Prompt) maskAnswer(s string) string {
+	s, _ = p.redactor.String(s)
 	for _, private := range p.private {
 		s = private.ReplaceAllLiteralString(s, privateMask)
 	}
@@ -160,25 +179,58 @@ func (p Prompt) maskAnswer(s string) string {
 	return s
 }
 
-// maskAnswerText is maskAnswer for a text that may be JSON, in which a secret
-// can be written with escapes that the rules do not see: its strings are
-// masked as they read once decoded.
+// maskAnswerText is maskAnswer for the text of an answer that did not fit the
+// format. It is shown, not parsed again, so it need not stay as it was: a
+// secret can be written with JSON escapes, which the rules do not see, and
+// then the text is masked as it reads once decoded.
 func (p Prompt) maskAnswerText(s string) string {
+	decoder := json.NewDecoder(strings.NewReader(s))
+	decoder.UseNumber()
 	var value any
-	if json.Unmarshal([]byte(s), &value) == nil {
-		if raw, err := json.Marshal(p.maskValue(value)); err == nil {
-			return string(raw)
+	if decoder.Decode(&value) == nil && !decoder.More() && onlySpace(decoder.Buffered()) {
+		var out bytes.Buffer
+		encoder := json.NewEncoder(&out)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(p.maskValue(value)) == nil {
+			return p.maskAnswer(strings.TrimSuffix(out.String(), "\n"))
 		}
 	}
-	return p.maskAnswer(s)
+	masked := p.maskAnswer(s)
+	decoded := unescapeJSON(s)
+	if decoded == s {
+		return masked
+	}
+	// Does the decoded text hold something that the text as written hid?
+	if both := p.maskAnswer(decoded); both != unescapeJSON(masked) {
+		return both
+	}
+	return masked
+}
+
+// onlySpace reports whether nothing but white space is left to read.
+func onlySpace(rest interface{ Read([]byte) (int, error) }) bool {
+	var buf [512]byte
+	for {
+		n, err := rest.Read(buf[:])
+		if strings.TrimSpace(string(buf[:n])) != "" {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+	}
 }
 
 // maskValue masks every string of a decoded JSON value, the names of an
-// object included.
+// object included, and a number that the rules take for a secret.
 func (p Prompt) maskValue(value any) any {
 	switch v := value.(type) {
 	case string:
 		return p.maskAnswer(v)
+	case json.Number:
+		if masked := p.maskAnswer(v.String()); masked != v.String() {
+			return masked
+		}
 	case []any:
 		for i := range v {
 			v[i] = p.maskValue(v[i])
@@ -191,4 +243,47 @@ func (p Prompt) maskValue(value any) any {
 		return masked
 	}
 	return value
+}
+
+// unescapeJSON reads the escapes of a JSON string wherever they stand in s,
+// as a program would that takes s, or a part of it, for JSON. What is no
+// escape stays.
+func unescapeJSON(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	simple := map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+	hex := func(at int) (rune, bool) {
+		if at+6 > len(s) || s[at] != '\\' || s[at+1] != 'u' {
+			return 0, false
+		}
+		n, err := strconv.ParseUint(s[at+2:at+6], 16, 16)
+		return rune(n), err == nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		if c, ok := simple[s[i+1]]; ok {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		r, ok := hex(i)
+		if !ok {
+			b.WriteByte(s[i])
+			continue
+		}
+		i += 5
+		if utf16.IsSurrogate(r) {
+			if low, ok := hex(i + 1); ok && utf16.DecodeRune(r, low) != utf8.RuneError {
+				r = utf16.DecodeRune(r, low)
+				i += 6
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
