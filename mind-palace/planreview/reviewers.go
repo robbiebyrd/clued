@@ -5,5 +5,7 @@ package planreview
 func All(s Settings) []Reviewer {
 	return []Reviewer{
 		// One line for each adapter, in the order of the Name constants.
+		newOpenAI(s),
+		newAnthropic(s),
 	}
 }
