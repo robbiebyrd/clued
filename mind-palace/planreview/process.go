@@ -64,27 +64,61 @@ var outerSession = []string{
 var cluedSecrets = []string{"CLUED_SERVER_TOKEN", "CLUED_SERVER_TOKENS", "CLUED_SERVER_KEY", "CLUED_MONGO_URL"}
 
 // secretWords mark a variable as a secret when its name contains one.
-var secretWords = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"}
+// secretParts do so only as a whole part between underscores: PAT is in PATH,
+// PASS in COMPASS, and PWD is the working folder.
+var (
+	secretWords = []string{"KEY", "TOKEN", "SECRET", "PASSW", "PASSPHRASE", "CREDENTIAL", "AUTH", "COOKIE", "DSN"}
+	secretParts = []string{"PASS", "PWD", "PAT"}
+)
+
+// proxies are what a CLI needs to reach its provider. A login in the address
+// of one stays, since the CLI can not do without it.
+var proxies = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+
+// secretName reports whether a variable of this name, in upper case, looks
+// like a secret.
+func secretName(name string) bool {
+	if name == "PWD" || name == "OLDPWD" {
+		return false
+	}
+	if slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(name, word) }) {
+		return true
+	}
+	for part := range strings.SplitSeq(name, "_") {
+		if slices.Contains(secretParts, part) {
+			return true
+		}
+	}
+	return false
+}
 
 // childEnv is the environment of a CLI reviewer: the parent's, without what
-// marks an outer agent session and without everything that looks like a secret
-// except the variables in keep, the reviewer's own provider keys. A reviewer
-// can run commands such as `env`, also in Codex's read-only sandbox, and what
-// it sees can end up in its answer at the provider.
+// marks an outer agent session and without everything that looks like a
+// secret, by its name or by a value that the masking rules know, such as a key
+// or an address with a login. The variables in keep stay: the reviewer's own
+// provider keys. What a reviewer can see can end up in its answer and at its
+// provider.
 func childEnv(parent []string, keep ...string) []string {
 	env := make([]string, 0, len(parent)+1)
 	for _, kv := range parent {
-		name, _, _ := strings.Cut(kv, "=")
+		name, value, _ := strings.Cut(kv, "=")
 		name = strings.ToUpper(name) // Windows ignores the case of names
-		secret := slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(name, word) })
 		switch {
 		case name == session.NoCaptureEnv, slices.Contains(outerSession, name), slices.Contains(cluedSecrets, name):
-		case secret && !slices.Contains(keep, name):
+		case slices.Contains(keep, name), slices.Contains(proxies, name):
+			env = append(env, kv)
+		case secretName(name), holdsSecret(value):
 		default:
 			env = append(env, kv)
 		}
 	}
 	return append(env, session.NoCaptureEnv+"=1")
+}
+
+// holdsSecret reports whether a built-in masking rule finds a secret in value.
+func holdsSecret(value string) bool {
+	_, fired := maskBuiltin(value)
+	return len(fired) > 0
 }
 
 // cliResult is what a CLI that ran to its end left behind.

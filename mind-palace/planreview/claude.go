@@ -21,6 +21,11 @@ const anthropicAPIKey = "ANTHROPIC_API_KEY"
 // claudeLoginFix is the command that signs Claude Code in.
 const claudeLoginFix = "claude auth login"
 
+// claudeNotice is what the user is told before Claude Code reviews: its file
+// tools reach the whole repository (testdata/README.md).
+const claudeNotice = "Claude Code runs in the repository and can read every file in it, the plan file as it is among them. " +
+	"Masking covers only the text that is sent. What Claude Code reads can go to Anthropic."
+
 // claudeReviewer asks the installed Claude Code, with the user's login. What
 // the CLI does is recorded in testdata/README.md.
 type claudeReviewer struct{ settings Settings }
@@ -60,7 +65,7 @@ func (claudeReviewer) Check(ctx context.Context) Availability {
 	case !signedIn && os.Getenv(anthropicAPIKey) == "":
 		return Availability{State: StateNoLogin, Reason: "Claude Code is not signed in", Fix: claudeLoginFix}
 	}
-	return Availability{State: StateReady}
+	return Availability{State: StateReady, Notice: claudeNotice}
 }
 
 func (r claudeReviewer) Review(ctx context.Context, req Request) (Answer, error) {

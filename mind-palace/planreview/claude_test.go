@@ -63,6 +63,13 @@ func TestClaudeKeyIsRemovedWhenThereIsALogin(t *testing.T) {
 	}
 }
 
+func TestClaudeNotice(t *testing.T) {
+	fakeCLI(t, NameClaude, fakeConfig{SignedIn: true})
+	if a := (claudeReviewer{}).Check(t.Context()); !a.Ready() || !strings.Contains(a.Notice, "repository") {
+		t.Errorf("the notice does not say what Claude Code can read: %+v", a)
+	}
+}
+
 func TestClaudeCheck(t *testing.T) {
 	fakeCLI(t, NameClaude, fakeConfig{SignedIn: true})
 	if a := (claudeReviewer{}).Check(t.Context()); !a.Ready() {

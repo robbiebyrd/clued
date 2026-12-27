@@ -4725,7 +4725,10 @@ reviewer that is not ready, which is not contacted, a login or key that is
 not accepted, a rate limit, and a plan too large for the model); `timeout`;
 `refused` (by the model); or `invalid_answer` (twice not in the asked format;
 `answer` holds the text). Any status but `ok` has a `reason` and no `verdict`,
-`summary`, `findings` or `questions`. `model` is left out when it is not
+`summary`, `findings` or `questions`. What a reviewer wrote (`summary`, the
+texts of `findings`, `questions`, `answer`) is masked with the rules that
+masked the plan before it is printed: a reviewer that reads files can quote a
+secret. `model` is left out when it is not
 known, `usage` when no tokens were reported, and `cost_usd`, an estimate in US
 dollars, when the model's price is not known. In `usage` the input, cache
 read and cache write counters do not overlap, and the two cache counters are
@@ -4758,7 +4761,10 @@ run would send. `bytes` is the size of `prompt`; `reviewers` are the
 ```
 
 `kind` is `cli` for a reviewer that runs on this machine and can read the
-repository, `api` for one that sees only the text sent. `state` is `ready`,
+repository, `api` for one that sees only the text sent. A `cli` reviewer runs
+without the variables of the environment that look like a secret by name or
+by value, apart from its own provider's key when it has no login; the
+commands that Codex runs get only `HOME`, `PATH` and the like. `state` is `ready`,
 `not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
 user before the first use), `key_source` (the provider's variable or
 `config.json`, for an `api` reviewer with a key) and `unknown_preselected` are

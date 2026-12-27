@@ -39,7 +39,8 @@ func TestCodexGoodAnswer(t *testing.T) {
 	want := []string{
 		"exec", "-", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config",
 		"--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
-		"-c", `approval_policy="never"`, "--skip-git-repo-check", "--model", "configured", "--json",
+		"-c", `approval_policy="never"`, "-c", `shell_environment_policy.inherit="core"`,
+		"--skip-git-repo-check", "--model", "configured", "--json",
 		"--output-schema", "<file>", "-o", "<file>",
 	}
 	if !slices.Equal(args, want) {
@@ -141,5 +142,23 @@ func TestCodexCheck(t *testing.T) {
 	t.Setenv("CODEX_API_KEY", "a-key")
 	if a := (codexReviewer{}).Check(t.Context()); !a.Ready() {
 		t.Errorf("with CODEX_API_KEY: %+v", a)
+	}
+	if a := (codexReviewer{}).Check(t.Context()); !strings.Contains(a.Notice, "any file") {
+		t.Errorf("the notice does not say what Codex can read: %q", a.Notice)
+	}
+}
+
+// With a login the key would be one more secret in the reviewer's hands, and
+// perhaps another account than the user means.
+func TestCodexKeyIsRemovedWhenThereIsALogin(t *testing.T) {
+	for signedIn, want := range map[bool]bool{true: false, false: true} {
+		dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: signedIn, Review: goodAnswer(t, NameCodex)})
+		t.Setenv("CODEX_API_KEY", "a-key")
+		if _, err := (codexReviewer{}).Review(t.Context(), request(t)); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := lastCall(t, dir).env("CODEX_API_KEY"); has != want {
+			t.Errorf("signed in %v: the child has the key: %v", signedIn, has)
+		}
 	}
 }

@@ -28,27 +28,34 @@ type codexReviewer struct{ settings Settings }
 func (codexReviewer) Name() string    { return NameCodex }
 func (codexReviewer) Company() string { return CompanyOpenAI }
 
-func codexEnv() []string { return childEnv(os.Environ(), codexAPIKey, "OPENAI_API_KEY") }
+// codexNotice is what the user is told before Codex reviews: its sandbox
+// stops writes and the network, not reads (testdata/README.md).
+const codexNotice = "Codex runs in the repository and can read any file that you can read, in it and outside it, " +
+	"the plan file as it is among them. Masking covers only the text that is sent. What Codex reads can go to OpenAI."
 
-// Check asks `codex login status`, which reads the stored login and contacts
-// nobody. It does not look at CODEX_API_KEY, so that is asked first.
+// codexSignedIn asks `codex login status`, which reads the stored login and
+// contacts nobody. It does not look at CODEX_API_KEY.
+func codexSignedIn(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, cliCheckTimeout)
+	defer cancel()
+	res, err := runCLI(ctx, NameCodex, "", childEnv(os.Environ()), "", "login", "status")
+	return err == nil && res.code == 0, err
+}
+
+// Check says ready with a stored login, and without one when CODEX_API_KEY is
+// set.
 func (codexReviewer) Check(ctx context.Context) Availability {
 	if _, err := findCLI(NameCodex); err != nil {
 		return Availability{State: StateNotInstalled, Reason: err.Error()}
 	}
-	if os.Getenv(codexAPIKey) != "" {
-		return Availability{State: StateReady}
-	}
-	ctx, cancel := context.WithTimeout(ctx, cliCheckTimeout)
-	defer cancel()
-	res, err := runCLI(ctx, NameCodex, "", codexEnv(), "", "login", "status")
+	signedIn, err := codexSignedIn(ctx)
 	switch {
+	case signedIn, os.Getenv(codexAPIKey) != "":
+		return Availability{State: StateReady, Notice: codexNotice}
 	case err != nil:
 		return Availability{State: StateNoLogin, Reason: "`codex login status` gave no answer", Fix: "codex login"}
-	case res.code != 0:
-		return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
 	}
-	return Availability{State: StateReady}
+	return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
 }
 
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {
@@ -63,13 +70,22 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 	if err := os.WriteFile(schema, req.Schema, 0o600); err != nil {
 		return failed, errors.New("the temporary folder can not be written")
 	}
-	res, err := runCLI(ctx, NameCodex, req.Dir, codexEnv(), req.Prompt,
+	// With a login the key stays behind: it is one secret less in the hands of
+	// the reviewer, and the login is what the user means to use.
+	var keep []string
+	if signedIn, _ := codexSignedIn(ctx); !signedIn {
+		keep = []string{codexAPIKey}
+	}
+	res, err := runCLI(ctx, NameCodex, req.Dir, childEnv(os.Environ(), keep...), req.Prompt,
 		"exec", "-",
 		"--sandbox", "read-only",
 		"--ephemeral",
 		"--ignore-user-config",
 		"--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
 		"-c", `approval_policy="never"`,
+		// The commands that Codex runs get HOME, PATH and the like, and
+		// nothing else of this environment.
+		"-c", `shell_environment_policy.inherit="core"`,
 		// A plan can live outside a git repository. The flag does not make
 		// Codex trust the folder: its .codex/config.toml stays unread.
 		"--skip-git-repo-check",

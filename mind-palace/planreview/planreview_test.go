@@ -599,3 +599,37 @@ func TestSettings(t *testing.T) {
 		}
 	}
 }
+
+// A reviewer can read files and its answer is printed and may be saved in the
+// plan, so what it answers is masked like what it was sent.
+func TestWhatAReviewerAnswersIsMasked(t *testing.T) {
+	leaking := func(context.Context, int) (Answer, error) {
+		return Answer{
+			Verdict: VerdictNeedsChanges,
+			Summary: "The key is " + secretKey + ".",
+			Findings: []Finding{{
+				Severity: SeverityMajor, Section: "Bluebird", Title: "Found " + secretKey, Problem: "It says Bluebird.",
+				Evidence: "export KEY=" + secretKey, Suggestion: "Rotate " + secretKey,
+			}},
+			Questions: []string{"Is " + secretKey + " still valid for Bluebird?"},
+		}, nil
+	}
+	notJSON := failing(&InvalidAnswerError{Text: "I found " + secretKey + " in Bluebird.", Problem: "it is not JSON"})
+	res := mustRun(t, []Reviewer{&fake{name: "a", review: leaking}, &fake{name: "b", review: notJSON}}, input,
+		Options{RedactPatterns: []string{"Bluebird"}})
+	if res.Reviews[0].Status != StatusOK || res.Reviews[1].Status != StatusInvalidAnswer || res.Reviews[1].Answer == "" {
+		t.Fatalf("%+v", res.Reviews)
+	}
+	raw, err := json.Marshal(res.Reviews)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{secretKey, "Bluebird"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("the reviews hold %q: %s", secret, raw)
+		}
+	}
+	if f := res.Reviews[0].Findings[0]; f.Severity != SeverityMajor || !strings.Contains(f.Evidence, "[REDACTED:") {
+		t.Errorf("%+v", f)
+	}
+}

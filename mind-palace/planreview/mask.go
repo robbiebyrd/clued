@@ -23,6 +23,9 @@ type Prompt struct {
 	Bytes int `json:"bytes"`
 	// Masked names the masking rules that fired, sorted; never nil.
 	Masked []string `json:"masked"`
+
+	// redactor is what masked Text; Run masks the answers with it.
+	redactor *redact.Redactor
 }
 
 // BuildPrompt returns the exact text that Run sends to every reviewer for the
@@ -48,7 +51,7 @@ func BuildPrompt(in Input, patterns []string) (Prompt, error) {
 		"{{plan}}", strings.TrimRight(in.Content, "\n"),
 	).Replace(promptTemplate))
 	names := redact.Merge(append([]string{}, masked...), fired)
-	return Prompt{Text: text, Bytes: len(text), Masked: names}, nil
+	return Prompt{Text: text, Bytes: len(text), Masked: names, redactor: redactor}, nil
 }
 
 // maskBuiltin masks with the rules that need no configuration.

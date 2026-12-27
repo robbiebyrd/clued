@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // DefaultTimeout is how long a reviewer may take when Options does not say.
@@ -203,14 +205,35 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	}
 	wg.Wait()
 	for i := range res.Reviews {
+		r := &res.Reviews[i]
+		r.mask(prompt.redactor)
 		// One after the other: Cost need not be safe for concurrent use.
-		if r := &res.Reviews[i]; opts.Cost != nil && r.Usage != (Usage{}) {
+		if opts.Cost != nil && r.Usage != (Usage{}) {
 			if usd, ok := opts.Cost(r.Model, r.Usage); ok {
 				r.CostUSD = usd
 			}
 		}
 	}
 	return res, nil
+}
+
+// mask masks what the reviewer wrote, with the rules that masked the prompt. A
+// reviewer that reads files can quote a secret, and its answer is printed and
+// may be saved in the plan.
+func (r *Review) mask(redactor *redact.Redactor) {
+	text := func(s *string) { *s, _ = redactor.String(*s) }
+	for _, s := range []*string{&r.Reason, &r.Summary, &r.Answer} {
+		text(s)
+	}
+	for i := range r.Findings {
+		f := &r.Findings[i]
+		for _, s := range []*string{&f.Section, &f.Title, &f.Problem, &f.Evidence, &f.Suggestion} {
+			text(s)
+		}
+	}
+	for i := range r.Questions {
+		text(&r.Questions[i])
+	}
 }
 
 // review asks one reviewer, and once more after an invalid answer.

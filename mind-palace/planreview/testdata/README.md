@@ -82,8 +82,8 @@ schema's text as an argument.
 ```
 codex exec - --sandbox read-only --ephemeral --ignore-user-config
   --disable hooks --disable apps --disable plugins --disable remote_plugin
-  -c 'approval_policy="never"' --skip-git-repo-check --model <model> --json
-  --output-schema <file> -o <file>
+  -c 'approval_policy="never"' -c 'shell_environment_policy.inherit="core"'
+  --skip-git-repo-check --model <model> --json --output-schema <file> -o <file>
 ```
 
 Folder: the repository. Prompt: stdin.
@@ -97,6 +97,7 @@ Folder: the repository. Prompt: stdin.
 | `--disable hooks` | A second lock: with trust bypassed, hooks ran under `--ignore-user-config` and did not with this flag |
 | `--disable apps`, `plugins`, `remote_plugin` | Without them a run fetched the account's app tools and **updated an installed remote plugin** under `~/.codex/plugins/cache`. With them only `models_cache.json` changed. The three were tried together, not one by one |
 | `-c approval_policy="never"` | Removes the approval warning on stderr. `exec` rejects approval requests in any case. `-c` is called deprecated in `--help`, and works |
+| `-c shell_environment_policy.inherit="core"` | The commands that Codex runs then see `HOME`, `LANG`, `LOGNAME`, `PATH`, `PWD`, `SHELL` and `USER` and nothing else of the environment. Without it they see every variable, also one whose name holds `TOKEN`: the default excludes are off. Tried with `codex sandbox -- /usr/bin/env`, which calls no model |
 | `--skip-git-repo-check` | A plan can live outside a git repository, where Codex refuses to run without it. It does not trust the folder: a project's `.codex/config.toml` stayed unread and its MCP server did not start, with and without a repository (`Untrusted project-local configuration is disabled.` on stderr). Not tried: a project that the user's `config.toml` trusts |
 | `--model` | `--json` never names the model, so the adapter has to know it. The default was `gpt-6.3-astra` |
 | `--json` | Token usage by kind, and errors as events. Without it stderr has one total only |

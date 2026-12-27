@@ -238,10 +238,17 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 		"CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
 		"CLUED_SERVER_TOKEN", "CLUED_SERVER_TOKENS", "CLUED_SERVER_KEY", "CLUED_MONGO_URL",
 		"GEMINI_API_KEY", "github_token", "My_Secret_Thing", "DB_PASSWORD", "GOOGLE_APPLICATION_CREDENTIALS", "AWS_ACCESS_KEY_ID",
+		"OPENAI_API_KEY", "SENTRY_DSN", "DB_PASS", "MYSQL_PWD", "NPM_AUTH", "SSH_AUTH_SOCK", "GH_PAT", "SESSION_COOKIE",
 	}
-	stay := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "HTTPS_PROXY", "SOMETHING_ELSE"}
+	// A value that the masking rules know is a secret under any name; the
+	// proxies stay, because the CLI can not reach its provider without them.
+	secretValues := map[string]string{
+		"REPORT_TARGET": "https://deploy:hunter2hunter2@db.example.com/reports",
+		"SOME_SETTING":  secretKey,
+	}
+	stay := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "HTTPS_PROXY", "SOMETHING_ELSE", "PATH_OF_PATTERNS", "COMPASS_MODE"}
 	own := map[string][]string{
-		NameCodex:  {"CODEX_API_KEY", "OPENAI_API_KEY"},
+		NameCodex:  {"CODEX_API_KEY"},
 		NameClaude: {"ANTHROPIC_API_KEY"},
 	}
 	for _, r := range cliReviewers() {
@@ -250,6 +257,11 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 			for _, name := range slices.Concat(gone, stay, own[NameCodex], own[NameClaude]) {
 				t.Setenv(name, "value-of-"+name)
 			}
+			for name, value := range secretValues {
+				t.Setenv(name, value)
+			}
+			const proxy = "http://proxyuser:proxypass1234@proxy.example.com:3128"
+			t.Setenv("HTTP_PROXY", proxy)
 			t.Setenv("CLUED_NO_CAPTURE", "0")
 			req := request(t)
 			if _, err := r.Review(t.Context(), req); err != nil {
@@ -259,7 +271,13 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 			if v, _ := call.env("CLUED_NO_CAPTURE"); v != "1" {
 				t.Errorf("CLUED_NO_CAPTURE = %q", v)
 			}
+			if v, _ := call.env("HTTP_PROXY"); v != proxy {
+				t.Errorf("HTTP_PROXY = %q", v)
+			}
 			absent := slices.Clone(gone)
+			for name := range secretValues {
+				absent = append(absent, name)
+			}
 			for other, names := range own {
 				if other != r.Name() {
 					absent = append(absent, names...)
