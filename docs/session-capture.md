@@ -339,6 +339,10 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `memory.minPrompts` | `2` | | Fewest prompts a session needs for a note |
 | `memory.budgetTokens` | `1500` | `CLUED_MEMORY_BUDGET` | Token budget of the prime report's MEMORY bundle |
 | `memory.exclude` | `[]` | | Project path globs (the `excludePaths` syntax) whose sessions get no memory; `CLUED_MEMORY=off` in a session's environment keeps that one session out |
+| `planReview.reviewers` | `[]` | `CLUED_PLAN_REVIEW_REVIEWERS` | The reviewers preselected when a plan review by other models is offered (`["codex", "gemini"]`; the variable: `codex,gemini`); you always see and confirm the choice. The names are `codex`, `claude`, `gemini-cli`, `antigravity`, `openai`, `gemini` and `anthropic`. No `planReview` setting can come from a repository's `mind-palace.config.yaml` or from a server through `session config-pull`, and none is sent to one |
+| `planReview.models` | `{}` | `CLUED_PLAN_REVIEW_MODELS` | The model a reviewer uses instead of its default (`{"<reviewer>": "<model>"}`); the variable, `<reviewer>=<model>` pairs separated by commas, replaces the whole map |
+| `planReview.timeoutSeconds` | `300` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | Time limit of each reviewer, in seconds |
+| `planReview.keys` | `{}` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | API keys by provider (`openai`, `anthropic`, `gemini`), stored by `mind-palace plan review-key set`; the provider's own variable wins over the stored key. Never printed or logged; the file is written `0600` |
 
 `otelEndpoint` sends clued's own traces out. The other direction, Claude
 Code's OpenTelemetry events (API requests with cost and tokens, API errors,

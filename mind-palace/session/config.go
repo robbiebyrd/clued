@@ -172,6 +172,10 @@ type Config struct {
 	// Memory configures native memory (session/memory); the key is
 	// "memory".
 	Memory MemoryConfig `json:"memory"`
+
+	// PlanReview configures the review of plans by other models. It holds
+	// API keys, which it never prints.
+	PlanReview PlanReview `json:"planReview"`
 }
 
 // The memory engines: extract (free, deterministic, the default), claude
@@ -456,6 +460,7 @@ func LoadConfig(path string) Config {
 		}
 	}
 	cfg.Memory = cfg.Memory.withDefaults()
+	cfg.PlanReview = cfg.PlanReview.resolved()
 
 	cfg.ProjectsDir = expandHome(cfg.ProjectsDir)
 	cfg.FileHistoryDir = expandHome(cfg.FileHistoryDir)
