@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["ready", "needs_changes", "rethink"] },
+    "summary": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
+          "section": { "type": "string" },
+          "title": { "type": "string" },
+          "problem": { "type": "string" },
+          "evidence": { "type": "string" },
+          "suggestion": { "type": "string" }
+        },
+        "required": ["severity", "section", "title", "problem", "evidence", "suggestion"],
+        "additionalProperties": false
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["verdict", "summary", "findings", "questions"],
+  "additionalProperties": false
+}

@@ -1,0 +1,294 @@
+// Package planreview asks other AI models to judge a plan. It holds the
+// prompt, the format of the answer, the masking of what leaves the machine,
+// and Run, which asks several reviewers at the same time. Each reviewer (an
+// installed CLI or a provider's API) is an adapter behind Reviewer, listed in
+// All.
+package planreview
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultTimeout is how long a reviewer may take when Options does not say.
+const DefaultTimeout = 5 * time.Minute
+
+const (
+	// stopGrace is how long Run waits, after the timeout, for a reviewer to
+	// end what it started, such as a child process. Then it goes on without it.
+	stopGrace = 10 * time.Second
+	// maxReason caps the reason of a Review, in bytes.
+	maxReason = 1000
+)
+
+// States of an Availability.
+const (
+	StateReady        = "ready"
+	StateNotInstalled = "not_installed"
+	StateNoKey        = "no_key"
+	StateNoLogin      = "no_login" // installed, but not signed in
+)
+
+// Statuses of a Review.
+const (
+	StatusOK            = "ok"
+	StatusFailed        = "failed"
+	StatusTimeout       = "timeout"
+	StatusRefused       = "refused"
+	StatusInvalidAnswer = "invalid_answer"
+)
+
+// The errors an adapter returns for what Run or the user can act on. An
+// adapter wraps one with the details, which Run keeps in the reason:
+//
+//	fmt.Errorf("%w: run `codex login`", ErrUnauthorized)
+//
+// The text never holds a key, a token, the prompt or a response body.
+var (
+	ErrRefused       = errors.New("the model refused to review the plan")
+	ErrUnauthorized  = errors.New("the login or the API key was not accepted")
+	ErrRateLimited   = errors.New("the provider's rate limit is reached")
+	ErrTooLarge      = errors.New("the plan is too large for the model")
+	ErrInvalidAnswer = errors.New("the answer does not have the asked format")
+)
+
+// Reviewer is one way to have a plan reviewed. Its methods can be called from
+// several goroutines at once.
+type Reviewer interface {
+	// Name is what the user types: one of the Name constants.
+	Name() string
+	// Company is who receives the plan: one of the Company constants.
+	Company() string
+	// Check reports whether the reviewer can be used, without contacting anyone.
+	Check(ctx context.Context) Availability
+	// Review sends the prompt once and returns the answer, read with
+	// ParseAnswer. It neither retries nor changes or cuts the prompt, and
+	// returns soon after ctx is done, with every process it started ended.
+	Review(ctx context.Context, req Request) (Answer, error)
+}
+
+// Availability says whether a reviewer can be used on this machine.
+type Availability struct {
+	State string `json:"state"`
+	// Reason says in a few words why the reviewer is not ready.
+	Reason string `json:"reason,omitempty"`
+	// Fix is the command that makes it ready, when there is one.
+	Fix string `json:"fix,omitempty"`
+	// Notice is something to tell the user before the first use.
+	Notice string `json:"notice,omitempty"`
+}
+
+// Ready reports whether the reviewer can be used.
+func (a Availability) Ready() bool { return a.State == StateReady }
+
+// Request is what one reviewer is asked.
+type Request struct {
+	// Prompt is the whole masked text, the same for every reviewer.
+	Prompt string
+	// Dir is the repository's folder, for a reviewer that can read files.
+	Dir string
+	// Model is the model the user asked for in this run; empty means the
+	// configured one or the adapter's default (Settings).
+	Model string
+	// Schema is the JSON Schema of the answer.
+	Schema []byte
+}
+
+// Input is the plan to review.
+type Input struct {
+	// Plan is the plan's id.
+	Plan string
+	// Updated is the plan's `updated` time (RFC 3339) when it was read.
+	Updated string
+	// Content is the plan's text.
+	Content string
+	// Focus is what the user wants looked at most; it may be empty.
+	Focus string
+	// Dir is the repository's folder (Request.Dir). It is not in the prompt.
+	Dir string
+}
+
+// Options sets how Run works.
+type Options struct {
+	// Timeout is the time each reviewer has, a second try included; zero means
+	// DefaultTimeout.
+	Timeout time.Duration
+	// RedactPatterns are the user's redactPatterns.
+	RedactPatterns []string
+}
+
+// Result is the `result` object that `plan review` prints.
+type Result struct {
+	Plan string `json:"plan"`
+	// Updated is the `updated` time of the plan that was reviewed.
+	Updated string `json:"updated"`
+	// Masked names the masking rules that fired; never nil.
+	Masked []string `json:"masked"`
+	// Reviews has one entry for each reviewer, in the order asked for.
+	Reviews []Review `json:"reviews"`
+}
+
+// Succeeded reports whether at least one reviewer gave a review.
+func (r Result) Succeeded() bool {
+	for _, review := range r.Reviews {
+		if review.Status == StatusOK {
+			return true
+		}
+	}
+	return false
+}
+
+// Review is the outcome of one reviewer.
+type Review struct {
+	Reviewer string `json:"reviewer"`
+	Model    string `json:"model,omitempty"`
+	Status   string `json:"status"`
+	// Reason says why there is no review, for a status other than ok.
+	Reason     string `json:"reason,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	// Usage is the sum of both tries; left out when no tokens were reported.
+	Usage   Usage  `json:"usage,omitzero"`
+	Verdict string `json:"verdict,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	// Findings and Questions are never nil when the status is ok, and nil,
+	// which leaves them out, otherwise.
+	Findings  []Finding `json:"findings,omitzero"`
+	Questions []string  `json:"questions,omitzero"`
+	// Answer is the raw text of an invalid answer.
+	Answer string `json:"answer,omitempty"`
+}
+
+// Run sends the plan to all reviewers at the same time and waits for them.
+// What goes wrong with one of them is in its Review and touches no other. The
+// error is for what stops the run before anyone is contacted, such as an
+// invalid masking pattern.
+func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Result, error) {
+	if len(reviewers) == 0 {
+		return Result{}, errors.New("no reviewer was chosen")
+	}
+	prompt, err := BuildPrompt(in, opts.RedactPatterns)
+	if err != nil {
+		return Result{}, err
+	}
+	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
+	res := Result{Plan: in.Plan, Updated: in.Updated, Masked: prompt.Masked, Reviews: make([]Review, len(reviewers))}
+	var wg sync.WaitGroup
+	for i, r := range reviewers {
+		wg.Go(func() {
+			res.Reviews[i] = review(ctx, r, Request{Prompt: prompt.Text, Dir: in.Dir, Schema: Schema()}, timeout)
+		})
+	}
+	wg.Wait()
+	return res, nil
+}
+
+// review asks one reviewer, and once more after an invalid answer.
+func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration) Review {
+	if m, ok := r.(withModel); ok {
+		req.Model = m.model // also names the model when the reviewer fails
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	start := time.Now()
+	answer, err := ask(ctx, r, req)
+	if errors.Is(err, ErrInvalidAnswer) && ctx.Err() == nil {
+		first := answer.Usage
+		answer, err = ask(ctx, r, req)
+		answer.Usage.InputTokens += first.InputTokens
+		answer.Usage.OutputTokens += first.OutputTokens
+	}
+	out := Review{
+		Reviewer:   r.Name(),
+		Model:      cmp.Or(answer.Model, req.Model),
+		Status:     StatusOK,
+		DurationMS: time.Since(start).Milliseconds(),
+		Usage:      answer.Usage,
+	}
+	if err != nil {
+		out.Status, out.Reason = outcome(ctx, err, len(req.Prompt), timeout)
+		var invalid *InvalidAnswerError
+		if out.Status == StatusInvalidAnswer && errors.As(err, &invalid) {
+			out.Answer = invalid.Text
+		}
+		return out
+	}
+	out.Verdict, out.Summary = answer.Verdict, answer.Summary
+	out.Findings = append([]Finding{}, answer.Findings...)
+	out.Questions = append([]string{}, answer.Questions...)
+	return out
+}
+
+// ask calls the reviewer once. A panic becomes an error, and a reviewer that
+// does not return after ctx is done is left behind.
+func ask(ctx context.Context, r Reviewer, req Request) (Answer, error) {
+	type reply struct {
+		answer Answer
+		err    error
+	}
+	done := make(chan reply, 1)
+	go func() {
+		var got reply
+		defer func() {
+			if p := recover(); p != nil {
+				got = reply{err: panicError(p)}
+			}
+			done <- got
+		}()
+		got.answer, got.err = r.Review(ctx, req)
+	}()
+	select {
+	case got := <-done:
+		return got.answer, got.err
+	case <-ctx.Done():
+	}
+	select {
+	case got := <-done:
+		return got.answer, got.err
+	case <-time.After(stopGrace):
+		return Answer{}, ctx.Err()
+	}
+}
+
+// panicError describes a panic without its value, which could hold the prompt
+// or a key. A runtime error holds only types and numbers.
+func panicError(p any) error {
+	if err, ok := p.(runtime.Error); ok {
+		return fmt.Errorf("internal error: %w", err)
+	}
+	return fmt.Errorf("internal error: panic with a %T", p)
+}
+
+// outcome is the status and the reason for an error of a reviewer.
+func outcome(ctx context.Context, err error, promptBytes int, timeout time.Duration) (status, reason string) {
+	switch {
+	case errors.Is(err, ErrRefused):
+		return StatusRefused, reasonText(err)
+	case errors.Is(err, ErrTooLarge):
+		return StatusFailed, fmt.Sprintf("%s (the text sent has %d bytes)", reasonText(err), promptBytes)
+	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrRateLimited):
+		return StatusFailed, reasonText(err)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return StatusFailed, "the review was cancelled"
+	case ctx.Err() != nil:
+		return StatusTimeout, fmt.Sprintf("no answer within %s", timeout)
+	case errors.Is(err, ErrInvalidAnswer):
+		return StatusInvalidAnswer, reasonText(err)
+	}
+	return StatusFailed, reasonText(err)
+}
+
+// reasonText is the text of err, short, and masked in case a tool's own
+// message holds a credential.
+func reasonText(err error) string {
+	text, _ := maskBuiltin(strings.TrimSpace(err.Error()))
+	if len(text) > maxReason {
+		text = strings.ToValidUTF8(text[:maxReason], "") + "…"
+	}
+	return text
+}

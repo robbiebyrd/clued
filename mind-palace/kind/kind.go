@@ -72,6 +72,8 @@ type Kind struct {
 	// DesignLink, when set, is the rule that a document of one type is
 	// created linked to the design it executes (plans: impl → dsgn).
 	DesignLink *DesignLink
+	// Reviewable lets other AI models review a document (`plan review`).
+	Reviewable bool
 	// Immutable lists the managed front matter fields a patch may not touch.
 	Immutable []string
 	// EventPrefix prefixes event types ("plan" → plan.created).
@@ -103,6 +105,7 @@ var (
 		ProgressStories:         true,
 		LinkTargetsMustExist:    true,
 		DesignLink:              &DesignLink{Type: "impl", Design: "dsgn", Relation: "parent"},
+		Reviewable:              true,
 		Immutable:               []string{"id", "created", "updated", "completed", "sessions"},
 		EventPrefix:             "plan",
 	}
