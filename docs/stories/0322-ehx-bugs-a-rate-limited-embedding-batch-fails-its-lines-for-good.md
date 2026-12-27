@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "2"
 created: "2026-12-27T20:14:40.432Z"
-updated: "2026-12-27T20:24:15.117Z"
+updated: "2026-12-27T21:05:33.963Z"
 started: "2026-12-27T20:16:50.265Z"
 tags:
   - enrichers
@@ -58,10 +58,12 @@ When Voyage AI answers 429 (the free tier allows 3 requests and 10K tokens a min
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test -race ./session/enrich/ ./session/embed/... ./session/enrichers/
-- [ ] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./...
+- [x] VERIFY: cd mind-palace && go test -race ./session/enrich/ ./session/embed/... ./session/enrichers/
+- [x] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./...
 - [ ] [MANUAL] On clued.cloud, after the release, a 429 from Voyage logs a Warn and the lines are embedded on a later pass; `transcript_lines` gains no new `enrichments.embedding_failed` with message `voyage: rate limited`.
 
 ## Work Log
 
 ### 2026-12-27T20:23:52.295Z - Root cause confirmed on clued.cloud: 123 `transcript_lines` carry `enrichments.embedding_failed` with `voyage: rate limited` (53 embedded) fifteen minutes after the opt-in at 20:05 UTC; the Voyage key is on the free tier (3 requests, 10K tokens a minute). Fix on branch `fix/transient-embedding` (worktree ~/clued-wt-embed): `session.ErrTransient` and `session.Transient`, `enrich.settle` logs a Warn and writes nothing, `runEnricher` reports a `held` result that `watermark.done` leaves untouched so the next pass re-reads the same range; `voyage.ErrRateLimited` and a transport error are transient. Tests first (compile failure as RED), then green: `go test -race ./...` whole module, gofmt, vet on Linux and Windows. PROTOCOL.md (embedding enricher and Voyage passages) and docs/session-capture.md updated. Open: the 123 failed lines need a one-off requeue once the fix is deployed.
+
+### 2026-12-27T21:05:19.914Z - Second commit 687ede70 (held page yields after 10 passes, refund hook, 32 KB request cap) passed CI; PR robbiebyrd/clued#198 merged as 2da24375 and released as v1.2.85. clued-cloud wiring (RefundEmbedding, EmbeddingWith) is PR robbiebyrd/clued-cloud#59, CI green, awaiting merge. The 1,228 lines of account 55fc17fbc7767a38 marked embedding_failed with "rate limited" (123 at the time of the report, growing while the free-tier key kept refusing) were requeued at 21:02Z by clearing the mark; afterwards embedded 751, failed 0, no new refusals.
