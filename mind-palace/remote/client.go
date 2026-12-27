@@ -384,6 +384,10 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, header http
 	}
 	defer resp.Body.Close()
 	unread := func(err error) error {
+		// The end of the time can show as a closed connection.
+		if ended := ctx.Err(); ended != nil && !errors.Is(err, ended) {
+			err = fmt.Errorf("%w: %w", ended, err)
+		}
 		return fmt.Errorf("remote: %s %s: reading response: %w", method, path, &url.Error{Op: method, URL: req.URL.String(), Err: err})
 	}
 	if read != nil && succeeded(resp.StatusCode) {

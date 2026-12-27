@@ -1390,7 +1390,7 @@ func fullSessionEmpty(t *testing.T, s session.Store) {
 }
 
 func partsAreTheList(t *testing.T, s session.Store) {
-	seedTwoAccounts := func(account string, from int) {
+	seed := func(account string, from, blobSize int) {
 		must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1-" + account, AccountID: account, LastSeen: t0}))
 		id := "s1-" + account
 		var lines []session.TranscriptLine
@@ -1402,12 +1402,12 @@ func partsAreTheList(t *testing.T, s session.Store) {
 		}
 		must(t, s.UpsertTranscriptLines(ctx, lines))
 		must(t, s.UpsertSubagentLines(ctx, subagent))
-		for i := range 3 { // two of them are more than one part holds
-			must(t, s.UpsertBlob(ctx, blob(id, "tool-result", fmt.Sprint("b", 3-i), strings.Repeat("x", session.MaxPartBytes*2/3), account)))
+		for i := range 3 { // two of acc's are more than one part holds
+			must(t, s.UpsertBlob(ctx, blob(id, "tool-result", fmt.Sprint("b", 3-i), strings.Repeat("x", blobSize), account)))
 		}
 	}
-	seedTwoAccounts("acc", 0)
-	seedTwoAccounts("other", 7)
+	seed("acc", 0, session.MaxPartBytes*2/3)
+	seed("other", 7, 1)
 	read := func(account, id, list string) []session.Doc {
 		got := []session.Doc{}
 		must(t, s.EachPart(ctx, account, id, list, func(at int, docs []session.Doc) error {
