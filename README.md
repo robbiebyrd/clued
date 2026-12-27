@@ -142,6 +142,11 @@ documents that your prompts and commands name; `/clued-link` asks you for the
 rest. The next session on the branch starts with them
 ([docs/session-capture.md](docs/session-capture.md#linked-artifacts)).
 
+**From an idea to a design.** `/clued-brainstorm` looks up what clued already
+knows about an idea, asks you for the rest one question at a time, and saves
+the design as a plan
+([docs/plans-and-stories.md](docs/plans-and-stories.md#from-an-idea-to-a-design)).
+
 **Plans and stories.** "Write a plan for X" ends in `plan_create`, not a
 loose file: the plan lands under `docs/plans/` with YAML front matter, a
 status workflow and links to the stories that implement it; a hook denies

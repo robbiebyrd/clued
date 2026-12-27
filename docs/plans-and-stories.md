@@ -103,6 +103,35 @@ are under `docs/plans`, the story tracker under `docs/stories`, its designs
 are `dsgn` plans there too, and the design documents written before designs
 were plans are `dsgn` plans tagged `historical`.
 
+## From an idea to a design
+
+`/clued:clued-brainstorm <idea>` interviews you and saves the result as a
+design, a plan of type `dsgn`. In an agent without slash commands, ask for the
+skill by name. It writes no code.
+
+- **It reads first**: the branch with its active plans and stories, plans and
+  stories with a similar title, memory and past sessions, the session's linked
+  tickets and documents, and the code the idea touches. Its first message says
+  what it found and where, and asks whether that is right. It offers to
+  continue a draft that overlaps, to split an idea that is several projects,
+  and to write a story instead when the change is small.
+- **Then it asks**, one question at a time, from a checklist taken from the
+  design schema: the problem, the goal, limits, the approach, the parts,
+  failures, testing and what is left out. Where the choices can be listed you
+  get two to four, the recommended one first. It stops when no required topic
+  is open and no assumption is left that would change a decision.
+- **It saves as it goes.** Once goal and problem are agreed the plan exists as
+  a draft (type `drft`), and each settled decision is written to it.
+- **Say "enough" to stop early.** What is left becomes a stated assumption or
+  an open question in the plan. If a required part is missing, the plan stays
+  a draft.
+- **Continue a draft** with `/clued:clued-brainstorm <id>`. Settled decisions
+  are not asked again.
+
+At the end it shows you the design for corrections, sets the type to `dsgn`,
+and offers to write the implementation plan that links the design as its
+parent. It does not start implementing.
+
 ## Session ids in documents
 
 When an agent writes a plan or a story, mind-palace can record which
