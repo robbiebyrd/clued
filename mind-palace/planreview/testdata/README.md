@@ -101,7 +101,7 @@ Folder: an empty one, or the repository with `--repository`. Prompt: stdin.
 | Part | Why |
 |---|---|
 | `-` | The prompt comes from stdin |
-| No `--sandbox` | `--sandbox read-only` stops writes and the network, **not reads**: `codex sandbox` in this mode read a file in the home folder and listed `~/.codex`. Given together with the profile below, the flag won: a run of `codex exec` read a file beside the working folder and saw `~/.profile` |
+| No `--sandbox` (but see [Without the profile](#without-the-profile)) | `--sandbox read-only` stops writes and the network, **not reads**: `codex sandbox` in this mode read a file in the home folder and listed `~/.codex`. Given together with the profile below, the flag won: a run of `codex exec` read a file beside the working folder and saw `~/.profile` |
 | `-c default_permissions="clued-review"` with `-c permissions.clued-review.filesystem={…}` | The commands read the system folders (`:minimal`: `/usr`, `/bin`, `/lib`, `/etc`), the working folder (`:workspace_roots`) and the one folder named, and write nothing (`Read-only file system`). See [What Codex's commands can read](#what-codexs-commands-can-read) |
 | `-c permissions.clued-review.network={enabled=false}` | No network for the commands, which is also what the profile does without it (`CODEX_SANDBOX_NETWORK_DISABLED=1`) |
 | `--ephemeral` | No rollout file. The same failing run in a scratch `CODEX_HOME` left one rollout without the flag and none with it; the good runs added nothing under `~/.codex/sessions` |
@@ -365,6 +365,17 @@ folder and did not find a file beside it.
 Claude Code keeps `--tools "Read,Grep,Glob"` there: the tools find nothing in
 the folder, `--restricted` keeps them in it, and one command line serves both
 cases. A run without tools was not tried.
+
+### Without the profile
+
+Where the try does not hold and the user passes `--unconfined`, the settings
+of the profile (`default_permissions` and the two of
+`permissions.clued-review`) are left out and `--sandbox read-only` stands in
+their place; the rest of the command is the same. This form ran once on
+2026-12-28 from an empty folder with the prompt "Reply with the word ok": exit
+0, a valid answer. What it leaves readable is in the table above. A machine
+where the try fails by itself was not at hand: it was only seen to fail with
+settings that were wrong on purpose.
 
 ## Antigravity CLI 1.6.4
 

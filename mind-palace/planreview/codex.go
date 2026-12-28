@@ -42,9 +42,16 @@ const codexNotice = "Codex gets the masked text and starts in an empty folder. "
 // codexProfile names the permission profile that a review runs under.
 const codexProfile = "clued-review"
 
-// errNotConfined is why Codex was not started.
-var errNotConfined = errors.New("codex could not be shown to keep what its commands read to the folder it starts in, " +
-	"so it was not started; a reviewer of kind api gets only the text")
+// errNotConfined is why Codex is not started.
+var errNotConfined = errors.New("Codex could not be shown to keep what its commands read to the folder it starts in")
+
+// codexConfineFix is what the user can do then.
+const codexConfineFix = "update Codex, or choose the reviewer openai, which gets only the text; " +
+	"`plan review --unconfined` starts Codex all the same, and it can then read every file of yours"
+
+// codexUnconfined is the warning of a review that ran without the profile.
+const codexUnconfined = "Codex ran without its confinement (--unconfined): it could read every file of yours, " +
+	"logins and keys included, and what it read can have gone to OpenAI"
 
 // codexFolders are the folders that Codex's commands must be able to read
 // besides the folder it starts in: Codex starts itself again inside its sandbox, and
@@ -144,8 +151,10 @@ const (
 // read a file in a folder and must not read one beside it. A Codex that does
 // not know the profile falls back to a sandbox that reads every file of the
 // user's, and a review must not start then.
-func codexConfined(ctx context.Context, profile, env []string) error {
-	ctx, cancel := context.WithTimeout(ctx, cliCheckTimeout)
+//
+// The error is errNotConfined when the try did not hold, whatever the reason.
+func codexConfined(parent context.Context, profile, env []string) error {
+	ctx, cancel := context.WithTimeout(parent, cliCheckTimeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", "clued-review-") // mode 0700
 	if err != nil {
@@ -163,15 +172,12 @@ func codexConfined(ctx context.Context, profile, env []string) error {
 		res, err := runCLI(ctx, NameCodex, "", env, "", args...)
 		return string(res.stdout), err
 	}
-	in, err := read(inside)
-	if err != nil {
-		return err
-	}
-	out, err := read(outside)
+	in, inErr := read(inside)
+	out, outErr := read(outside)
 	switch {
-	case err != nil:
-		return err
-	case !strings.Contains(in, probeInside), strings.Contains(out, probeOutside):
+	case parent.Err() != nil:
+		return parent.Err()
+	case inErr != nil, outErr != nil, !strings.Contains(in, probeInside), strings.Contains(out, probeOutside):
 		return errNotConfined
 	}
 	return nil
@@ -196,9 +202,10 @@ func codexSignedIn(ctx context.Context) (bool, error) {
 }
 
 // Check says ready with a stored login, and without one when CODEX_API_KEY is
-// set.
+// set, when the try of the confinement holds.
 func (codexReviewer) Check(ctx context.Context) Availability {
-	if _, err := findCLI(NameCodex); err != nil {
+	program, err := findCLI(NameCodex)
+	if err != nil {
 		return Availability{State: StateNotInstalled, Reason: err.Error()}
 	}
 	signedIn, err := codexSignedIn(ctx)
@@ -207,10 +214,13 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 		// Not ready even with a key: a login may exist, and then the key is
 		// not what the user means to use.
 		return Availability{State: StateNoLogin, Reason: "`codex login status` gave no answer", Fix: "codex login"}
-	case signedIn, os.Getenv(codexAPIKey) != "":
-		return Availability{State: StateReady, Notice: codexNotice}
+	case !signedIn && os.Getenv(codexAPIKey) == "":
+		return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
 	}
-	return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
+	if err := codexConfined(ctx, codexProfileArgs(program), childEnv(os.Environ())); err != nil {
+		return Availability{State: StateNotConfined, Reason: err.Error(), Fix: codexConfineFix, Notice: codexNotice}
+	}
+	return Availability{State: StateReady, Notice: codexNotice}
 }
 
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {
@@ -237,7 +247,19 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 	}
 	program, _ := findCLI(NameCodex)
 	profile := codexProfileArgs(program)
-	if err := codexConfined(ctx, profile, childEnv(os.Environ())); err != nil {
+	// The profile, tried first. There is no --sandbox beside it: that wins over
+	// the profile, and its read-only mode reads every file that the user can
+	// read.
+	access := append([]string{"-c", `default_permissions="` + codexProfile + `"`}, profile...)
+	switch err := codexConfined(ctx, profile, childEnv(os.Environ())); {
+	case errors.Is(err, errNotConfined) && req.Unconfined:
+		// The user chose this for the run. What is left stops writes and the
+		// network.
+		access = []string{"--sandbox", "read-only"}
+		failed.Warning = codexUnconfined
+	case errors.Is(err, errNotConfined):
+		return failed, fmt.Errorf("%w, so it was not started; %s", err, codexConfineFix)
+	case err != nil:
 		return failed, err
 	}
 	args := []string{
@@ -249,12 +271,8 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 		// The commands that Codex runs get HOME, PATH and the like, and
 		// nothing else of this environment.
 		"-c", `shell_environment_policy.inherit="core"`,
-		// The profile, tried above. There is no --sandbox: it wins over the
-		// profile, and its read-only mode reads every file that the user can
-		// read.
-		"-c", `default_permissions="` + codexProfile + `"`,
 	}
-	args = append(args, profile...)
+	args = append(args, access...)
 	args = append(args,
 		// The folder that the profile grants as the workspace: the one Codex
 		// starts in, empty or the repository.
@@ -281,7 +299,7 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 		return failed, err
 	}
 	answer, err := ParseAnswer(raw)
-	answer.Model, answer.Usage = model, usage
+	answer.Model, answer.Usage, answer.Warning = model, usage, failed.Warning
 	return answer, err
 }
 

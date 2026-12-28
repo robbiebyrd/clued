@@ -4711,7 +4711,7 @@ ready [--limit n] [--milestone m] [--tag t] [--unassigned]                      
 Plans only, for a review by other AI models:
 
 ```
-plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--dry-run | --expect <digest>]
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--unconfined] [--dry-run | --expect <digest>]
 plan reviewers
 plan review-key set|remove openai|anthropic|gemini
 ```
@@ -4742,7 +4742,12 @@ alone: it starts in a new empty folder (mode 0700) that is removed when it has
 ended. With `--repository` it starts in the repository and can read every file
 there, unmasked. The flag is for one run: no config key and no variable does
 the same, and for `antigravity` and an `api` reviewer it opens nothing. `repository` in the
-result says which of the two it was, and so does the prompt. It prints:
+result says which of the two it was, and so does the prompt. `--unconfined`
+starts a reviewer that is `not_confined` (below) all the same, also for one
+run and with no key or variable for it: Codex then runs with `--sandbox
+read-only`, which stops writes and the network but no reads, and its review
+has a `warning`, whatever its `status`. For a reviewer that is confined the
+flag changes nothing. It prints:
 
 ```json
 {"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"], "repository": false,
@@ -4764,7 +4769,8 @@ the files that a `cli` reviewer reads.
 reviewer that is not ready, which is not contacted, a login or key that is
 not accepted, a rate limit, and a plan too large for the model); `timeout`;
 `refused` (by the model); or `invalid_answer` (twice not in the asked format;
-`answer` holds the text). Any status but `ok` has a `reason` and no `verdict`,
+`answer` holds the text). `warning` is there only when the reviewer could read
+every file of the user's (`--unconfined`). Any status but `ok` has a `reason` and no `verdict`,
 `summary`, `findings` or `questions`. What a reviewer wrote (`summary`, the
 texts of `findings`, `questions`, `answer`) is masked before it is printed,
 with the rules that masked the plan and against what the plan's private spans
@@ -4813,9 +4819,11 @@ without the variables of the environment that look like a secret by name or
 by value, apart from its own provider's key when it has no login; the
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
 nothing outside the folder it starts in but the system folders and Codex's own
-package. That is a permission profile, which `plan review` tries with
-`codex sandbox` before each review: when a file beside a temporary folder
-can be read, or none in it, Codex is not started and its review is `failed`.
+package. That is a permission profile, which `plan reviewers` and, before each
+review, `plan review` try with `codex sandbox`, which asks no model: when a
+file beside a temporary folder can be read, or none in it, Codex is
+`not_confined`, is not started without `--unconfined`, and its review is
+`failed`.
 `antigravity` runs `agy` in an empty temporary folder with `--settings` that
 deny every file, command, URL and MCP server and set `toolPermission` to
 `strict`; an `agy` that does not know one of these settings ends before the
@@ -4824,7 +4832,8 @@ that is not there, which takes up to 3 s and contacts nobody; `plan review`
 runs `agy models` with the network before it sends the plan, and removes the
 conversation that `agy` saved.
 `state` is `ready`,
-`not_installed`, `no_key` or `no_login`. `reason`, `fix`, `notice` (to tell the
+`not_installed`, `no_key`, `no_login` or `not_confined`, whose `fix` is a text
+and no command. `reason`, `fix`, `notice` (to tell the
 user before the first use), `key_source` (the provider's variable or
 `config.json`, for an `api` reviewer with a key) and `unknown_preselected` are
 left out when empty. `codex`, `claude`, `antigravity` and `gemini` have a `notice`. `timeout_seconds` is the time limit of a review by it without `--timeout`. `preselected`: the name is in `planReview.reviewers`.

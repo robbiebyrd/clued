@@ -271,6 +271,9 @@ func calls(t *testing.T, dir string) []fakeCall {
 	}
 	var all []fakeCall
 	for line := range strings.Lines(string(raw)) {
+		if !strings.HasSuffix(line, "\n") {
+			break // the fake is still writing it
+		}
 		var c fakeCall
 		if err := json.Unmarshal([]byte(line), &c); err != nil {
 			t.Fatal(err)

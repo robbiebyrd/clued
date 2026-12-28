@@ -35,6 +35,9 @@ const (
 	StateNotInstalled = "not_installed"
 	StateNoKey        = "no_key"
 	StateNoLogin      = "no_login" // installed, but not signed in
+	// StateNotConfined is a CLI that could read files outside the folder it
+	// starts in. Options.Unconfined has it asked all the same.
+	StateNotConfined = "not_confined"
 )
 
 // Statuses of a Review.
@@ -84,7 +87,8 @@ type Availability struct {
 	State string `json:"state"`
 	// Reason says in a few words why the reviewer is not ready.
 	Reason string `json:"reason,omitempty"`
-	// Fix is the command that makes it ready, when there is one.
+	// Fix is the command that makes it ready, when there is one; for
+	// StateNotConfined it is a text that says what the user can do.
 	Fix string `json:"fix,omitempty"`
 	// Notice is something to tell the user before the first use.
 	Notice string `json:"notice,omitempty"`
@@ -93,12 +97,20 @@ type Availability struct {
 // Ready reports whether the reviewer can be used.
 func (a Availability) Ready() bool { return a.State == StateReady }
 
-// why says in one line why the reviewer can not be used, with the command
-// that makes it ready.
+// HowToFix is Fix as a part of a sentence, "" without one.
+func (a Availability) HowToFix() string {
+	if a.Fix == "" || a.State == StateNotConfined {
+		return a.Fix
+	}
+	return "run `" + a.Fix + "`"
+}
+
+// why says in one line why the reviewer can not be used, and what makes it
+// ready.
 func (a Availability) why() string {
 	text := cmp.Or(a.Reason, "the reviewer is not ready ("+a.State+")")
-	if a.Fix != "" {
-		text += "; run `" + a.Fix + "`"
+	if fix := a.HowToFix(); fix != "" {
+		text += "; " + fix
 	}
 	return text
 }
@@ -111,6 +123,8 @@ type Request struct {
 	// repository's when the user allowed it for this run, else an empty one
 	// that Run makes and removes. For an API reviewer it means nothing.
 	Dir string
+	// Unconfined is Options.Unconfined.
+	Unconfined bool
 	// Model is the model the user asked for in this run; empty means the
 	// configured one or the adapter's default (Settings).
 	Model string
@@ -139,6 +153,9 @@ type Options struct {
 	// Timeout is the time each reviewer has, a second try included; zero means
 	// each reviewer's own (TimeLimit).
 	Timeout time.Duration
+	// Unconfined asks a reviewer whose Check says StateNotConfined all the
+	// same: the user chose that for this run. Its Review has a Warning then.
+	Unconfined bool
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
 	// Expect is the digest of the text the user agreed to send. When the text
@@ -181,7 +198,10 @@ type Review struct {
 	Model    string `json:"model,omitempty"`
 	Status   string `json:"status"`
 	// Reason says why there is no review, for a status other than ok.
-	Reason     string `json:"reason,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Warning says what the reviewer could reach that it should not, whatever
+	// came of the review.
+	Warning    string `json:"warning,omitempty"`
 	DurationMS int64  `json:"duration_ms"`
 	// Usage is the sum of both tries; left out when no tokens were reported.
 	Usage Usage `json:"usage,omitzero"`
@@ -214,7 +234,7 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	// The digest is taken of the requests themselves, not of prompt.
 	reqs, texts := make([]Request, len(reviewers)), make([]string, len(reviewers))
 	for i := range reviewers {
-		reqs[i] = Request{Prompt: prompt.Text, Dir: in.Dir, Schema: Schema()}
+		reqs[i] = Request{Prompt: prompt.Text, Dir: in.Dir, Unconfined: opts.Unconfined, Schema: Schema()}
 		texts[i] = reqs[i].Prompt
 	}
 	digest := digestTexts(texts)
@@ -269,7 +289,8 @@ func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration)
 	if m, ok := r.(withModel); ok {
 		req.Model = m.model // also names the model when the reviewer fails
 	}
-	if available, err := check(ctx, r); err != nil || !available.Ready() {
+	available, err := check(ctx, r)
+	if err != nil || !available.Ready() && !(req.Unconfined && available.State == StateNotConfined) {
 		out := Review{Reviewer: r.Name(), Model: req.Model, Status: StatusFailed, Reason: available.why()}
 		if err != nil {
 			out.Reason = reasonText(err)
@@ -281,14 +302,16 @@ func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration)
 	start := time.Now()
 	answer, err := ask(ctx, r, req)
 	if errors.Is(err, ErrInvalidAnswer) && ctx.Err() == nil {
-		first := answer.Usage
+		first := answer
 		answer, err = ask(ctx, r, req)
-		answer.Usage.add(first)
+		answer.Usage.add(first.Usage)
+		answer.Warning = cmp.Or(answer.Warning, first.Warning)
 	}
 	out := Review{
 		Reviewer:   r.Name(),
 		Model:      cmp.Or(answer.Model, req.Model),
 		Status:     StatusOK,
+		Warning:    answer.Warning,
 		DurationMS: time.Since(start).Milliseconds(),
 		Usage:      answer.Usage,
 	}

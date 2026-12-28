@@ -76,6 +76,8 @@ type Answer struct {
 	Questions []string
 	Model     string
 	Usage     Usage
+	// Warning becomes Review.Warning; set it also beside an error.
+	Warning string
 }
 
 // Schema returns a copy of the JSON Schema of an answer, the same bytes that

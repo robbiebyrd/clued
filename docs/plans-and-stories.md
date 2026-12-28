@@ -167,7 +167,7 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold ([more](#when-codex-is-not-confined)) | `gpt-6.3-astra` |
 | `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
 | `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
@@ -201,6 +201,19 @@ For `gemini` the notice is about Google's terms:
 > its products, and human reviewers may read it: do not send confidential text
 > there. With a key of a project that has active billing, Google does not use
 > it to improve its products.
+
+### When Codex is not confined
+
+clued tries Codex's confinement with `codex sandbox`, which asks no model.
+Where it does not hold, such as with a Codex that does not know permission
+profiles, `plan reviewers` says `not_confined`, and Codex is not started.
+Update Codex, or choose `openai`, which gets only the text.
+
+`plan review --unconfined` starts Codex there all the same, for that run. Its
+commands can not write and have no network then, but **they can read every file
+that you can read**, your logins and keys included, and what they read can go
+to OpenAI. The review has a `warning` that says so. Where the confinement
+holds, the flag changes nothing. No setting turns it on.
 
 ### What is masked
 

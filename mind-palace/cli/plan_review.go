@@ -82,6 +82,7 @@ func (kc *kindCommands) planReviewCmd() *cobra.Command {
 		dry     bool
 		expect  string
 		inRepo  bool
+		open    bool
 	)
 	c := &cobra.Command{
 		Use:   "review " + kc.arg() + " --reviewer name[:model]",
@@ -97,6 +98,10 @@ its digest. With that digest in --expect, a run sends this text or nothing.
 A reviewer of kind cli gets that text alone and starts in an empty folder. With
 --repository it starts in the repository, for this run, and can read every file
 there: the unmasked plan file and files that git ignores too.
+
+Codex is started only when its commands were seen to read nothing of yours
+outside that folder. --unconfined starts it all the same, for this run: it can
+then read every file of yours, and its review has a "warning".
 
 Exit code 0 when at least one reviewer gave a review, 1 when none did; the
 result on stdout then has "ok": false and says why for each.
@@ -119,7 +124,7 @@ status is still open.`,
 			// Interrupted, the reviewers' processes are ended first.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, inRepo, expect)
+			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, inRepo, open, expect)
 		},
 	}
 	f := c.Flags()
@@ -127,12 +132,13 @@ status is still open.`,
 	f.StringVar(&focus, "focus", "", "what the reviewers should look at most")
 	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds, else the reviewer's own)")
 	f.BoolVar(&inRepo, "repository", false, "let the reviewers of kind cli read the repository in this run, unmasked files included")
+	f.BoolVar(&open, "unconfined", false, "start Codex in this run also where its commands could read every file of yours")
 	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt and its size")
 	f.StringVar(&expect, "expect", "", "the digest of a dry run; send nothing when the text is not that one any more")
 	return c
 }
 
-func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry, inRepo bool, expect string) error {
+func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry, inRepo, unconfined bool, expect string) error {
 	if err := kc.checkSessionConfig(); err != nil {
 		return kc.badRequest(err.Error())
 	}
@@ -180,6 +186,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 
 	res, err := planreview.Run(ctx, chosen, in, planreview.Options{
 		Timeout:        cmp.Or(timeout, configuredTimeout(cfg)),
+		Unconfined:     unconfined,
 		RedactPatterns: cfg.RedactPatterns,
 		Expect:         expect,
 		Cost:           reviewCost(cfg.ModelPrices),
@@ -268,8 +275,8 @@ func readyReviewers(ctx context.Context, all []planreview.Reviewer) string {
 			continue
 		}
 		why := name + ": " + cmp.Or(a.Reason, a.State)
-		if a.Fix != "" {
-			why += " (run `" + a.Fix + "`)"
+		if fix := a.HowToFix(); fix != "" {
+			why += " (" + fix + ")"
 		}
 		others = append(others, why)
 	}

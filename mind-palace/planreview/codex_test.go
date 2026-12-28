@@ -169,7 +169,7 @@ func TestCodexCheck(t *testing.T) {
 	if a := (codexReviewer{}).Check(t.Context()); !a.Ready() {
 		t.Errorf("signed in: %+v", a)
 	}
-	if args := lastCall(t, dir).Args; !slices.Equal(args, []string{"login", "status"}) {
+	if args := calls(t, dir)[0].Args; !slices.Equal(args, []string{"login", "status"}) {
 		t.Errorf("arguments = %q", args)
 	}
 	fakeCLI(t, NameCodex, fakeConfig{})
@@ -326,5 +326,110 @@ func TestCodexNoticeSaysWhatItCanRead(t *testing.T) {
 	}
 	if strings.Contains(notice, "any file that you can read") {
 		t.Errorf("the notice still says that Codex reads everything: %q", notice)
+	}
+}
+
+// started are the arguments of the reviews that the fake was started for.
+func started(t *testing.T, dir string) [][]string {
+	t.Helper()
+	var out [][]string
+	for _, c := range calls(t, dir) {
+		if len(c.Args) > 0 && c.Args[0] == "exec" {
+			out = append(out, c.Args)
+		}
+	}
+	return out
+}
+
+// The check tries the confinement, so that a list of the reviewers does not
+// call one ready that would not be started.
+func TestCodexCheckTriesTheConfinement(t *testing.T) {
+	for _, sandbox := range []string{"open", "broken", "none"} {
+		dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Sandbox: sandbox})
+		a := codexReviewer{}.Check(t.Context())
+		if a.State != StateNotConfined || a.Ready() || a.Reason == "" || a.Notice == "" {
+			t.Errorf("%s: %+v", sandbox, a)
+		}
+		for _, want := range []string{"pdate Codex", NameOpenAI, "--unconfined", "every file"} {
+			if !strings.Contains(a.Fix, want) {
+				t.Errorf("%s: no %q in the fix %q", sandbox, want, a.Fix)
+			}
+		}
+		if got := started(t, dir); len(got) != 0 {
+			t.Errorf("%s: a model was asked: %q", sandbox, got)
+		}
+		// The fix is a text and no command.
+		if why := a.why(); strings.Contains(why, "run `") || !strings.Contains(why, a.Fix) {
+			t.Errorf("%s: %q", sandbox, why)
+		}
+	}
+	fakeCLI(t, NameCodex, fakeConfig{Sandbox: "open"})
+	if a := (codexReviewer{}).Check(t.Context()); a.State != StateNoLogin {
+		t.Errorf("not signed in and not confined: %+v", a)
+	}
+}
+
+func TestCodexUnconfined(t *testing.T) {
+	in := input
+	in.Dir = ""
+	for _, tc := range []struct {
+		sandbox     string
+		unconfined  bool
+		run, warned bool
+	}{
+		{"open", false, false, false},
+		{"broken", false, false, false},
+		{"none", false, false, false},
+		{"open", true, true, true},
+		{"broken", true, true, true},
+		{"none", true, true, true},
+		// Where the try holds the flag changes nothing.
+		{"", true, true, false},
+		{"", false, true, false},
+	} {
+		dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Sandbox: tc.sandbox, Review: goodAnswer(t, NameCodex)})
+		r := mustRun(t, []Reviewer{codexReviewer{}}, in, Options{Unconfined: tc.unconfined}).Reviews[0]
+		runs := started(t, dir)
+		if (r.Status == StatusOK) != tc.run || (len(runs) == 1) != tc.run {
+			t.Errorf("%+v: %d runs, %+v", tc, len(runs), r)
+			continue
+		}
+		if (r.Warning != "") != tc.warned || tc.warned && !strings.Contains(r.Warning, "every file") {
+			t.Errorf("%+v: warning %q", tc, r.Warning)
+		}
+		if !tc.run {
+			if !strings.Contains(r.Reason, "--unconfined") {
+				t.Errorf("%+v: reason %q", tc, r.Reason)
+			}
+			continue
+		}
+		args := strings.Join(runs[0], " ")
+		if strings.Contains(args, "--sandbox read-only") != tc.warned || strings.Contains(args, "permissions") == tc.warned {
+			t.Errorf("%+v: arguments %q", tc, args)
+		}
+		if tc.warned && lastCall(t, dir).DirNames != nil {
+			t.Errorf("%+v: not started in an empty folder", tc)
+		}
+	}
+}
+
+// The warning stands beside a failure and an invalid answer too: Codex ran.
+func TestCodexUnconfinedWarnsWhateverCameOfIt(t *testing.T) {
+	for _, answer := range []fakeAnswer{{Code: 3}, {Last: "Fine."}} {
+		fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Sandbox: "open", Review: answer})
+		r := mustRun(t, []Reviewer{codexReviewer{}}, input, Options{Unconfined: true}).Reviews[0]
+		if r.Status == StatusOK || r.Warning == "" {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
+// Only the state that the flag is about is passed over.
+func TestUnconfinedMakesNoOtherReviewerReady(t *testing.T) {
+	for _, state := range []string{StateNoLogin, StateNotInstalled, StateNoKey} {
+		f := &fake{name: NameCodex, review: good, check: func() Availability { return Availability{State: state} }}
+		if r := mustRun(t, []Reviewer{f}, input, Options{Unconfined: true}).Reviews[0]; r.Status != StatusFailed || len(f.calls()) != 0 {
+			t.Errorf("%s: %+v", state, r)
+		}
 	}
 }

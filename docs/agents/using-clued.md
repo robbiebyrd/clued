@@ -196,6 +196,9 @@ receives and can read is in
   the unmasked plan and files that git ignores among them. Pass it only after
   the user said yes to that; no answer is a no. `antigravity` gets only the
   text in both cases.
+- **Never pass `--unconfined` by yourself.** When `codex` is `not_confined`, its
+  commands could read every file of the user's. Say that, recommend another
+  reviewer, and pass the flag only after a yes to exactly that.
 - **Keys are the user's.** Never ask for one in the conversation, never pass
   one to a command and never read the config file. When a key is missing, ask
   the user to run `mind-palace plan review-key set <provider>` in a terminal of

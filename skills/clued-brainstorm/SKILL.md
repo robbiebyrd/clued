@@ -136,6 +136,8 @@ Recommend one from another company than your own model, since a model of the sam
 
 A reviewer that is not listed is not in this version: treat it as not ready. For one that is not ready, give its `reason` and its `fix`, which the user runs. When the `fix` stores a key (`plan review-key set <provider>`), the user runs it in a terminal of their own, with the full path of `scripts/clued` in place of `mind-palace` if that is not found. **Never ask for a key in the conversation, never pass one yourself, and never read the config file.** clued records the conversation.
 
+When `codex` is `not_confined`, clued could not see that Codex's commands are kept to the folder it starts in, and does not start it. Say so, give its `fix`, and recommend another reviewer. Only if the user still wants Codex, ask in a message of its own whether it may run without that limit: it could then read every file of the user's, logins and keys included, and send what it reads to OpenAI. No answer is a no. Never pass `--unconfined` by yourself: add it to the review command only after a yes to that question, for this round only. The review then has a `warning`: report it.
+
 When none is ready, say what would make one ready and go to Finish. On "no review", go to Finish.
 
 ### Ask whether it may read the repository

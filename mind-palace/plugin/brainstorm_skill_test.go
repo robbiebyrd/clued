@@ -229,7 +229,7 @@ func TestBrainstormNamesRealTools(t *testing.T) {
 	for _, m := range backquoted.FindAllStringSubmatch(skill, -1) {
 		name := m[1]
 		// A status of `plan review`, which no tool returns.
-		if !toolLike.MatchString(name) || named[name] || name == planreview.StatusInvalidAnswer {
+		if !toolLike.MatchString(name) || named[name] || name == planreview.StatusInvalidAnswer || name == planreview.StateNotConfined {
 			continue
 		}
 		named[name] = true
@@ -499,6 +499,29 @@ func TestBrainstormAsksForTheRepositoryApart(t *testing.T) {
 	for _, c := range reviewCommands(t, skill) {
 		if c.sends() && strings.Contains(c.line, "--repository") && !strings.Contains(c.line, "[--repository]") {
 			t.Errorf("%q passes --repository without a condition", c.line)
+		}
+	}
+}
+
+// TestBrainstormNeverPassesUnconfinedByItself: the skill says what
+// not_confined means, asks with the default no, and shows no command that has
+// the flag in it.
+func TestBrainstormNeverPassesUnconfinedByItself(t *testing.T) {
+	skill := brainstormSkill(t)
+	checkCommand(t, remoteEnv(t, remoteHome(t, "", ""), closedPort(t)), "plan review <id> --unconfined")
+	_, rule, found := strings.Cut(skill, "`"+planreview.StateNotConfined+"`")
+	if !found {
+		t.Fatalf("the skill does not name the state %s", planreview.StateNotConfined)
+	}
+	rule, _, _ = strings.Cut(rule, "\n\n")
+	for _, want := range []string{"every file of the user's", "`--unconfined`", "Never pass", "No answer is a no", "`warning`"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the rule for %s does not say %q", planreview.StateNotConfined, want)
+		}
+	}
+	for _, c := range reviewCommands(t, skill) {
+		if strings.Contains(c.line, "--unconfined") {
+			t.Errorf("the skill shows %q", c.line)
 		}
 	}
 }

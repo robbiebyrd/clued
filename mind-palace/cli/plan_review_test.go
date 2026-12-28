@@ -692,3 +692,31 @@ func TestPlanReviewRepository(t *testing.T) {
 		}
 	}
 }
+
+// Only the flag starts a Codex that is not confined, and only for one run.
+func TestPlanReviewUnconfined(t *testing.T) {
+	e := newReviewEnv(t)
+	e.writeConfig(t, `{"unconfined": true, "planReview": {"unconfined": true}}`)
+	t.Setenv("CLUED_PLAN_REVIEW_UNCONFINED", "true")
+	open := planreview.Availability{State: planreview.StateNotConfined, Reason: "not kept in", Fix: "update it"}
+	codex := &fakeReviewer{name: planreview.NameCodex, check: open}
+	r := e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex")
+	if r.code != 1 || reviewsOf(t, r)[0]["reason"] != "not kept in; update it" {
+		t.Errorf("without the flag: %+v", r)
+	}
+	noCalls(t, codex)
+	r = e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex", "--unconfined")
+	if r.code != 0 || len(codex.reqs) != 1 || !codex.reqs[0].Unconfined {
+		t.Errorf("with the flag: %+v, %+v", r, codex.reqs)
+	}
+
+	r = e.run(t, "", []*fakeReviewer{codex}, "reviewers")
+	entry := result(t, r)["reviewers"].([]any)[0].(map[string]any)
+	if r.code != 0 || entry["state"] != "not_confined" || entry["reason"] != "not kept in" || entry["fix"] != "update it" {
+		t.Errorf("reviewers: %+v", r)
+	}
+	r = e.run(t, "", []*fakeReviewer{codex}, "review", e.plan)
+	if r.code != 2 || !strings.Contains(r.stderr, "codex: not kept in (update it)") {
+		t.Errorf("no reviewer named: %+v", r)
+	}
+}
