@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: S
 created: "2026-12-27T20:20:42.875Z"
-updated: "2026-12-28T16:11:50.090Z"
+updated: "2026-12-28T16:49:41.842Z"
 started: "2026-12-28T14:29:53.279Z"
 completed: "2026-12-28T16:03:32.046Z"
 tags:
@@ -80,3 +80,5 @@ With tests as for the other CLIs.
 ### 2026-12-28T16:03:43.269Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
 
 ### 2026-12-28T16:11:50.090Z - Released in clued v1.2.88 on 2026-12-28.
+
+### 2026-12-28T16:49:41.842Z - 2026-12-28: the lead changed plan reviewers in 5c7f1c40 so that it asks Google once when Antigravity's offline check says it is not signed in, and released that in v1.2.88 without asking first. A side agent's note raised it, and Robbie decided in the question dialog: keep it as released. The docs say that plan reviewers sends nothing of a plan and contacts nobody but in this one case.

@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-28T15:38:51.664Z"
+updated: "2026-12-28T17:30:31.463Z"
 tags:
   - codex
   - manual
@@ -31,6 +31,7 @@ links:
   plans:
     - ["0033-tlp", "included"]
     - ["0069-8a8", "included"]
+    - ["0068-a00", "included", ["3.1"]]
 progress:
   "1":
     status: pending
@@ -91,6 +92,13 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] (0337-cr8) Plan review across agents: started from Codex, `claude` and `anthropic` each return a valid review; started from Claude Code, `openai` does
 - [ ] [MANUAL] (0339-sve, 0342-egj) In a live `/clued:clued-brainstorm` session, the review step asks whether `codex` or `claude` may read the repository in a message apart from the send, takes no answer as a no, and passes the `digest` of the dry run in `--expect`
 - [ ] [MANUAL] (0341-yad) A login from the environment with a real key: with an empty `CLAUDE_CONFIG_DIR` and `ANTHROPIC_API_KEY` set, `mind-palace plan reviewers` shows `claude` as `ready` with a notice that names the variable and no value, and one review succeeds
+- [ ] [MANUAL] (0326-abs) Three interviews with `/clued:clued-brainstorm` in Claude Code, a new idea, an idea with history, and one stopped early and continued in a new session, each end in a valid design or a draft that can be continued
+- [ ] [MANUAL] (0326-abs) The same three interviews in Codex
+- [ ] [MANUAL] (0326-abs) In the interview with history, nothing that clued has recorded is asked again; each needless question and each gap of the skill becomes a story
+- [ ] [MANUAL] Plan review (0350-qn3): a real send with the digest of its dry run in --expect goes through, and a send after the plan or a reviewer changed is refused before anyone is contacted
+- [ ] [MANUAL] Plan review (0350-qn3): with a cloud switched on for claude (Bedrock, Vertex or Foundry) or a gateway set in ANTHROPIC_BASE_URL or OPENAI_BASE_URL, the dry run names it as provider or gateway, and Claude Code and Codex really send there
+- [ ] [MANUAL] Plan review (0351-2hr): a real run that is ended from outside (the shell's time limit, or kill) leaves the finished reviews readable with --results and the digest, and the file is gone once the run has ended and was read
+- [ ] [MANUAL] Plan review on Windows (0347-bd3, 0350-qn3, 0351-2hr): a review runs, its time limit ends the reviewer, and --results reads a run; only go vet was run for Windows
 
 ## Work Log
 
@@ -101,3 +109,7 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 ### 2026-12-26T15:44:29.683Z - 2026-12-26: the macOS check of 0180-sxn moved here.
 
 ### 2026-12-28T15:38:51.664Z - 2026-12-28: Robbie asked to move the manual checks of the plan review work (plan 0069-8a8) here and to complete its stories. Added: a review by each API reviewer with a stored key (0337-cr8, 0343-9tu), the runs across agents (0337-cr8), a live session of the brainstorming skill (0339-sve, 0342-egj), and a login from the environment with a real key (0341-yad). A key never passes through an agent: store it in your own terminal with mind-palace plan review-key set.
+
+### 2026-12-28T16:27:41.915Z - 2026-12-28: Robbie decided to move the interviews of 0326-abs here: three interviews with the brainstorming skill in Claude Code and three in Codex, and the check that nothing recorded is asked again. Each needless question or gap that they show becomes a story.
+
+### 2026-12-28T17:30:31.462Z - 2026-12-28: four manual checks of plan review were added from 0350-qn3 and 0351-2hr (a real send with --expect, a real cloud or gateway, a run ended from outside, Windows). Those stories are completed with their automated criteria; nothing was dropped.

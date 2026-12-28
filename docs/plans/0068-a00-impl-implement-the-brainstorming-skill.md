@@ -2,10 +2,11 @@
 id: 0068-a00
 title: Implement the brainstorming skill
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-27T20:20:07.455Z"
-updated: "2026-12-27T21:56:58.404Z"
+updated: "2026-12-28T16:27:57.425Z"
+completed: "2026-12-28T16:27:57.425Z"
 tags:
   - skills
   - plans
@@ -29,9 +30,9 @@ progress:
   "2.1":
     status: complete
   "3":
-    status: pending
+    status: rejected
   "3.1":
-    status: pending
+    status: rejected
 ---
 
 # Implement the brainstorming skill
