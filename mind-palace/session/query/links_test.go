@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 func TestLinksAddsAndRemoves(t *testing.T) {
@@ -237,5 +239,129 @@ func TestLinksOfAStoreWithItsOwnMasking(t *testing.T) {
 	got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: "https://www.figma.com/design/AbC/secret-plan"}}})
 	if err != nil || len(got.Links) != 1 || got.Links[0].Title != "" {
 		t.Errorf("links = %+v, %v", got, err)
+	}
+}
+
+// A server can mask by account: every reader and every change of a session's
+// links goes by the rules of the account whose session it is.
+func TestLinksOfAStoreThatMasksByAccount(t *testing.T) {
+	const origin, branch, plain = "https://github.com/o/r", "feature/HID-12-rename", "other"
+	now := time.Now()
+	setup := func(t *testing.T) (*sessiontest.MaskedByAccount, func(account string) *query.Service) {
+		masks, errs := redact.New([]string{"secret-plan", `HID-\d+`})
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		st := &sessiontest.MaskedByAccount{Store: memsession.New(), Masks: map[string]*redact.Redactor{account: masks}}
+		for _, acc := range []string{account, plain} {
+			for _, id := range []string{"-1", "-2"} {
+				must(t, st.UpsertSession(ctx, session.Session{SessionID: acc + id, AccountID: acc, GitOrigin: origin, GitBranch: branch, LastSeen: now}))
+			}
+		}
+		return st, func(acc string) *query.Service {
+			return &query.Service{Store: st, AccountID: acc, Now: func() time.Time { return now }}
+		}
+	}
+
+	t.Run("the branch's ticket", func(t *testing.T) {
+		st, of := setup(t)
+		for acc, want := range map[string]string{account: "", plain: "HID-12"} {
+			svc, id := of(acc), acc+"-1"
+			check := func(reader string, found []links.Link, err error) {
+				t.Helper()
+				must(t, err)
+				var ids []string
+				for _, l := range found {
+					ids = append(ids, l.ID)
+				}
+				if got := strings.Join(ids, " "); got != want {
+					t.Errorf("%s of %s: links %q, want %q", reader, acc, got, want)
+				}
+				// A lookup of an account's rules may cost a server something.
+				if st.Asked != 1 {
+					t.Errorf("%s of %s asks for the masking %d times", reader, acc, st.Asked)
+				}
+				st.Asked = 0
+			}
+			in := func(d session.Doc) []links.Link { l, _ := d["links"].([]links.Link); return l }
+			st.Asked = 0
+
+			got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: id})
+			check("Links", got.Links, err)
+			found, err := svc.FindSessions(ctx, query.FindSessionsArgs{})
+			must(t, err)
+			if len(found) != 2 {
+				t.Fatalf("%s has %d sessions", acc, len(found))
+			}
+			check("FindSessions", in(found[0]), err)
+			about, err := svc.SessionContext(ctx, id)
+			check("SessionContext", in(about.Session), err)
+			full, err := svc.FullSession(ctx, id)
+			check("FullSession", in(full), err)
+			page, err := svc.FullPage(ctx, id, nil)
+			must(t, err)
+			check("FullPage", in(page.Session), err)
+			work, err := svc.WorkLinks(ctx, query.WorkLinksArgs{GitOrigin: origin, Branch: branch})
+			var ofWork []links.Link
+			for _, l := range work {
+				ofWork = append(ofWork, l.Link)
+			}
+			check("WorkLinks", ofWork, err)
+		}
+	})
+
+	// The clock stands still, so the first link has the time of the second.
+	t.Run("a hidden link in the second of another", func(t *testing.T) {
+		st, of := setup(t)
+		id := account + "-1"
+		add := func(refs ...string) error {
+			args := query.SessionLinksArgs{SessionID: id}
+			for _, ref := range refs {
+				args.Add = append(args.Add, query.LinkRef{Ref: ref})
+			}
+			_, err := of(account).Links(ctx, args)
+			return err
+		}
+		must(t, add("ACME-1"))
+		for _, refs := range [][]string{{"HID-13"}, {"ACME-2", "HID-13"}} {
+			if err := add(refs...); err == nil || !strings.Contains(err.Error(), "hides what names the link") {
+				t.Errorf("adding %v: %v", refs, err)
+			}
+		}
+		d, err := st.GetSession(ctx, account, id)
+		must(t, err)
+		if users := d.Map(session.UserLinksField); len(users) != 1 {
+			t.Errorf("stored = %v", users)
+		}
+		if _, err := of(plain).Links(ctx, query.SessionLinksArgs{SessionID: plain + "-1", Add: []query.LinkRef{{Ref: "HID-13"}}}); err != nil {
+			t.Errorf("an account without the rule: %v", err)
+		}
+	})
+
+	const address = "https://linear.app/acme/issue/ENG-42/secret-plan"
+	const design = "https://www.figma.com/design/AbC/secret-plan"
+	for name, c := range map[string]struct{ add, shown, remove string }{
+		"a design by the address shown":    {design, "https://www.figma.com/design/AbC/[REDACTED:pattern-1]", "https://www.figma.com/design/AbC/[REDACTED:pattern-1]"},
+		"a design by its original address": {design, "https://www.figma.com/design/AbC/[REDACTED:pattern-1]", design},
+		"a ticket by the address shown":    {address, "https://linear.app/acme/issue/ENG-42/[REDACTED:pattern-1]", "https://linear.app/acme/issue/ENG-42/[REDACTED:pattern-1]"},
+		"a ticket by its original address": {address, "https://linear.app/acme/issue/ENG-42/[REDACTED:pattern-1]", address},
+		"a page by the address shown":      {"https://runbooks.acme.com/secret-plan", "https://runbooks.acme.com/[REDACTED:pattern-1]", "https://runbooks.acme.com/[REDACTED:pattern-1]"},
+		"a page by its original address":   {"https://runbooks.acme.com/secret-plan", "https://runbooks.acme.com/[REDACTED:pattern-1]", "https://runbooks.acme.com/secret-plan"},
+	} {
+		t.Run("removing "+name, func(t *testing.T) {
+			_, of := setup(t)
+			svc, id := of(account), account+"-1"
+			has := func(got query.SessionLinks) bool {
+				return slices.ContainsFunc(got.Links, func(l links.Link) bool { return l.URL == c.shown })
+			}
+			got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: id, Add: []query.LinkRef{{Ref: c.add}}})
+			must(t, err)
+			if !has(got) {
+				t.Fatalf("links = %+v", got.Links)
+			}
+			if got, err = svc.Links(ctx, query.SessionLinksArgs{SessionID: id, Remove: []string{c.remove}}); err != nil || has(got) {
+				t.Errorf("after the removal: %+v, %v", got.Links, err)
+			}
+		})
 	}
 }
