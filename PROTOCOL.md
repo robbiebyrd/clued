@@ -4783,12 +4783,13 @@ flag changes nothing. It prints:
 
 `digest` names what was sent and to whom. It is the SHA-256 of a list of
 parts, each written as its length in bytes in decimal, a colon and the part.
-The first part is the version, `clued plan review v3`, the second the plan's
+The first part is the version, `clued plan review v4`, the second the plan's
 id. Then comes one part for each different reviewer and model, sorted by their
 bytes, which is itself such a list of eight parts: the reviewer's name; its
 company; the provider that gets the text in place of the company, empty for
-the company itself; the whole value of `ANTHROPIC_BASE_URL` for `claude` or of
-`OPENAI_BASE_URL` for `codex`, empty when the CLI is not given one; the model
+the company itself; the address variables that the CLI is given, again such a
+list, of the name and the whole value of each one in the order below, empty
+without any; the model
 it is asked for; the absolute path, with links followed, of the folder that
 `--repository` opens, empty without the flag; `true` or `false` for
 `--unconfined`; and the masked prompt with the plan and the focus in it. The
@@ -4796,9 +4797,16 @@ model is the one named in
 `--reviewer`, else the one of `planReview.models`, else the reviewer's
 default, so a changed setting changes the digest; the order of the
 `--reviewer` flags and one given twice do not. The digest covers neither
-`--timeout` nor the content of the files that a `cli` reviewer reads. Other
-ways to send a CLI's text elsewhere, such as its own settings files, a proxy
-or the base address variable of a cloud, are not bound. `claude` looks once
+`--timeout` nor the content of the files that a `cli` reviewer reads. The
+address variables are `OPENAI_BASE_URL` for `codex`, and for `claude` those of
+the provider in use: `ANTHROPIC_BASE_URL` for Anthropic itself;
+`ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`,
+`AWS_ENDPOINT_URL_BEDROCK_RUNTIME` and `AWS_ENDPOINT_URL` for Amazon Bedrock;
+`ANTHROPIC_VERTEX_BASE_URL` for Google Cloud; `ANTHROPIC_FOUNDRY_BASE_URL` and
+`ANTHROPIC_FOUNDRY_RESOURCE` for Microsoft Foundry. Other ways to send a CLI's
+text elsewhere, such as its own settings files, a proxy or
+`ANTHROPIC_UNIX_SOCKET`, are not bound, nor is the account or region of a
+cloud. `claude` looks once
 more as its review starts: when the provider is not the bound one, the review
 is not started and is `failed`.
 
@@ -4839,7 +4847,8 @@ working folder, as an absolute path with links followed; it is there only with
 the flag, and only in a dry run. A recipient has a `provider` when somebody
 else than its company gets the text (`Amazon Bedrock`, `Google Cloud`,
 `Microsoft Foundry`, or another that Claude Code names), and a `gateway`, the
-host of the base address above, when the CLI is given one. For `claude` the dry
+host of each address variable above that the CLI is given (several stand with
+a comma between them), or the name of the Foundry resource. For `claude` the dry
 run asks `claude --restricted auth status`, once or, with a cloud switched on,
 twice, which contacts nobody; without an answer there is no `provider`. `bytes` is the size of `prompt`; `reviewers`
 are the `--reviewer` values as typed. Without a `--reviewer` it prints the

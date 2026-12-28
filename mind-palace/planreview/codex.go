@@ -242,7 +242,7 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 
 // destination is OpenAI, by way of the gateway that the environment names.
 func (codexReviewer) destination(context.Context) destination {
-	return destination{baseURL: childVariable("OPENAI_BASE_URL")}
+	return addressedBy("OPENAI_BASE_URL")
 }
 
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {

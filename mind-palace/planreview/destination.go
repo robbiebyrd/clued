@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,9 +18,12 @@ type destination struct {
 	// provider is who gets the text in place of the company, as shown to the
 	// user.
 	provider string
-	// baseURL is the address that the CLI is given for its provider. It can
-	// hold a secret, so only gatewayHost of it is ever shown.
-	baseURL string
+	// address holds the names and the whole values of the variables that give
+	// the CLI another address for its provider. It can hold a secret: it goes
+	// into the digest, and only gateway is ever shown.
+	address string
+	// gateway is what the user is shown of address.
+	gateway string
 }
 
 // redirectable is a Reviewer whose text can go to somebody else than its
@@ -62,12 +66,46 @@ func childVariable(name string) string {
 	return value
 }
 
+// addressedBy is a destination at the address that the named variables give
+// the CLI, those of them that it gets.
+func addressedBy(names ...string) destination {
+	var parts, shown []string
+	for _, name := range names {
+		value := childVariable(name)
+		if value == "" {
+			continue
+		}
+		parts = append(parts, name, value)
+		show := gatewayHost(value)
+		if name == foundryResource {
+			show = resourceName(value)
+		}
+		if !slices.Contains(shown, show) {
+			shown = append(shown, show)
+		}
+	}
+	return destination{address: joinParts(parts...), gateway: strings.Join(shown, ", ")}
+}
+
+// foundryResource names a resource of Microsoft Foundry, from which Claude
+// Code makes the address.
+const foundryResource = "ANTHROPIC_FOUNDRY_RESOURCE"
+
+// resourceForm is what Claude Code takes for the name of a resource.
+var resourceForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,62}[A-Za-z0-9]$`)
+
+// resourceName is what the user is shown of a resource: its name, unless it
+// is none. One that the masking rules know never gets here (childEnv).
+func resourceName(value string) string {
+	if resourceForm.MatchString(value) {
+		return value
+	}
+	return "a resource whose name is not valid"
+}
+
 // gatewayHost is what the user is shown of a base address: the host, with the
 // port when there is one. The rest can hold a token.
 func gatewayHost(baseURL string) string {
-	if baseURL == "" {
-		return ""
-	}
 	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && u.Host != "" {
 		return u.Host
 	}

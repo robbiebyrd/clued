@@ -269,11 +269,15 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 // mask masks what the reviewer wrote, as the prompt was masked. A reviewer
 // that reads files can quote a secret or a private span, and its answer is
 // printed and may be saved in the plan. The folder of the repository is taken
-// out too.
+// out too. The reason is cut last: half a secret or half a path would not be
+// recognised.
 func (r *Review) mask(p Prompt) {
 	text := func(s *string) { *s = p.hideFolders(p.maskAnswer(*s)) }
 	for _, s := range []*string{&r.Reason, &r.Summary} {
 		text(s)
+	}
+	if len(r.Reason) > maxReason {
+		r.Reason = strings.ToValidUTF8(r.Reason[:maxReason], "") + "…"
 	}
 	if r.Answer != "" {
 		r.Answer = p.hideFolders(p.maskAnswerText(r.Answer))
@@ -409,12 +413,9 @@ func outcome(ctx context.Context, err error, promptBytes int, timeout time.Durat
 	return StatusFailed, reasonText(err)
 }
 
-// reasonText is the text of err, short, and masked in case a tool's own
-// message holds a credential.
+// reasonText is the text of err, masked in case a tool's own message holds a
+// credential. Review.mask masks it further and then cuts it.
 func reasonText(err error) string {
 	text, _ := maskBuiltin(strings.TrimSpace(err.Error()))
-	if len(text) > maxReason {
-		text = strings.ToValidUTF8(text[:maxReason], "") + "…"
-	}
 	return text
 }

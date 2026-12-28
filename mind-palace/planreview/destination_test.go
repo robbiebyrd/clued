@@ -150,7 +150,7 @@ func TestDryRunShowsWhoReallyGetsTheText(t *testing.T) {
 		t.Errorf("claude was asked %d times, want once", n)
 	}
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
-	t.Setenv("ANTHROPIC_BASE_URL", "https://gateway.example.com:8443/"+token+"?t="+token)
+	t.Setenv("ANTHROPIC_BEDROCK_BASE_URL", "https://gateway.example.com:8443/"+token+"?t="+token)
 	for _, got := range show(t, "claude", "claude:m").Recipients {
 		if got.Company != CompanyAnthropic || got.Provider != "Amazon Bedrock" || got.Gateway != "gateway.example.com:8443" {
 			t.Errorf("got %+v", got)

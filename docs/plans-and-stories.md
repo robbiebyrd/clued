@@ -160,8 +160,7 @@ its size as `bytes`, under `masked` the names of the masking rules that found
 something, and under `recipients` each reviewer with its company and model. A
 recipient also has a `provider` when a [cloud](#a-login-in-the-environment)
 gets the text in place of the company, and a `gateway`, the host only, when
-`ANTHROPIC_BASE_URL` (`claude`) or `OPENAI_BASE_URL` (`codex`) sets another
-address. With `--repository`, `repository_path` is the folder that opens. If
+a [variable](#a-login-in-the-environment) sets another address. With `--repository`, `repository_path` is the folder that opens. If
 the plan, the focus, the masking, a reviewer, its model, who gets the text,
 that folder or `--unconfined` is another one than in the dry run, the command
 stops and sends nothing. The model counts also when it comes from your settings; the order of
@@ -240,8 +239,13 @@ Cloud, and the variables of workload identity federation are removed:
 does from your own Claude Code, and so does `OPENAI_BASE_URL` for `codex`. The
 `notice` does not mention it; the dry run shows its host as `gateway`, and a
 send to another address than the confirmed one is refused. An address with a
-login in it is removed. Other ways to redirect a CLI, such as a proxy or its
-own settings, are not checked.
+login in it is removed. With a cloud on, the same holds for the address
+variables of that cloud in place of `ANTHROPIC_BASE_URL`:
+`ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`,
+`AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`;
+`ANTHROPIC_VERTEX_BASE_URL`; or `ANTHROPIC_FOUNDRY_BASE_URL` and
+`ANTHROPIC_FOUNDRY_RESOURCE`, whose name is shown as it is. Other ways to
+redirect a CLI, such as a proxy or its own settings, are not checked.
 
 The `notice` names the variables that a reviewer is given, never their
 values, and a value that the CLI repeats is taken out of the result.

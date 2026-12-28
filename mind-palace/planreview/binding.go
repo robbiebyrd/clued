@@ -14,7 +14,7 @@ import (
 
 // digestVersion starts what a digest is taken of, so that no digest of another
 // form fits. The first ones were of the text alone and had no version.
-const digestVersion = "clued plan review v3"
+const digestVersion = "clued plan review v4"
 
 // ErrNoDryRun is the error of Run without Options.Expect.
 var ErrNoDryRun = errors.New("a plan is sent only as a dry run showed it, so nothing was sent; " +
@@ -35,7 +35,8 @@ type Recipient struct {
 	// empty for Company itself.
 	Provider string `json:"provider,omitempty"`
 	// Gateway is the host of the address that the environment sets for the
-	// reviewer's CLI in place of its own; empty without one.
+	// reviewer's CLI in place of its own, or the name of a Foundry resource;
+	// empty without one.
 	Gateway string `json:"gateway,omitempty"`
 	Model   string `json:"model"`
 }
@@ -81,7 +82,7 @@ func bind(ctx context.Context, prompt Prompt, reviewers []Reviewer, in Input, op
 	to := destinations(ctx, reviewers)
 	for i, r := range reviewers {
 		reqs[i] = Request{Prompt: prompt.Text, Dir: folder, Unconfined: opts.Unconfined, Model: r.Model(), Provider: to[i].provider, Schema: Schema()}
-		recipients[i] = Recipient{Reviewer: r.Name(), Company: r.Company(), Provider: to[i].provider, Gateway: gatewayHost(to[i].baseURL), Model: reqs[i].Model}
+		recipients[i] = Recipient{Reviewer: r.Name(), Company: r.Company(), Provider: to[i].provider, Gateway: to[i].gateway, Model: reqs[i].Model}
 	}
 	if len(reviewers) > 0 {
 		p.Digest = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(digestInput(in.Plan, recipients, to, reqs))))
@@ -99,7 +100,7 @@ func bind(ctx context.Context, prompt Prompt, reviewers []Reviewer, in Input, op
 func digestInput(plan string, recipients []Recipient, to []destination, reqs []Request) string {
 	records := make([]string, len(reqs))
 	for i, req := range reqs {
-		records[i] = joinParts(recipients[i].Reviewer, recipients[i].Company, req.Provider, to[i].baseURL, req.Model,
+		records[i] = joinParts(recipients[i].Reviewer, recipients[i].Company, req.Provider, to[i].address, req.Model,
 			req.Dir, strconv.FormatBool(req.Unconfined), req.Prompt)
 	}
 	slices.Sort(records)

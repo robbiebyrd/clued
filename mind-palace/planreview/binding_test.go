@@ -127,12 +127,12 @@ func TestDigestPartsAreUnambiguous(t *testing.T) {
 // digest does not change without another digestVersion.
 func TestDigestInput(t *testing.T) {
 	b := Recipient{Reviewer: "b", Company: "Fake"}
-	got := digestInput("0001-abc", []Recipient{b, {Reviewer: "a", Company: "Fake"}, b}, []destination{{}, {"Cloud", "http://g/"}, {}}, []Request{
+	got := digestInput("0001-abc", []Recipient{b, {Reviewer: "a", Company: "Fake"}, b}, []destination{{}, {provider: "Cloud", address: "http://g/", gateway: "g"}, {}}, []Request{
 		{Prompt: "text", Model: "m"},
 		{Prompt: "text", Model: "m", Dir: "/repo", Unconfined: true, Provider: "Cloud"},
 		{Prompt: "text", Model: "m"},
 	})
-	if want := "20:clued plan review v3" + "8:0001-abc" + "49:1:a4:Fake5:Cloud9:http://g/1:m5:/repo4:true4:text" + "31:1:b4:Fake0:0:1:m0:5:false4:text"; got != want {
+	if want := "20:clued plan review v4" + "8:0001-abc" + "49:1:a4:Fake5:Cloud9:http://g/1:m5:/repo4:true4:text" + "31:1:b4:Fake0:0:1:m0:5:false4:text"; got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

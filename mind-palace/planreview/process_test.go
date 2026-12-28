@@ -277,7 +277,9 @@ func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
 		"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY",
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
 		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
-		"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL",
+		"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_FOUNDRY",
+		"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+		"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
 	} {
 		t.Setenv(key, "") // restores it after the test
 		os.Unsetenv(key)
@@ -532,7 +534,7 @@ func TestCLIMessage(t *testing.T) {
 		`in "/repo dir/sub" and (/usr/lib/z)`:        `in "<path>/sub" and (<path>)`,
 		`at C:\Users\me\x.txt`:                       "at <path>",
 		"see https://example.com/a/b and run /login": "see https://example.com/a/b and run /login",
-		strings.Repeat("é", 1000):                    strings.Repeat("é", maxCLIMessage/2) + "…",
+		strings.Repeat("é", 1000):                    strings.Repeat("é", 1000), // Review.mask cuts it
 	} {
 		if got := cliMessage(in, "/repo dir"); got != want {
 			t.Errorf("cliMessage(%.40q) = %q, want %q", in, got, want)
