@@ -17,8 +17,12 @@ func ownGroup(cmd *exec.Cmd) {
 }
 
 // endGroup ends the CLI with every process below it. Windows can not kill a
-// process group, so taskkill follows the tree; the CLI itself is ended also
-// when that fails.
+// process group, so taskkill follows the tree from parent to child, whatever
+// group a process is in; the CLI itself is ended also when that fails. A
+// process whose parent has ended is not found. A job object would hold that
+// one too, but os/exec can not start a process inside a job, and one put into
+// it after its start may have started others by then. This file is compiled
+// and vetted for Windows, not run there.
 func endGroup(cmd *exec.Cmd) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

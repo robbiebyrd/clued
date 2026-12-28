@@ -4734,7 +4734,15 @@ takes a name that `plan reviewers` lists (`codex`, `claude`, `antigravity`,
 wins over `planReview.models`. `--focus` says what to look at most.
 `--timeout` is the time limit of each reviewer (default
 `planReview.timeoutSeconds`; when that is not set, the reviewer's own: 15
-minutes for `gemini`, 5 for the others). `--expect` takes the `digest` of a dry run: when
+minutes for `gemini`, 5 for the others). At the limit, and when the command is
+interrupted, a reviewer of kind `cli` is killed with its process group and
+every process below it, whatever group or session that is in: on Linux found
+in `/proc`, on macOS with `ps`, on Windows with `taskkill /T`, which follows
+only the parents. Not ended are a process outside the group whose parent has
+ended (on Windows any whose parent has ended), one of another user, and those
+outside the group when the processes can not be listed within a second. After
+a reviewer that ends by itself only what is left in its group, and below that,
+is ended, and on Windows nothing. `--expect` takes the `digest` of a dry run: when
 the text to send is not that one any more, nothing is sent, no reviewer is
 started, and the error is `Conflict` (exit 9). Without it, the plan is sent as
 it is now. A reviewer of kind `cli` gets the masked text
