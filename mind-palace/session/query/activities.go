@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 )
 
 const defaultActivityLimit = 50
@@ -13,7 +14,9 @@ const defaultActivityLimit = 50
 // ActivitiesArgs are the get_activities tool parameters. Kinds keeps only
 // those activity kinds; Since is an RFC 3339 time or a duration back from
 // now ("24h"); empty means no lower bound. IncludeRejected keeps the tool
-// calls the harness refused to run, and their results.
+// calls the harness refused to run, and their results. WithoutPrivate reads
+// each line without its private spans, for a caller that passes the activities
+// on to an engine or a store of its own; no parameter of a tool sets it.
 type ActivitiesArgs struct {
 	SessionID       string   `json:"session_id,omitempty"`
 	GitOrigin       string   `json:"git_origin,omitempty"`
@@ -22,6 +25,7 @@ type ActivitiesArgs struct {
 	Since           string   `json:"since,omitempty"`
 	IncludeRejected bool     `json:"include_rejected,omitempty"`
 	Limit           int      `json:"limit,omitempty"`
+	WithoutPrivate  bool     `json:"-"`
 }
 
 // ActivityState is the kind of the entries made from SessionStateChanged
@@ -139,6 +143,11 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 		if err != nil {
 			return nil, err
 		}
+		if args.WithoutPrivate {
+			if lines, err = s.hidePrivate(ctx, lines); err != nil {
+				return nil, err
+			}
+		}
 		for _, l := range lines {
 			entries = append(entries, activityOf(l))
 		}
@@ -186,6 +195,48 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// wholeLines is how many lines hidePrivate reads at a time.
+const wholeLines = 100
+
+// hidePrivate gives the lines of Store.Activities without what a private span
+// holds (enrichers.HidePrivate). That is known from the whole line alone, so
+// each is read: from the end of the transcript, where the newest activities
+// are. A line that is no longer there is left out.
+func (s *Service) hidePrivate(ctx context.Context, lines []session.Doc) ([]session.Doc, error) {
+	unread := map[string]map[int]session.Doc{} // by session and seq
+	for _, l := range lines {
+		id, _ := l.String("session_id")
+		if unread[id] == nil {
+			unread[id] = map[int]session.Doc{}
+		}
+		unread[id][toInt(l["seq"])] = l
+	}
+	for id, activities := range unread {
+		for offset := 0; len(activities) > 0; {
+			page, err := s.Store.TranscriptLines(ctx, session.LineQuery{AccountID: s.AccountID, SessionID: id, Offset: offset, Limit: wholeLines, Descending: true})
+			if err != nil {
+				return nil, err
+			}
+			if len(page) == 0 {
+				break
+			}
+			for _, whole := range page {
+				seq := toInt(whole["seq"])
+				if a, ok := activities[seq]; ok {
+					enrichers.HidePrivate(a, whole)
+					delete(activities, seq)
+				}
+			}
+			offset += len(page)
+		}
+	}
+	return slices.DeleteFunc(lines, func(l session.Doc) bool {
+		id, _ := l.String("session_id")
+		_, gone := unread[id][toInt(l["seq"])]
+		return gone
+	}), nil
 }
 
 // stateActivityOf reads a SessionStateChanged event as a timeline entry.

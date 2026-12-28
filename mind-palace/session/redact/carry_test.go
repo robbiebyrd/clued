@@ -566,6 +566,73 @@ func TestManyPrivateItemsAreReadInLinearTime(t *testing.T) {
 	}
 }
 
+// WithoutPrivate drops what Value masks, neither more nor less.
+func TestWithoutPrivateDropsWhatIsMasked(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Update File: a\n@@\n shown1\n <private>\n-s1</private>\n+s2\n+s3</private>\n shown2\n*** End Patch"
+	records := map[string]string{
+		"lines":           `{"structuredPatch":[{"lines":[" shown1"," <private>","-s1</private>","+s2"]},{"lines":["+s3</private>"," s4</private>"," shown2"]}]}`,
+		"a diff":          `{"unified_diff":"@@ -1,3 +1,4 @@\n shown1\n <private>\n-s1</private>\n+s2\n+s3</private>\n shown2\n"}`,
+		"content blocks":  `{"content":[{"type":"text","text":"shown1 <private>s1"},{"type":"text","text":"s2"},{"type":"text","text":"s3</private> shown2"}]}`,
+		"a list":          `["shown1 <private>s1","s2","s3</private> shown2",["shown3"]]`,
+		"names of fields": `{"/r/<private>s1</private>a":"shown1","/r/<private>s2</private>b":"shown2","/r/":"shown3"}`,
+		"a closing tag":   `{"a":"shown1 </private> shown2 <private>s1</private>"}`,
+	}
+	for name, form := range patchForms {
+		records["a patch, "+name] = inForm(t, form, patch)
+	}
+	for name, form := range scriptForms {
+		records["a script, "+name] = inForm(t, form, "shown1 "+patch)
+	}
+	none := &Redactor{}
+	for name, text := range records {
+		v := decoded(t, text)
+		masked, _ := none.Value(v)
+		want, err := json.Marshal(masked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, found := WithoutPrivate(v)
+		if !found || !reflect.DeepEqual(got, decoded(t, strings.ReplaceAll(string(want), "[PRIVATE]", ""))) {
+			t.Errorf("%s: %v, %v\nmasked: %s", name, got, found, want)
+		}
+		if !reflect.DeepEqual(v, decoded(t, text)) {
+			t.Errorf("%s: the record itself changed: %v", name, v)
+		}
+		if again, found := WithoutPrivate(got); found || !reflect.DeepEqual(again, got) {
+			t.Errorf("%s: read again: %v, %v", name, again, found)
+		}
+		if again, found := WithoutPrivate(masked); found || !reflect.DeepEqual(again, masked) {
+			t.Errorf("%s: a masked record changed: %v", name, again)
+		}
+	}
+}
+
+func TestSpellsPrivate(t *testing.T) {
+	for text, want := range map[string]bool{
+		`<private>`: true, `a \u003cprivate\u003e b`: true, `\\\u003Cprivate\\\u003E`: true, `\x3cprivate\x3e`: true,
+		`\u{3c}private\u{3e}`: true, `\74private\076`: true, `\u003cprivate>`: true, `<private\u003e`: true,
+		``: false, `private`: false, `</private>`: false, `\u003c/private\u003e`: false, `u003cprivateu003e`: false, `<privately>`: false,
+	} {
+		for form, v := range map[string]any{"a text": text, "an item": []any{"a", text}, "a name": map[string]any{text: 1}, "a field": map[string]any{"a": map[string]any{"b": text}}} {
+			if got := SpellsPrivate(v); got != want {
+				t.Errorf("%s %q: %v", form, text, got)
+			}
+		}
+	}
+}
+
+func BenchmarkWithoutPrivateWithoutATag(b *testing.B) {
+	var lines []any
+	for i := range 20_000 {
+		lines = append(lines, fmt.Sprintf("+line %d of a file with nothing to hide", i))
+	}
+	v := map[string]any{"structuredPatch": []any{map[string]any{"lines": lines}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		WithoutPrivate(v)
+	}
+}
+
 func BenchmarkValueWithoutPrivateText(b *testing.B) {
 	r, _ := New(nil)
 	var lines []any

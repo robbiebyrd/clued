@@ -82,7 +82,26 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 ## Privacy
 
 - `<private>…</private>` spans are dropped from everything before it reaches
-  an engine or the store (an unclosed tag drops the rest of the text).
+  an engine or the store (an unclosed tag drops the rest of the text). That
+  goes for the notes, the roll-ups and the digests, whether or not
+  `redactAtCapture` is on. A span runs in a record as
+  [capture](session-capture.md#private-spans) reads it, before any text is
+  taken from the record: the removed and the added lines of an edit are read
+  apart, and in a script for Codex's tool `exec` a span never ends, so nothing
+  after its first `<private>` gets into memory. A patch or a diff in any other
+  text (inside a shell command, or in a note that you write) is read as one
+  plain text: a closing tag on a removed line also ends the span for the lines
+  added after it.
+- Older versions took their texts from a record before they looked for the
+  spans, and dropped none from a digest. With `redactAtCapture` off, what they
+  wrote can hold private text: a note or roll-up some of a script for Codex's
+  tool `exec`, or the message of a commit or the name of a file inside a span;
+  a digest any span. Such a record is not made again on its own (a session's
+  note only when the session has new activity, a roll-up only when its notes
+  change). `session memory forget` and `forget_memory` remove a note or roll-up
+  by id or by a regex over its text. They do not reach digests:
+  `session digest --force` writes a new one, which is then the one shown, but the
+  old one stays in the store and `search_memory` still finds it.
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the note, whether or not `redactAtCapture` is on.

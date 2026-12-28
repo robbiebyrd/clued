@@ -216,7 +216,16 @@ func apply(rules []Rule, s string, p place) (string, []string) {
 // mask is returned as it is.
 func (r *Redactor) Value(v any) (any, []string) {
 	fired := map[string]bool{}
-	out := r.walk(v, place{}, fired)
+	out := walk{
+		text: func(s string, at place) string {
+			masked, names := apply(r.rules, s, at)
+			for _, n := range names {
+				fired[n] = true
+			}
+			return masked
+		},
+		keys: func(x map[string]any) map[string]string { return keys(x, fired) },
+	}.value(v, place{})
 	if len(fired) == 0 {
 		return v, nil
 	}
@@ -228,37 +237,86 @@ func (r *Redactor) Value(v any) (any, []string) {
 	return out, names
 }
 
-func (r *Redactor) walk(v any, at place, fired map[string]bool) any {
+// WithoutPrivate is v, a record as Value takes it, without its private spans,
+// tags included: they run where Value masks them, and nothing is left in their
+// place, as StripPrivate does with a text. A string wholly inside a span is
+// empty then, so a list keeps its length, and a line of an edit keeps the sign
+// before it. found is false for a record without an opening tag, which is
+// returned as it is.
+func WithoutPrivate(v any) (public any, found bool) {
+	if !anyText(v, func(s string) bool { return strings.Contains(s, openPrivate) }) {
+		return v, false
+	}
+	return walk{
+		text: func(s string, at place) string { return Place{at}.Text(s).Public },
+		keys: func(x map[string]any) map[string]string { return rename(x, StripPrivate) },
+	}.value(v, place{}), true
+}
+
+// SpellsPrivate reports whether a string or a key in v has an opening tag as it
+// is or with < or > written as an escape of JSON or a program (\u003c, \x3c,
+// \u{3c}, \74), behind any number of backslashes. What such a string stands for
+// can hold a private span that no reader of the string itself sees.
+func SpellsPrivate(v any) bool {
+	return anyText(v, func(s string) bool { return strings.Contains(s, "private") && spelledTag.MatchString(s) })
+}
+
+var spelledTag = regexp.MustCompile(`(?:<|\\(?:u003[cC]|u\{0*3[cC]\}|x3[cC]|0?74))private(?:>|\\+(?:u003[eE]|u\{0*3[eE]\}|x3[eE]|0?76))`)
+
+// anyText reports whether has is true of a string or a key in v.
+func anyText(v any, has func(string) bool) bool {
 	switch x := v.(type) {
 	case string:
-		masked, names := apply(r.rules, x, at)
-		for _, n := range names {
-			fired[n] = true
-		}
-		return masked
+		return has(x)
 	case map[string]any:
-		return r.object(x, at, fired)
+		for k, e := range x {
+			if has(k) || anyText(e, has) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(x, func(e any) bool { return anyText(e, has) })
+	case session.Doc:
+		return anyText(map[string]any(x), has)
+	}
+	return false
+}
+
+// walk makes a copy of a JSON-shaped value with other strings: text gives the
+// one for a string at its place, and keys the new names of those keys of an
+// object that get one.
+type walk struct {
+	text func(s string, at place) string
+	keys func(x map[string]any) map[string]string
+}
+
+func (w walk) value(v any, at place) any {
+	switch x := v.(type) {
+	case string:
+		return w.text(x, at)
+	case map[string]any:
+		return w.object(x, at)
 	case []any:
 		out, items := make([]any, len(x)), at.items()
 		for i, e := range x {
-			out[i] = r.walk(e, items, fired)
+			out[i] = w.value(e, items)
 		}
 		return out
 	case session.Doc:
-		return session.Doc(r.object(x, at, fired))
+		return session.Doc(w.object(x, at))
 	}
 	return v
 }
 
-func (r *Redactor) object(x map[string]any, at place, fired map[string]bool) map[string]any {
-	renamed := keys(x, fired)
+func (w walk) object(x map[string]any, at place) map[string]any {
+	renamed := w.keys(x)
 	out := make(map[string]any, len(x))
 	for k, e := range x {
 		name := k
-		if masked, ok := renamed[k]; ok {
-			name = masked
+		if other, ok := renamed[k]; ok {
+			name = other
 		}
-		out[name] = r.walk(e, at.fieldOf(x, k), fired)
+		out[name] = w.value(e, at.fieldOf(x, k))
 	}
 	return out
 }
@@ -266,23 +324,31 @@ func (r *Redactor) object(x map[string]any, at place, fired map[string]bool) map
 // keys gives the masked name of each key of x that holds something to mask.
 // Only the built-in rules and <private> spans count: the user's patterns are
 // written for texts, and one that matches a name such as "type" would hide
-// the field from every reader. A name that another key has already gets a
-// number, " (2)" and up, in the order of the original keys, so no entry
-// replaces another.
+// the field from every reader.
 func keys(x map[string]any, fired map[string]bool) map[string]string {
+	return rename(x, func(k string) string {
+		masked, names := apply(Builtin, k, place{})
+		for _, n := range names {
+			fired[n] = true
+		}
+		return masked
+	})
+}
+
+// rename gives the new name of each key of x that mask changes. A name that
+// another key has already gets a number, " (2)" and up, in the order of the
+// original keys, so no entry replaces another.
+func rename(x map[string]any, mask func(string) string) map[string]string {
 	var renamed map[string]string
 	for k := range x {
-		masked, names := apply(Builtin, k, place{})
-		if len(names) == 0 {
+		masked := mask(k)
+		if masked == k {
 			continue
 		}
 		if renamed == nil {
 			renamed = map[string]string{}
 		}
 		renamed[k] = masked
-		for _, n := range names {
-			fired[n] = true
-		}
 	}
 	taken, next := map[string]bool{}, map[string]int{}
 	for _, k := range slices.Sorted(maps.Keys(renamed)) {

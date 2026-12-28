@@ -17,6 +17,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // Period is a span of whole UTC days: From is the first day's midnight, To
@@ -86,6 +87,9 @@ type Options struct {
 	// ProjectPath and GitOrigin restrict the sessions (regexes).
 	ProjectPath string
 	GitOrigin   string
+	// WithoutPrivate leaves out what a private span holds, as the report in a
+	// prompt does.
+	WithoutPrivate bool
 }
 
 // Report is the activity report of a period.
@@ -158,17 +162,20 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		if started, ok := s["started_at"].(time.Time); ok && !started.Before(p.To) {
 			continue
 		}
-		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: append(append([]string{}, kinds...), "result"), Since: p.From.Format(time.RFC3339), Limit: sessionScan})
+		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: append(append([]string{}, kinds...), "result"), Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: opts.WithoutPrivate})
 		if err != nil {
 			return Report{}, err
 		}
-		answers, err := subagentAnswers(ctx, svc, s, acts, p, wanted)
+		answers, err := subagentAnswers(ctx, svc, s, acts, p, wanted, opts.WithoutPrivate)
 		if err != nil {
 			return Report{}, err
 		}
 		sr := sessionReport(s, acts, answers, p, wanted)
 		if len(sr.Rows) == 0 {
 			continue
+		}
+		if opts.WithoutPrivate {
+			sr.stripPrivate()
 		}
 		rep.Sessions = append(rep.Sessions, sr)
 	}
@@ -180,11 +187,22 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 	return rep, nil
 }
 
+// stripPrivate drops the private spans that the texts still hold: a tag that the
+// agent wrote in another way (in the JSON of a call's arguments, say) shows only
+// in the text made of it, and the title is no line.
+func (s *SessionReport) stripPrivate() {
+	s.Title = redact.StripPrivate(s.Title)
+	for i := range s.Rows {
+		row := &s.Rows[i]
+		row.Label, row.Detail, row.Returned = redact.StripPrivate(row.Label), redact.StripPrivate(row.Detail), redact.StripPrivate(row.Returned)
+	}
+}
+
 // subagentAnswers are the last messages before the period's end of the
 // sub-agents of a session that is not Claude Code's, by their author; nil when the report needs none. They
 // are of kind "other", as most lines are, so they are read apart, with a
 // limit of their own: they take no row of the report's.
-func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool) (map[string]string, error) {
+func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool, withoutPrivate bool) (map[string]string, error) {
 	if agent, _ := s.String("agent"); agent == "" || agent == session.AgentClaudeCode {
 		return nil, nil
 	}
@@ -192,7 +210,7 @@ func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, act
 		return nil, nil
 	}
 	id, _ := s.String("session_id")
-	others, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: []string{"other"}, Since: p.From.Format(time.RFC3339), Limit: sessionScan})
+	others, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: []string{"other"}, Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: withoutPrivate})
 	if err != nil {
 		return nil, err
 	}

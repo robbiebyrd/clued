@@ -19,6 +19,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 //go:embed templates/daily.md templates/range.md
@@ -204,9 +205,11 @@ func digestOf(ev session.Doc) Digest {
 }
 
 // Prompt renders the period's prompt: the daily template over the
-// report, or the range template over the days' digests.
+// report, or the range template over the days' digests, without what a private
+// span holds.
 func (s *Service) Prompt(ctx context.Context, p Period, opts Options) (prompt string, rep Report, err error) {
 	if p.IsDay() {
+		opts.WithoutPrivate = true
 		rep, err = Build(ctx, s.Query, p, opts)
 		if err != nil {
 			return "", rep, err
@@ -222,7 +225,7 @@ func (s *Service) Prompt(ctx context.Context, p Period, opts Options) (prompt st
 			return "", rep, err
 		}
 		if d != nil {
-			days = append(days, map[string]string{"Day": day, "Text": d.Text})
+			days = append(days, map[string]string{"Day": day, "Text": redact.StripPrivate(d.Text)})
 		}
 	}
 	prompt, err = s.render("range.md", map[string]any{"From": p.FirstDay(), "To": p.LastDay(), "Days": days})
@@ -290,6 +293,9 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 	text, cost, err := engine.Run(ctx, prompt, model)
 	if err != nil {
 		return Digest{}, err
+	}
+	if text = strings.TrimSpace(redact.StripPrivate(text)); text == "" {
+		return Digest{}, fmt.Errorf("%s returned an empty digest", engine.Name())
 	}
 	d := Digest{Scope: ScopeDay, From: p.FirstDay(), To: p.LastDay(), Text: text, Engine: engine.Name(), Model: model, CostUSD: cost, ReportTokens: rep.Tokens, CreatedAt: s.now()}
 	if !p.IsDay() {
