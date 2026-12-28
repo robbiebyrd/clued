@@ -1,5 +1,11 @@
 # Changelog
 
+## [clued-vscode-v1.4.0](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.3.0...clued-vscode-v1.4.0) (2026-12-28)
+
+### Features
+
+* **vscode:** the sections follow file changes again and read the documents every minute (0359-exk, 0360-mir) ([#216](https://github.com/robbiebyrd/clued/issues/216)) ([6f6690d](https://github.com/robbiebyrd/clued/commit/6f6690dc38168200d0fc23ac84fdc4abbec72235))
+
 ## [clued-vscode-v1.3.0](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.2.1...clued-vscode-v1.3.0) (2026-12-28)
 
 ### Features
