@@ -226,6 +226,12 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 	var value func(depth int) string
 	value = func(depth int) string {
 		var items []string
+		if depth > 0 && rnd.IntN(8) == 0 { // what a span is carried through
+			for range rnd.IntN(5) {
+				items = append(items, `{"text":`+str()+`,"lines":[`+str()+`,"+`+str()[1:]+`,"-`+str()[1:]+`],"id":`+value(depth-1)+`}`)
+			}
+			return []string{"", `{"structuredPatch":`}[len(items)%2] + "[" + strings.Join(items, ",") + "]" + []string{"", "}"}[len(items)%2]
+		}
 		switch n := rnd.IntN(6); {
 		case n < 2 && depth > 0:
 			for range rnd.IntN(6) {

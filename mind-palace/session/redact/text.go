@@ -48,7 +48,7 @@ func (r *Redactor) maskStrings(text string) (masked string, ok bool) {
 	ok = eachString(text, func(t jsonString) {
 		m := t.s
 		if !t.isKey {
-			m, _ = r.String(t.s)
+			m, _ = apply(r.rules, t.s, t.at)
 		} else if name, has := renamed[t.object][t.s]; has {
 			m = name
 		}
@@ -75,7 +75,7 @@ func maskedKeys(text string) (renamed map[int]map[string]string, ok bool) {
 		if !t.isKey {
 			return
 		}
-		if _, fired := apply(Builtin, t.s); len(fired) > 0 {
+		if _, fired := apply(Builtin, t.s, place{}); len(fired) > 0 {
 			objects[t.object] = map[string]any{}
 		}
 	})
@@ -96,32 +96,52 @@ func maskedKeys(text string) (renamed map[int]map[string]string, ok bool) {
 
 // jsonString is a string of a JSON text: s is what text[from:to] stands for,
 // and object the number of the innermost object around it, in the order in
-// which the objects begin.
+// which the objects begin. at is the place of a string that is not a key.
 type jsonString struct {
 	s                string
 	from, to, object int
 	isKey            bool
+	at               place
+}
+
+// level is an object or a list of a JSON text that is open.
+type level struct {
+	object int // the number of the innermost object, itself included
+	list   bool
+	at     place  // of the object, or of each item of the list
+	key    string // of the object, the last one read
+}
+
+// next is the place of the next value in l.
+func (l level) next() place {
+	if l.list {
+		return l.at
+	}
+	return l.at.field(l.key)
 }
 
 // eachString calls visit with the strings of a JSON text, in order. Outside a
-// string a quote begins one, a brace begins or ends an object, and only a key
-// has a colon after it, so the text needs no parser that could lose its
-// place. ok is false for a text that this shows not to be JSON.
+// string a quote begins one, a brace or bracket begins or ends an object or
+// list, and only a key has a colon after it, so the text needs no parser that
+// could lose its place. ok is false for a text that this shows not to be JSON.
 func eachString(text string, visit func(jsonString)) (ok bool) {
-	var open []int // the objects around i
+	open := []level{{list: true}} // what is around i, first the text itself
 	objects := 0
 	for i := 0; i < len(text); i++ {
-		switch text[i] {
+		in := &open[len(open)-1]
+		switch c := text[i]; c {
 		case '{':
 			objects++
-			open = append(open, objects)
-		case '}':
-			if len(open) == 0 {
+			open = append(open, level{object: objects, at: in.next()})
+		case '[':
+			open = append(open, level{object: in.object, list: true, at: in.next().items()})
+		case '}', ']':
+			if len(open) == 1 || in.list != (c == ']') {
 				return false
 			}
 			open = open[:len(open)-1]
 		case '"':
-			t := jsonString{from: i, to: stringEnd(text, i)}
+			t := jsonString{from: i, to: stringEnd(text, i), object: in.object}
 			if t.to < 0 {
 				return false
 			}
@@ -129,14 +149,16 @@ func eachString(text string, visit func(jsonString)) (ok bool) {
 				return false
 			}
 			t.isKey = strings.HasPrefix(strings.TrimLeft(text[t.to:], " \t\r\n"), ":")
-			if len(open) > 0 {
-				t.object = open[len(open)-1]
+			if t.isKey {
+				in.key = t.s
+			} else {
+				t.at = in.next()
 			}
 			visit(t)
 			i = t.to - 1
 		}
 	}
-	return len(open) == 0
+	return len(open) == 1
 }
 
 // stringEnd is the index after the string that begins at from, -1 when the

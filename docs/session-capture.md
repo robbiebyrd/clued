@@ -377,8 +377,22 @@ prompt, command output or file is masked. Close the span, or write the tag in
 another way there. [Code sync](code-sync.md) masks a file by the same rules.
 
 A text is one string of what the agent records, such as a prompt, a command
-or a tool's output. A span ends with its string, so put both tags into the same
-one. A diff that Claude Code records line by line is one string for each line.
+or a tool's output. When a string leaves a span open, the span runs on, to its
+closing tag or to the end, through:
+
+| Where | What is masked |
+|---|---|
+| The lines of an edit that Claude Code records one by one (`structuredPatch`) | Each private line, in all changed parts of the file. The `+`, `-` or space before it stays: `+[PRIVATE]`. Removed and added lines are read apart, as the file was and as it is |
+| A list of strings, such as the arguments of a command | Each later string of the list |
+| The content blocks of one message or tool result | The `text` of each later block, and no other field |
+
+A span does not run on anywhere else, so put both tags into the same string
+there: from one field to another (the old and the new text of an edit), from a
+block's `text` to a tool's input or output, or from one message to the next. An
+edit inside a private part of a file is stored in clear when the opening tag
+is not among the lines recorded with it. In a diff that is recorded as one
+text, as Codex does, a removed closing tag also ends the span for the lines
+added after it.
 
 [Links](#linked-artifacts) are detected in the text without its private spans,
 also with `redactAtCapture` off.
