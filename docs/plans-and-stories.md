@@ -164,21 +164,30 @@ is still open.
 |---|---|---|---|---|
 | `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included; outside it only the system folders and Codex's own program. clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
 | `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
+| `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
 | `anthropic` | Anthropic | `ANTHROPIC_API_KEY`, or the stored key `anthropic` | Only the text that is sent | `claude-opus-5-6` |
 
-`gemini-cli` and `antigravity` are planned names and are not available yet.
+`gemini-cli` is a planned name and is not available yet.
 
 The text is clued's instructions to the reviewer, your `--focus` and the plan
 without its front matter. Masking covers only this text. What `codex` or
 `claude` reads in a file is not masked and can go to its company, so choose
-an API reviewer when a file must not get there. Both are started so that they
-change no files, and without the variables of your environment that look like
-a secret by name or by value; the commands that `codex` runs see only `HOME`,
-`PATH` and the like. Neither reads your files outside the repository: the
-plugin's config file with its stored keys is out of their reach. `plan
-reviewers` prints these warnings as `notice`.
+`antigravity` or an API reviewer when a file must not get there. All three
+installed CLIs are started so that they change no files, and without the
+variables of your environment that look like a secret by name or by value; the
+commands that `codex` runs see only `HOME`, `PATH` and the like. None of them
+reads your files outside the repository: the plugin's config file with its
+stored keys is out of their reach. `plan reviewers` prints these warnings as
+`notice`.
+
+Three things to know about `antigravity`. `agy` keeps a transcript of each
+review, the text and the answer, in `~/.gemini/antigravity-cli/brain` on your
+machine; clued removes the conversation from the list of `agy`, but not after a
+review that ran into the time limit. The hooks, MCP servers and `GEMINI.md` of
+your own Antigravity settings can still be loaded. And a login made over SSH
+may not be found in a desktop session: sign in there too.
 
 For `gemini` the notice is about Google's terms:
 

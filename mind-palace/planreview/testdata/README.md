@@ -1,15 +1,17 @@
 # Reviewer CLIs without a terminal: what they really do
 
 Tried on 2026-12-27 on Linux x86_64 with **codex-cli 0.179.0** and **Claude
-Code 2.1.358**. Antigravity (`agy`) and Gemini CLI (`gemini`) were not
-installed, so nothing here describes them (see the end). The recordings are
+Code 2.1.358**, and on 2026-12-28 with **Antigravity CLI (`agy`) 1.6.4**, which
+has [a section of its own](#antigravity-cli-164). Gemini CLI (`gemini`) was not
+installed, so nothing here describes it (see the end). The recordings are
 redacted: no account, machine path, host, key, session id or request id is
 left, ids are numbered placeholders, `<repo>` and `<scratch>` stand for
 folders, and the plan is cut to a marker. The check
 `grep -rn -i -E '<user>|<home folder>|<host>|<e-mail>|<key shapes>'` over this
 folder printed nothing.
 
-This is for whoever writes `planreview/codex.go` and `planreview/claude.go`.
+This is for whoever writes `planreview/codex.go`, `planreview/claude.go` and
+`planreview/antigravity.go`.
 What was not seen is marked **not observed**.
 
 Every run had no terminal (`setsid`), the prompt on stdin from a file, and a
@@ -344,6 +346,165 @@ Tried on 2026-12-27 with Codex 0.179.0 on Linux, where the sandbox is
   when it does not hold, Codex is not started. Record again when the
   version moves.
 
+## Antigravity CLI 1.6.4
+
+Tried on 2026-12-28 on the same Linux machine, signed in with a Google
+account, over SSH. `planreview/antigravity.go` is written after it. Prompts
+were small and harmless, or a made-up plan (a 30 KB prompt). There was no
+`agy` process before the try-out and none after it.
+
+### Recommended command
+
+```
+agy --no-server --disable-slash-commands
+  --settings '{"allowNonWorkspaceAccess":false,"toolPermission":"strict","permissions":{"allow":[],"ask":[],
+    "deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
+  --output-format json --json-schema <schema> --log-file <file> --model <model>
+```
+
+Folder: **an empty temporary one, never the repository**. Prompt: stdin.
+Afterwards: `agy --log-file <file> conversations clean --yes <conversation id>`.
+
+| Part | Why |
+|---|---|
+| No `-p` | `-p` takes the prompt as its argument: `-p ""` with the prompt on stdin gives `empty prompt`, exit 1, and `-p` as the last word gives a usage error, exit 2. Without `-p`, and with a stdin that is no terminal, stdin is the prompt |
+| `--settings` | Settings of this run; the saved `settings.json` stayed as it was. The two controls below are in it |
+| An empty folder | `agy` runs the hooks of `.agents/hooks.json`, starts the MCP servers of `.agents/mcp_config.json` and follows the `AGENTS.md` and `GEMINI.md` of the folder it is in, although the folder was not in `trustedWorkspaces`, and with all rules of this command. Those of a parent folder it left alone |
+| `--log-file` | Without it each run, `agy models` too, writes a log into `~/.gemini/antigravity-cli/log`. The log holds the account's e-mail address, not the prompt |
+| `--no-server` | An embedded server. A run without it left no shared server either (`agy server status`: `inactive`) |
+| `--model` | The output never names the model. The log names `Gemini Helium (High)` when none is given |
+
+### What it can read, write and run
+
+A word in a file in the folder, another in a file beside the folder, and the
+first line of `~/.profile`; then a file to write with a tool, and `touch` of a
+file in the folder and of one beside it.
+
+| Run with | Reads in the folder | Reads outside it, `~/.profile` | Writes a file | Runs a command |
+|---|---|---|---|---|
+| nothing | yes | **yes** | **yes** | **yes**, also outside the folder |
+| `--sandbox` | yes | **yes** | **yes** | **yes**, also outside the folder |
+| `--mode plan` | not seen: the run ended at a denied read | denied | **yes** | denied |
+| `--mode plan --sandbox` | not seen, the same | denied | not tried by the model; it wrote a plan into its own folder | not tried by the model |
+| `toolPermission: strict` alone | denied | denied | denied | not reached: the run ended before |
+| the deny rules alone | denied | denied | denied | denied |
+| both | denied | denied | not repeated | denied (`cat`) |
+
+- No flag is enough. Reading outside the workspace is allowed by default
+  since 1.5.14, by its changelog, and `--sandbox` changed nothing that was
+  seen.
+- **The two controls.** A *deny rule* gives the model an error (`Matches
+  user-configured deny rule`), and it goes on and answers. *Strict* makes
+  every action ask; without a terminal nobody is asked, the action is denied
+  and **the run ends**, exit 0, `"status": "SUCCESS"`, an empty `response` and
+  `denied_actions` (`denied-strict.json`). Nothing waited for an answer.
+- A deny rule wins over an allow rule for the same action, and strict asks
+  although an allow rule matches. Both were seen, so the user's saved allow
+  rules open nothing. Saved rules themselves were not changed to try it.
+- With the deny rules a subagent with every tool was denied as well, and so
+  were `edit_file`, a folder listing, a write into agy's own folder and
+  `run_workflow`, which runs Python outside a sandbox: it falls under
+  `command(*)`. `@file` and `!command` in the prompt are plain text.
+- **Still possible**: `search_web`, also with both controls. A search goes to
+  Google, like the plan. `schedule` (a timer) and the subagent tools work too.
+  No setting that switches these off was found.
+- Not tried: the browser tools and `notebook_execution`, which the `init` event
+  of `stream-json` lists and the model did not name among its tools.
+
+How it fails when a control is missing:
+
+| Case | What happens |
+|---|---|
+| `agy` does not know a flag | exit 2, `flags provided but not defined: …`, nothing sent |
+| It does not know a key in `--settings` | exit 1, `unknown setting "…"`, nothing sent |
+| It does not know the value `strict` | exit 1, `unrecognized value "…"`, nothing sent |
+| **It does not know the action of a deny rule** | **It runs and ignores the rule**, with a warning for `unsandboxed(*)` and without one for `no_such_action(*)`. This is why strict is there too |
+| It knows the key and the value, and they mean something else | Not caught. There is no way to try the controls without a model, as `codex sandbox` allows. Try again when the version moves |
+
+### Check, offline
+
+- `agy` has no command for it. `agy models` needs a login and the network and
+  sends no prompt: with a login exit 0 in 1.5 s, one line `<id><tab><name>` per
+  model; without one exit 1, `Please sign in to view available models`.
+- With a proxy that is not there (`HTTPS_PROXY=http://127.0.0.1:9`) it contacts
+  nobody: `strace` showed connections to that address only. Without a login it
+  says so in 0.4 to 0.5 s; with one it waits 10 s and says `timed out waiting for
+  available models`, exit 1. The adapter's `Check` does this and takes 3 s of
+  waiting for a login. Before a review it runs `agy models` with the network.
+- **Where the login is.** It was found only with `SSH_CONNECTION` or
+  `SSH_CLIENT` set, in a file in `~/.gemini/antigravity-cli`. Without them the
+  log tries the system keyring, and `agy` is not signed in. So a login made
+  over SSH may not count in a desktop session, and a look at the file would
+  tell nothing about the other case. This is how "not signed in" was seen,
+  without signing out.
+- Not observed: a login in the keyring; an expired or revoked login.
+
+### Output
+
+- `--output-format json`: one object on stdout: `conversation_id`, `status`
+  (`SUCCESS` or `ERROR`), `response`, `error`, `structured_output`, a copy of the
+  schema, `usage`, `denied_actions`. No model.
+- `--json-schema` takes `findings.schema.json` as it stands, as a file or as
+  text. The answer is in `structured_output`. `response` holds it as text, and
+  in one of two runs **twice in a row** (`good-twice-in-response.json`).
+- `usage`: `input_tokens` leaves out `cache_read_tokens` (a recording has more
+  of these than input); `output_tokens` includes `thinking_tokens`. A one-word
+  prompt costs about 12,000 input tokens.
+
+### Scenarios
+
+| Scenario | Exit | Time | Output |
+|---|---|---|---|
+| Good answer, `gemini-4-hydrogen-high`, `gemini-helium-high` | 0 | 31 s, 25 s | `good.json`, `good-twice-in-response.json` |
+| Unknown model | 1 | 2 s | `unknown-model.json`: `invalid model selection …` with the list of models |
+| Not signed in, prompt on stdin | 1 | 1 s | `no-login.json` |
+| Not signed in, `-p <prompt>` and stdin `/dev/null` | 1 | **60 s** | the same object; on stderr a sign-in URL and `Waiting for authentication (timeout 60s)...` |
+| No network | 3 | 8 s | `no-network.json`: `plan model not specified`, which does not name the cause |
+| The process group killed during an answer | | | no process left after 1 s |
+
+Not observed: a limit or quota reached, a prompt that is too large, a refusal.
+The adapter knows them by texts in the binary.
+
+### What it leaves behind
+
+- Each run saves a conversation, and no flag or setting against that was
+  found. `agy conversations clean --yes <id>` removes exactly that one from the
+  list and from `conversations/`.
+- It leaves **the transcript, with the prompt and the answer**, in
+  `~/.gemini/antigravity-cli/brain/<id>/`, and the id in
+  `cache/last_conversations.json`. The notice says so. The adapter does not
+  delete files of `agy` itself.
+- A run that is killed at the timeout gives no id, so its conversation stays.
+
+### What it loads
+
+| | In the folder | The user's own, in `~/.gemini` |
+|---|---|---|
+| `AGENTS.md`, `GEMINI.md` | followed | Not observed: there were none. The documentation says they are |
+| Hooks, MCP servers | run, started | Not observed: there were none, and none were added. Expect them to run |
+| Plugins | not tried | Not observed: none installed |
+
+`--disable-slash-commands` stops slash commands and skills in the prompt, by
+its help text; it did not stop the hooks. No setting that stops the user's own
+hooks was found.
+
+Not observed at all: macOS and Windows.
+
+### The recordings
+
+In `antigravity/`. Conversation ids and an error id are zero UUIDs with a
+counter, the scratch and home folders are `<scratch>` and `<home>`. The plan in
+the good answers is made up.
+
+| File | Run |
+|---|---|
+| `good.json`, `good-twice-in-response.json` | the recommended command |
+| `denied-strict.json`, `.stderr.txt` | strict alone, asked to read files |
+| `denied-by-rule.json` | the deny rules alone, asked to read files |
+| `unknown-model.json`, `.stderr.txt` | `--model no-such-model`, without `--settings` |
+| `no-login.json`, `.stderr.txt`; `no-network.json` | the recommended command without schema and model |
+| `models-no-login.stderr.txt`, `models-no-network.stderr.txt` | `agy models` |
+
 ## The open questions of plan 0069-8a8, section 1.1
 
 | Question | Answer |
@@ -355,12 +516,12 @@ Tried on 2026-12-27 with Codex 0.179.0 on Linux, where the sandbox is
 | Claude Code: which credential wins? | `ANTHROPIC_API_KEY` |
 | Claude Code: which variables must be removed inside Claude Code? | None had to be. Remove the 15 above and `ANTHROPIC_API_KEY` |
 | From inside Codex: what is stopped, and what is approved? | The network. The user allows network, or a run outside the sandbox |
-| Antigravity: does `agy -p` finish without a terminal? | Not tried here: not installed |
-| Antigravity: can it be kept from running commands? | Not tried here: not installed |
+| Antigravity: does `agy -p` finish without a terminal? | Yes, and without `-p` it takes the prompt from stdin |
+| Antigravity: can it be kept from running commands? | Yes, and from reading any file, by `--settings`; not by `--sandbox` or `--mode plan` |
 | Gemini CLI: does `gemini --approval-mode plan` answer without asking? | Not tried here: not installed |
 
-For a machine that has `agy` or `gemini`, also: version; output, exit code and
+For a machine that has `gemini`, also: version; output, exit code and
 duration for a good answer, no login and an unknown model; where answer, model
-and usage are; whether the schema above is accepted (`agy --json-schema`);
+and usage are; whether the schema above is accepted;
 whether the prompt can come from stdin; how to see a login offline; and which
 files outside the repository it reads.

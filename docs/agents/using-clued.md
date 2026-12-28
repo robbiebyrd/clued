@@ -189,7 +189,8 @@ receives and can read is in
 - **The user chooses the reviewer and confirms before anything is sent.** A
   `preselected` reviewer is a suggestion, not a yes. Name the company that gets
   the text, and show the reviewer's `notice` when it has one: `codex` and
-  `claude` can read files, the unmasked plan among them.
+  `claude` can read files, the unmasked plan among them; `antigravity` gets
+  only the text.
 - **Keys are the user's.** Never ask for one in the conversation, never pass
   one to a command and never read the config file. When a key is missing, ask
   the user to run `mind-palace plan review-key set <provider>` in a terminal of

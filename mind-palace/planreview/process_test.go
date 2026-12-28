@@ -16,10 +16,10 @@ import (
 )
 
 // TestMain lets the test binary stand in for a CLI: started under the name
-// codex or claude it answers as its fake.json says, and runs no test.
+// codex, claude or agy it answers as its fake.json says, and runs no test.
 func TestMain(m *testing.M) {
 	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
-	case NameCodex, NameClaude:
+	case NameCodex, NameClaude, antigravityCLI:
 		os.Exit(fakeMain(name))
 	}
 	os.Exit(m.Run())
@@ -44,6 +44,10 @@ type fakeConfig struct {
 	SignedIn bool
 	// Status replaces the output of the login check.
 	Status string
+	// StatusCode replaces the exit code of agy's login check, and StatusHang
+	// lets it wait, as the real one does with a login and no network.
+	StatusCode int
+	StatusHang bool
 	// StatusSpew is how many bytes more the login check prints.
 	StatusSpew int
 	// Sandbox is what `codex sandbox` does with a file: nothing set reads it
@@ -121,6 +125,15 @@ func fakeMain(name string) int {
 		return fakeSandbox(cfg.Sandbox, call.Args)
 	}
 
+	if name == antigravityCLI && slices.Contains(call.Args, "models") {
+		record()
+		return fakeModels(cfg)
+	}
+	if name == antigravityCLI && slices.Contains(call.Args, "conversations") {
+		record()
+		return 0
+	}
+
 	stdin, _ := io.ReadAll(os.Stdin)
 	call.Stdin = string(stdin)
 	if i := slices.Index(call.Args, "--output-schema"); i >= 0 {
@@ -153,6 +166,26 @@ func fakeMain(name string) int {
 		time.Sleep(time.Minute)
 	}
 	return cfg.Review.Code
+}
+
+// fakeModels is `agy models`, with the texts of the real one.
+func fakeModels(cfg fakeConfig) int {
+	fmt.Fprintln(os.Stderr, "Fetching available models...")
+	switch {
+	case cfg.StatusHang:
+		time.Sleep(time.Minute)
+	case cfg.Status != "":
+		fmt.Fprintln(os.Stderr, cfg.Status)
+	case !cfg.SignedIn:
+		fmt.Fprintln(os.Stderr, "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.")
+		return 1
+	case os.Getenv("HTTPS_PROXY") == noNetwork:
+		fmt.Fprintln(os.Stderr, "Error: timed out waiting for available models")
+		return 1
+	default:
+		fmt.Println("gemini-helium-high\tGemini Helium (High)")
+	}
+	return cfg.StatusCode
 }
 
 // fakeSandbox reads the file that the last argument names, as the command
@@ -189,10 +222,13 @@ func orElse(s, other string) string {
 	return s
 }
 
-// fakeCLI makes the test binary the only program on PATH, under that name,
-// and returns the folder it is in. The provider keys are not set.
+// fakeCLI makes the test binary the only program on PATH, under the name of
+// that reviewer's program, and returns the folder it is in. The provider keys are not set.
 func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
 	t.Helper()
+	if name == NameAntigravity {
+		name = antigravityCLI
+	}
 	dir := t.TempDir()
 	self, err := os.Executable()
 	if err != nil {
@@ -234,10 +270,11 @@ func calls(t *testing.T, dir string) []fakeCall {
 	return all
 }
 
-// lastCall is the last thing the fake received: the review.
+// lastCall is the last thing the fake received: the review. What removes the
+// saved conversation after it does not count.
 func lastCall(t *testing.T, dir string) fakeCall {
 	t.Helper()
-	all := calls(t, dir)
+	all := slices.DeleteFunc(calls(t, dir), func(c fakeCall) bool { return slices.Contains(c.Args, "conversations") })
 	if len(all) == 0 {
 		t.Fatal("the CLI was not started")
 	}
@@ -260,13 +297,18 @@ func request(t *testing.T) Request {
 }
 
 func goodAnswer(t *testing.T, name string) fakeAnswer {
-	if name == NameCodex {
+	switch name {
+	case NameCodex:
 		return fakeAnswer{Stdout: fixture(t, "codex/good.jsonl"), Last: fixture(t, "codex/good.last.json")}
+	case NameAntigravity:
+		return fakeAnswer{Stdout: fixture(t, "antigravity/good.json")}
 	}
 	return fakeAnswer{Stdout: fixture(t, "claude/good.json")}
 }
 
-func cliReviewers() []Reviewer { return []Reviewer{codexReviewer{}, claudeReviewer{}} }
+func cliReviewers() []Reviewer {
+	return []Reviewer{codexReviewer{}, claudeReviewer{}, antigravityReviewer{}}
+}
 
 func TestProcessEnvironmentAndInput(t *testing.T) {
 	gone := []string{
@@ -292,7 +334,7 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 	}
 	for _, r := range cliReviewers() {
 		t.Run(r.Name(), func(t *testing.T) {
-			dir := fakeCLI(t, r.Name(), fakeConfig{Review: goodAnswer(t, r.Name())})
+			dir := fakeCLI(t, r.Name(), fakeConfig{SignedIn: r.Name() == NameAntigravity, Review: goodAnswer(t, r.Name())})
 			for _, name := range slices.Concat(gone, stay, own[NameCodex], own[NameClaude]) {
 				t.Setenv(name, "value-of-"+name)
 			}
@@ -338,6 +380,9 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 			if args := strings.Join(call.Args, " "); strings.Contains(args, "the prompt") || strings.Contains(args, "value-of-") {
 				t.Errorf("arguments = %q", args)
 			}
+			if r.Name() == NameAntigravity {
+				return // it runs in an empty folder: TestAntigravityGoodAnswer
+			}
 			want, _ := filepath.EvalSymlinks(req.Dir)
 			if got, _ := filepath.EvalSymlinks(call.Dir); got != want {
 				t.Errorf("folder = %q, want %q", got, want)
@@ -373,6 +418,9 @@ func TestProcessOutputIsCapped(t *testing.T) {
 
 func TestProcessStartErrorNamesNoPath(t *testing.T) {
 	for _, r := range cliReviewers() {
+		if r.Name() == NameAntigravity {
+			continue // it does not run in the folder of the request
+		}
 		fakeCLI(t, r.Name(), fakeConfig{SignedIn: true})
 		req := request(t)
 		req.Dir = filepath.Join(req.Dir, "gone")
@@ -398,7 +446,8 @@ func TestNotInstalled(t *testing.T) {
 }
 
 func TestReviewsOfTheCLIsThroughRun(t *testing.T) {
-	for _, name := range []string{NameCodex, NameClaude} {
+	verdicts := map[string]string{NameCodex: VerdictNeedsChanges, NameClaude: VerdictNeedsChanges, NameAntigravity: VerdictRethink}
+	for name, verdict := range verdicts {
 		dir := fakeCLI(t, name, fakeConfig{SignedIn: true, Review: goodAnswer(t, name)})
 		r, err := Find(All(Settings{}), name)
 		if err != nil {
@@ -407,7 +456,7 @@ func TestReviewsOfTheCLIsThroughRun(t *testing.T) {
 		in := input
 		in.Dir = t.TempDir()
 		got := mustRun(t, []Reviewer{r}, in, Options{}).Reviews[0]
-		if got.Status != StatusOK || got.Verdict != VerdictNeedsChanges || len(got.Findings) == 0 || got.Model == "" || got.Usage.OutputTokens == 0 {
+		if got.Status != StatusOK || got.Verdict != verdict || len(got.Findings) == 0 || got.Model == "" || got.Usage.OutputTokens == 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
 		if prompt, _ := BuildPrompt(in, nil); lastCall(t, dir).Stdin != prompt.Text {
@@ -416,7 +465,7 @@ func TestReviewsOfTheCLIsThroughRun(t *testing.T) {
 
 		// An answer in another format is asked for once more.
 		dir = fakeCLI(t, name, fakeConfig{SignedIn: true, Review: fakeAnswer{
-			Last: "I like it.", Stdout: `{"is_error": false, "result": "I like it."}`,
+			Last: "I like it.", Stdout: `{"is_error": false, "result": "I like it.", "response": "I like it."}`,
 		}})
 		got = mustRun(t, []Reviewer{r}, in, Options{}).Reviews[0]
 		if got.Status != StatusInvalidAnswer || got.Answer != "I like it." {

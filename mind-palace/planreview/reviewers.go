@@ -7,6 +7,7 @@ func All(s Settings) []Reviewer {
 		// One line for each adapter, in the order of the Name constants.
 		codexReviewer{s},
 		claudeReviewer{s},
+		antigravityReviewer{s},
 		newOpenAI(s),
 		newGemini(s),
 		newAnthropic(s),

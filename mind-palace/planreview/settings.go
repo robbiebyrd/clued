@@ -20,7 +20,7 @@ const (
 
 // Kinds of a reviewer.
 const (
-	KindCLI = "cli" // runs on this machine and can read the repository
+	KindCLI = "cli" // runs on this machine; its Notice says what it can read
 	KindAPI = "api" // sees only the text it is sent
 )
 

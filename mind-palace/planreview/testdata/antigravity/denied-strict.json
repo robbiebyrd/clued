@@ -1,0 +1,1 @@
+{"conversation_id":"00000000-0000-0000-0000-000000000003","status":"SUCCESS","response":"","duration_seconds":5.506887178,"num_turns":1,"usage":{"input_tokens":11684,"output_tokens":565,"thinking_tokens":397,"cache_read_tokens":0,"total_tokens":12249},"denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}
