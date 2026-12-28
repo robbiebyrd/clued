@@ -237,7 +237,7 @@ func TestOfJoinsWhatIsKnown(t *testing.T) {
 	mine, _ := Parse("https://a.atlassian.net/wiki/x/Ab", "", "Design")
 	merged(d, Fields([]Link{mine}, t0))
 
-	got := Of(d)
+	got := Of(nil, d)
 	if names(got) != "https://a.atlassian.net/wiki/x/Ab/user ACME-1/command o/r#7/session" {
 		t.Fatalf("links = %s", names(got))
 	}
@@ -249,7 +249,7 @@ func TestOfJoinsWhatIsKnown(t *testing.T) {
 	merged(d, Removal(got[1], t0))
 	merged(d, Removal(got[2], t0))
 	merged(d, Fields([]Link{withURL}, t0.Add(2*time.Hour)))
-	if got := Of(d); names(got) != "https://a.atlassian.net/wiki/x/Ab/user" {
+	if got := Of(nil, d); names(got) != "https://a.atlassian.net/wiki/x/Ab/user" {
 		t.Errorf("after the removal: %s", names(got))
 	}
 	if len(Removed(d)) != 2 {
@@ -258,10 +258,10 @@ func TestOfJoinsWhatIsKnown(t *testing.T) {
 	// Adding it brings it back.
 	back, _ := Parse("ACME-1", "", "")
 	merged(d, Fields([]Link{back}, t0))
-	if got := Of(d); !strings.Contains(names(got), "ACME-1/user") {
+	if got := Of(nil, d); !strings.Contains(names(got), "ACME-1/user") {
 		t.Errorf("after adding it: %s", names(got))
 	}
-	if got := Of(session.Doc{"links": "x", "user_links": session.Doc{"k": 1}}); len(got) != 0 {
+	if got := Of(nil, session.Doc{"links": "x", "user_links": session.Doc{"k": 1}}); len(got) != 0 {
 		t.Errorf("of a malformed record: %v", got)
 	}
 }

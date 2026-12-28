@@ -14,16 +14,19 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
-// withLinks puts the session's links (links.Of) in the place of the fields
+// withLinks puts the session's links (linksOf) in the place of the fields
 // they are stored in; a session without any has no "links".
-func withLinks(d session.Doc) {
-	found := links.Of(d)
+func (s *Service) withLinks(d session.Doc) {
+	found := s.linksOf(d)
 	delete(d, session.LinksField)
 	delete(d, session.UserLinksField)
 	if len(found) > 0 {
 		d["links"] = found
 	}
 }
+
+// linksOf are the links of a session read from the store, by its masking.
+func (s *Service) linksOf(d session.Doc) []links.Link { return links.Of(redact.Of(s.Store), d) }
 
 // LinkRef names a link to add: a web address, a ticket key or owner/repo#7.
 type LinkRef struct {
@@ -71,7 +74,7 @@ func (s *Service) Links(ctx context.Context, args SessionLinksArgs) (SessionLink
 			changes[key] = v
 		}
 	}
-	have := links.Of(stored)
+	have := links.Of(masks, stored)
 	for _, ref := range args.Remove {
 		l, err := linkNamed(masks, have, ref)
 		if err != nil {
@@ -101,7 +104,7 @@ func (s *Service) Links(ctx context.Context, args SessionLinksArgs) (SessionLink
 	if len(added) > 0 && !links.AddedAt(stored, now) {
 		return none, errors.New("the links were not stored: this session's capture keeps metadata only, excludes its folder or masks what names them")
 	}
-	return SessionLinks{SessionID: args.SessionID, Links: links.Of(stored)}, nil
+	return SessionLinks{SessionID: args.SessionID, Links: links.Of(masks, stored)}, nil
 }
 
 // linkNamed is the link of have that ref names, by its ID or URL or as
@@ -189,7 +192,7 @@ func (s *Service) WorkLinks(ctx context.Context, args WorkLinksArgs) ([]WorkLink
 	byKey := map[string]WorkLink{}
 	for _, d := range work {
 		id, _ := d.String("session_id")
-		for _, l := range links.Of(d) {
+		for _, l := range s.linksOf(d) {
 			key := l.Key()
 			if removed[key] && l.Source != links.SourceUser {
 				continue

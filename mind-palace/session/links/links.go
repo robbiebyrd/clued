@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // The kinds of a link.
@@ -178,12 +179,15 @@ func Check(v any) error {
 // Of returns the links of a stored session, the user's first, then the ones
 // named last, at most MaxOf: what is stored as links, the pull request the
 // agent recorded (pr_link) and the ticket its branch is named after. What the
-// user removed is left out, wherever it came from.
-func Of(stored session.Doc) []Link {
+// user removed is left out, wherever it came from. r is the redactor of the
+// store that is read (redact.Of), nil for none: the branch is stored as it is,
+// so a ticket in it that masking hides is left out here. What is stored as
+// links was masked when it was written and is returned as it is.
+func Of(r *redact.Redactor, stored session.Doc) []Link {
 	byKey := map[string]Link{}
 	lastSeen := timeOf(stored["last_seen"])
 	if branch, _ := stored.String("git_branch"); branch != "" {
-		scan := &Scanner{}
+		scan := &Scanner{Masks: r}
 		for _, l := range scan.tickets(scan.textOf(branch), SourceBranch) {
 			l.SeenAt = lastSeen
 			byKey[l.Key()] = l

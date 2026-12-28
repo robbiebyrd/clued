@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
-	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
 )
 
@@ -271,7 +270,7 @@ func (s *Service) FindSessions(ctx context.Context, args FindSessionsArgs) ([]se
 			return nil, err
 		}
 		addHotness(d, now)
-		withLinks(d)
+		s.withLinks(d)
 		kept = append(kept, d)
 	}
 	return kept, nil
@@ -609,7 +608,7 @@ func (s *Service) SessionContext(ctx context.Context, sessionID string) (Context
 	if err != nil {
 		return Context{}, err
 	}
-	summary := sessionSummary(stored)
+	summary := s.sessionSummary(stored)
 	addHotness(summary, s.now())
 	withAgent(summary)
 	c := Context{Session: summary, TopCommands: topCommands, FirstLines: first, LastLines: last, RecentMemory: recent, Turns: turns, Telemetry: telemetry, Notes: notes}
@@ -678,7 +677,7 @@ func toInt64(v any) int64 {
 // always present, null when the session has none; model and
 // model_changed_at appear once a model is known, live_state, live_state_at
 // and live_state_reason once a state is.
-func sessionSummary(stored session.Doc) session.Doc {
+func (s *Service) sessionSummary(stored session.Doc) session.Doc {
 	out := session.Doc{"git_origin": nil}
 	for _, k := range []string{"session_id", "project_path", "git_origin", "cwd", "model", "model_changed_at", "live_state", "live_state_at", "live_state_reason",
 		"agent", "title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen"} {
@@ -686,7 +685,7 @@ func sessionSummary(stored session.Doc) session.Doc {
 			out[k] = v
 		}
 	}
-	if found := links.Of(stored); len(found) > 0 {
+	if found := s.linksOf(stored); len(found) > 0 {
 		out["links"] = found
 	}
 	return out
@@ -727,7 +726,7 @@ func (s *Service) FullSession(ctx context.Context, sessionID string) (session.Do
 	if err != nil {
 		return nil, fmt.Errorf("session %s: %w", sessionID, err)
 	}
-	withLinks(doc)
+	s.withLinks(doc)
 	return doc, nil
 }
 

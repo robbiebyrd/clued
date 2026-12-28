@@ -103,7 +103,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		// not cost the whole of it.
 		storeCfg := cfg
 		storeCfg.MongoFailFast = true
-		src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return openSessionStore(ctx, storeCfg) }, accountID)
+		src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return readingStore(ctx, storeCfg) }, accountID)
 		c.Sessions = src
 		c.Memory = src
 		c.Touches = src
@@ -265,7 +265,7 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 		}),
 		a.probe("session", "The most recent captured session for the project directory, with its top commands", 0, func(ctx context.Context, args []string) string {
 			cfg := a.sessionConfig()
-			src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return openSessionStore(ctx, cfg) }, session.AccountIDFor(cfg))
+			src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return readingStore(ctx, cfg) }, session.AccountIDFor(cfg))
 			defer func() { _ = src.Close(context.Background()) }()
 			timeout := prime.StoreTimeout
 			if cfg.Remote() {

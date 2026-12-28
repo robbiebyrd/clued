@@ -69,7 +69,7 @@ func stored(t *testing.T, cfg session.Config, events ...*agenthook.Event) ([]lin
 	if err != nil {
 		t.Fatal(err)
 	}
-	return links.Of(d), d.Map(session.LinksField)
+	return links.Of(nil, d), d.Map(session.LinksField)
 }
 
 // show is a link in one line: id url title provider.
@@ -221,7 +221,7 @@ func TestMaskStored(t *testing.T) {
 		}
 		before := fmt.Sprint(in)
 		out := links.MaskStored(r, in[field]).(session.Doc)
-		got := links.Of(session.Doc{field: out})
+		got := links.Of(nil, session.Doc{field: out})
 		if show(got) != c.want {
 			t.Errorf("%s: %q, want %q", name, show(got), c.want)
 		}

@@ -152,6 +152,76 @@ func TestLinksThatAreMasked(t *testing.T) {
 	}
 }
 
+// A branch is stored as it is, and a ticket in it that masking hides is no link
+// in any reader.
+func TestLinksOfABranchThatMasksHide(t *testing.T) {
+	const origin = "https://github.com/o/r"
+	on := true
+	masking := session.Config{RedactAtCapture: &on, RedactPatterns: []string{`HID-\d+`, `release/OPS-\d+`, `^ABC-1$`}}
+	for _, c := range []struct {
+		branch, off, on string
+	}{
+		{"feature/HID-12-rename", "HID-12", ""},
+		{"feature/HID-12/ACME-1", "ACME-1 HID-12", "ACME-1"},
+		{"release/OPS-3", "OPS-3", ""}, // by the text around it
+		{"feature/OPS-3", "OPS-3", "OPS-3"},
+		{"feature/ABC-1-x", "ABC-1", ""}, // by itself
+	} {
+		for want, cfg := range map[*string]session.Config{&c.off: {}, &c.on: masking} {
+			inner := memsession.New()
+			st, err := redact.FromConfig(inner, cfg, redact.Links(links.MaskStored))
+			must(t, err)
+			must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, LastSeen: time.Now()}))
+			must(t, st.SetGitInfoIfMissing(ctx, account, "s1", origin, c.branch))
+			d, err := inner.GetSession(ctx, account, "s1")
+			must(t, err)
+			if d["git_branch"] != c.branch {
+				t.Errorf("%s is stored as %v", c.branch, d["git_branch"])
+			}
+			svc := &query.Service{Store: st, AccountID: account}
+			check := func(reader string, found []links.Link, err error) {
+				t.Helper()
+				must(t, err)
+				var ids []string
+				for _, l := range found {
+					ids = append(ids, l.ID)
+				}
+				if got := strings.Join(ids, " "); got != *want {
+					t.Errorf("%s, masking %v, %s: links %q, want %q", c.branch, cfg.RedactsAtCapture(), reader, got, *want)
+				}
+			}
+			of := func(d session.Doc) []links.Link { l, _ := d["links"].([]links.Link); return l }
+
+			got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1"})
+			check("Links", got.Links, err)
+			found, err := svc.FindSessions(ctx, query.FindSessionsArgs{})
+			check("FindSessions", of(found[0]), err)
+			if found[0]["git_branch"] != c.branch {
+				t.Errorf("%s is found as %v", c.branch, found[0]["git_branch"])
+			}
+			about, err := svc.SessionContext(ctx, "s1")
+			check("SessionContext", of(about.Session), err)
+			full, err := svc.FullSession(ctx, "s1")
+			check("FullSession", of(full), err)
+			page, err := svc.FullPage(ctx, "s1", nil)
+			check("FullPage", of(page.Session), err)
+			work, err := svc.WorkLinks(ctx, query.WorkLinksArgs{GitOrigin: origin, Branch: c.branch})
+			var ofWork []links.Link
+			for _, l := range work {
+				ofWork = append(ofWork, l.Link)
+			}
+			check("WorkLinks", ofWork, err)
+			got, err = svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: "ZED-1"}}})
+			must(t, err)
+			for _, l := range got.Links {
+				if l.ID != "ZED-1" && !strings.Contains(*want, l.ID) {
+					t.Errorf("%s: %s is a link after a change", c.branch, l.ID)
+				}
+			}
+		}
+	}
+}
+
 // opaque is a store whose masking is not known, as a server can have for each
 // account.
 type opaque struct{ session.Store }

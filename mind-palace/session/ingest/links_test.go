@@ -14,7 +14,7 @@ func TestLinksAreKeptOnTheSession(t *testing.T) {
 	f := newFixture(t)
 	prompt := session.Doc{"session_id": "s1", "hook_event_name": "UserPromptSubmit", "clued_agent": "claude-code", "prompt": "Fix ACME-1, see https://github.com/o/r/pull/7"}
 	f.handle(t, prompt)
-	if got := links.Of(sessionDoc(f.store, "s1")); len(got) != 0 {
+	if got := links.Of(nil, sessionDoc(f.store, "s1")); len(got) != 0 {
 		t.Fatalf("links without a scanner: %v", got)
 	}
 	f.svc.Links = &links.Scanner{}
@@ -22,7 +22,7 @@ func TestLinksAreKeptOnTheSession(t *testing.T) {
 	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "PostToolUse", "clued_agent": "claude-code", "tool_name": "Bash",
 		"tool_input": map[string]any{"command": "git checkout -b ACME-2-x"}, "tool_response": map[string]any{"stdout": ""}})
 	ids := map[string]string{}
-	for _, l := range links.Of(sessionDoc(f.store, "s1")) {
+	for _, l := range links.Of(nil, sessionDoc(f.store, "s1")) {
 		ids[l.ID] = l.Source
 	}
 	if len(ids) != 3 || ids["ACME-1"] != "prompt" || ids["o/r#7"] != "prompt" || ids["ACME-2"] != "command" {
@@ -56,7 +56,7 @@ func TestReplayKeepsTheLinksOfAWaitingEvent(t *testing.T) {
 	if err := f.svc.FlushWAL(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	got := links.Of(sessionDoc(f.store, "s1"))
+	got := links.Of(nil, sessionDoc(f.store, "s1"))
 	if len(got) != 1 || got[0].ID != "ACME-1" || got[0].SeenAt.Year() != 2026 || got[0].SeenAt.Month() != 3 {
 		t.Errorf("links = %+v", got)
 	}
@@ -85,7 +85,7 @@ func TestNoLinkComesFromAPrivateSpanOfACommand(t *testing.T) {
 			f := newFixture(t)
 			f.svc.Links = &links.Scanner{}
 			store(t, f)
-			if got := links.Of(sessionDoc(f.store, "s1")); len(got) != 1 || got[0].ID != "ACME-1" {
+			if got := links.Of(nil, sessionDoc(f.store, "s1")); len(got) != 1 || got[0].ID != "ACME-1" {
 				t.Errorf("links = %+v", got)
 			}
 		})
@@ -106,7 +106,7 @@ func TestLinksOfAMaskedEvent(t *testing.T) {
 		"tool_input": map[string]any{"command": "git commit -m 'project HID-12 https://github.com/acme/hidden/pull/7?token=x " +
 			"https://linear.app/acme/issue/ENG-42/sk-abcdefghijklmnopqrstuvwxyz'"},
 		"tool_response": map[string]any{"stdout": ""}})
-	got := links.Of(sessionDoc(f.store, "s1"))
+	got := links.Of(nil, sessionDoc(f.store, "s1"))
 	if len(got) != 1 || got[0].ID != "ENG-42" || got[0].URL != "https://linear.app/acme/issue/ENG-42/[REDACTED:api-key]" || got[0].Title != "" {
 		t.Errorf("links = %+v", got)
 	}
