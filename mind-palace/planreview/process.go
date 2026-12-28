@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -95,8 +96,8 @@ func secretName(name string) bool {
 // childEnv is the environment of a CLI reviewer: the parent's, without what
 // marks an outer agent session and without everything that looks like a
 // secret, by its name or by a value that the masking rules know, such as a key
-// or an address with a login. The variables in keep stay: the reviewer's own
-// provider keys. What a reviewer can see can end up in its answer and at its
+// or an address with a login. The variables in keep stay: those that sign the
+// reviewer in when it has no stored login. What a reviewer can see can end up in its answer and at its
 // provider.
 func childEnv(parent []string, keep ...string) []string {
 	env := make([]string, 0, len(parent)+1)
@@ -113,6 +114,57 @@ func childEnv(parent []string, keep ...string) []string {
 		}
 	}
 	return append(env, session.NoCaptureEnv+"=1")
+}
+
+// variablesSet are those of names that are set in this environment.
+func variablesSet(names ...string) []string {
+	var set []string
+	for _, name := range names {
+		if os.Getenv(name) != "" && !slices.Contains(set, name) {
+			set = append(set, name)
+		}
+	}
+	return set
+}
+
+// loginNotice says which login variables a CLI without a stored login is
+// given: their names, never a value.
+func loginNotice(product string, kept []string) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	return " " + product + " has no stored login, so it is given these variables of your environment: " + strings.Join(kept, ", ") + "."
+}
+
+// minLoginValue is the least length of a login variable's value that is
+// looked for in what a CLI writes. A switch such as "1" is no secret, and
+// taking it out would break the text.
+const minLoginValue = 8
+
+// hideValues takes the values of the named variables out of what a CLI wrote,
+// as they stand and as they are written in JSON.
+func hideValues(written []byte, names []string) []byte {
+	for _, name := range names {
+		value := strings.TrimSpace(os.Getenv(name))
+		if len(value) < minLoginValue {
+			continue
+		}
+		mask := []byte("[REDACTED:" + name + "]")
+		var inJSON bytes.Buffer
+		enc := json.NewEncoder(&inJSON)
+		enc.SetEscapeHTML(false) // no CLI writes & as \u0026
+		if enc.Encode(value) == nil {
+			written = bytes.ReplaceAll(written, inJSON.Bytes()[1:inJSON.Len()-2], mask) // without the quotes and the newline
+		}
+		written = bytes.ReplaceAll(written, []byte(value), mask)
+	}
+	return written
+}
+
+// hide is the result without the values of the named variables.
+func (r cliResult) hide(names []string) cliResult {
+	r.stdout, r.stderr = hideValues(r.stdout, names), hideValues(r.stderr, names)
+	return r
 }
 
 // holdsSecret reports whether a built-in masking rule finds a secret in value.

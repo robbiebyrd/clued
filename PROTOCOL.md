@@ -4816,7 +4816,13 @@ is sent the text over the network. `codex` and `claude` can read the
 repository with `--repository`; `antigravity` and every `api` reviewer see
 only the text sent. A `cli` reviewer runs
 without the variables of the environment that look like a secret by name or
-by value, apart from its own provider's key when it has no login; the
+by value. Without a stored login it keeps those that sign it in, and its
+`notice` then names them, never a value: for `codex` `CODEX_API_KEY` and
+`CODEX_ACCESS_TOKEN`; for `claude` `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`, and, with
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or
+`CLAUDE_CODE_USE_VERTEX` on, the credentials of that cloud. The text
+then goes to that cloud, which the `notice` says. One of them makes it `ready`. With a stored login all of them are removed. The
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
 nothing outside the folder it starts in but the system folders and Codex's own
 package. That is a permission profile, which `plan reviewers` and, before each

@@ -119,8 +119,12 @@ func fakeMain(name string) int {
 		record()
 		signedIn := cfg.SignedIn
 		if name == NameClaude {
-			_, hasKey := os.LookupEnv("ANTHROPIC_API_KEY") // as the real one does
-			signedIn = signedIn || hasKey
+			for _, name := range []string{ // as the real one does
+				"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+				"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
+			} {
+				signedIn = signedIn || os.Getenv(name) != ""
+			}
 			fmt.Print(orElse(cfg.Status, fmt.Sprintf(`{"loggedIn": %t, "email": "someone@example.com"}`, signedIn)))
 		}
 		fmt.Print(strings.Repeat("x", cfg.StatusSpew))
@@ -233,7 +237,7 @@ func orElse(s, other string) string {
 }
 
 // fakeCLI makes the test binary the only program on PATH, under the name of
-// that reviewer's program, and returns the folder it is in. The provider keys are not set.
+// that reviewer's program, and returns the folder it is in. No login variable is set.
 func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
 	t.Helper()
 	if name == NameAntigravity {
@@ -256,7 +260,11 @@ func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("GORACE", "atexit_sleep_ms=0") // with -race each fake would end a second late
-	for _, key := range []string{"CODEX_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"} {
+	for _, key := range []string{
+		"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY",
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
+	} {
 		t.Setenv(key, "") // restores it after the test
 		os.Unsetenv(key)
 	}
@@ -342,8 +350,8 @@ func TestProcessEnvironmentAndInput(t *testing.T) {
 	}
 	stay := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "HTTPS_PROXY", "SOMETHING_ELSE", "PATH_OF_PATTERNS", "COMPASS_MODE"}
 	own := map[string][]string{
-		NameCodex:  {"CODEX_API_KEY"},
-		NameClaude: {"ANTHROPIC_API_KEY"},
+		NameCodex:  {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN"},
+		NameClaude: {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
 	}
 	for _, r := range cliReviewers() {
 		t.Run(r.Name(), func(t *testing.T) {
@@ -613,4 +621,182 @@ func checkStartFolder(t *testing.T, name string, call fakeCall) {
 	if !strings.Contains(strings.Join(call.Args, " "), `":workspace_roots"="read"`) {
 		t.Errorf("the profile does not grant the folder: %q", call.Args)
 	}
+}
+
+// loginCase is one way to sign a CLI in through the environment.
+type loginCase struct {
+	name     string
+	reviewer Reviewer
+	set      map[string]string // the variables of the login
+	other    []string          // secrets that do not belong to it
+}
+
+// cloud is who gets the text in place of Anthropic.
+func (tc loginCase) cloud() string {
+	switch {
+	case tc.set["CLAUDE_CODE_USE_BEDROCK"] != "", tc.set["CLAUDE_CODE_USE_MANTLE"] != "":
+		return "Amazon Bedrock"
+	case tc.set["CLAUDE_CODE_USE_VERTEX"] != "":
+		return "Google Cloud"
+	}
+	return ""
+}
+
+const loginMarker = "MARKER-0341-first-value"
+
+func loginCases() []loginCase {
+	aws := []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "AWS_SHARED_CREDENTIALS_FILE"}
+	google := []string{"GOOGLE_APPLICATION_CREDENTIALS"}
+	with := func(on string, names ...string) map[string]string {
+		set := map[string]string{}
+		if on != "" {
+			set[on] = "1"
+		}
+		for _, name := range names {
+			set[name] = loginMarker + "-" + name
+		}
+		return set
+	}
+	return []loginCase{
+		{"codex key", codexReviewer{}, with("", "CODEX_API_KEY"), slices.Concat(aws, google)},
+		{"codex access token", codexReviewer{}, with("", "CODEX_ACCESS_TOKEN"), slices.Concat(aws, google)},
+		{"claude key", claudeReviewer{}, with("", "ANTHROPIC_API_KEY"), slices.Concat(aws, google)},
+		{"claude bearer", claudeReviewer{}, with("", "ANTHROPIC_AUTH_TOKEN"), slices.Concat(aws, google)},
+		{"claude oauth", claudeReviewer{}, with("", "CLAUDE_CODE_OAUTH_TOKEN"), slices.Concat(aws, google)},
+		{"bedrock", claudeReviewer{}, with("CLAUDE_CODE_USE_BEDROCK", aws...), google},
+		{"bedrock with the files of ~/.aws", claudeReviewer{}, with("CLAUDE_CODE_USE_BEDROCK"), google},
+		{"mantle", claudeReviewer{}, with("CLAUDE_CODE_USE_MANTLE", aws...), google},
+		{"vertex", claudeReviewer{}, with("CLAUDE_CODE_USE_VERTEX", google...), aws},
+	}
+}
+
+// Without a stored login a CLI keeps its own login variables, and with one
+// they are removed. Every other secret is removed in both cases.
+func TestLoginFromTheEnvironment(t *testing.T) {
+	for _, tc := range loginCases() {
+		for _, stored := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stored login %t", tc.name, stored), func(t *testing.T) {
+				dir := fakeCLI(t, tc.reviewer.Name(), fakeConfig{SignedIn: stored, Review: goodAnswer(t, tc.reviewer.Name())})
+				for name, value := range tc.set {
+					t.Setenv(name, value)
+				}
+				for _, name := range append(tc.other, "GITHUB_TOKEN") {
+					t.Setenv(name, "value-of-"+name)
+				}
+				a := tc.reviewer.Check(t.Context())
+				if !a.Ready() {
+					t.Fatalf("%+v", a)
+				}
+				if _, err := tc.reviewer.Review(t.Context(), request(t)); err != nil {
+					t.Fatal(err)
+				}
+				all := calls(t, dir)
+				if cloud := tc.cloud(); cloud != "" && strings.Contains(a.Notice, "goes to "+cloud) == stored {
+					t.Errorf("stored %t: the notice about %s: %q", stored, cloud, a.Notice)
+				}
+				for name, value := range tc.set {
+					want := value
+					if stored {
+						want = ""
+					}
+					if got, _ := all[len(all)-1].env(name); got != want {
+						t.Errorf("the review has %s = %q, want %q", name, got, want)
+					}
+					if strings.Contains(a.Notice, name) == stored {
+						t.Errorf("stored %t: the notice about %s: %q", stored, name, a.Notice)
+					}
+					for _, c := range all[:len(all)-1] {
+						if _, ok := c.env(name); ok {
+							t.Errorf("%q has %s", c.Args, name)
+						}
+					}
+				}
+				for _, name := range append(tc.other, "GITHUB_TOKEN") {
+					if _, ok := all[len(all)-1].env(name); ok {
+						t.Errorf("the review has %s", name)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The credentials of a cloud alone are no login, and a switch that is off
+// passes none.
+func TestCloudCredentialsNeedTheirSwitch(t *testing.T) {
+	for _, off := range []string{"", "0", "false"} {
+		fakeCLI(t, NameClaude, fakeConfig{})
+		t.Setenv("AWS_ACCESS_KEY_ID", loginMarker)
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", loginMarker)
+		t.Setenv("CLAUDE_CODE_USE_BEDROCK", off)
+		t.Setenv("CLAUDE_CODE_USE_VERTEX", off)
+		if a := (claudeReviewer{}).Check(t.Context()); a.State != StateNoLogin {
+			t.Errorf("switch %q: %+v", off, a)
+		}
+	}
+}
+
+// A CLI that quotes its credentials, in an answer or an error, shows none.
+func TestNoValueOfALoginVariableIsShown(t *testing.T) {
+	// A value that is written in another way in JSON.
+	const value = loginMarker + "\"C:\\x"
+	quoted, _ := json.Marshal(value)
+	inJSON := string(quoted[1 : len(quoted)-1])
+	nested := func(s string) []byte { raw, _ := json.Marshal(s); return raw }
+	for _, tc := range loginCases() {
+		name := tc.reviewer.Name()
+		answer := `{"verdict": "ready", "summary": "I saw ` + inJSON + `", "findings": [], "questions": ["` + inJSON + `?"]}`
+		for what, reply := range map[string]fakeAnswer{
+			"answer":         {Last: answer, Stdout: `{"is_error": false, "structured_output": ` + answer + `}`},
+			"invalid answer": {Last: "I saw " + value, Stdout: `{"is_error": false, "result": "I saw ` + inJSON + `"}`},
+			"nested answer":  {Last: answer, Stdout: `{"is_error": false, "result": ` + string(nested(answer)) + `}`},
+			"nested error": {Code: 1, Stdout: `{"type": "turn.failed", "is_error": true, "result": "x", "error": {"message": ` +
+				string(nested(`{"error": {"code": "c", "message": "bad `+inJSON+`"}}`)) + `}}`},
+			"error": {Code: 1, Stderr: "Error: the credential " + value + " is wrong"},
+			"error in JSON": {Code: 1, Stdout: `{"type": "turn.failed", "is_error": true, "result": "bad ` + inJSON +
+				`", "error": {"message": "bad ` + inJSON + `"}}`},
+			"rejected": {Code: 1, Stdout: `{"type": "turn.failed", "is_error": true, "api_error_status": 401, "result": "bad ` + inJSON +
+				`", "error": {"message": "status 401: ` + inJSON + `"}}`},
+		} {
+			t.Run(tc.name+" "+what, func(t *testing.T) {
+				dir := fakeCLI(t, name, fakeConfig{Review: reply})
+				for variable, v := range tc.set {
+					if v != "1" {
+						v = value
+					}
+					t.Setenv(variable, v)
+				}
+				res := mustRun(t, []Reviewer{tc.reviewer}, withoutRepo(), Options{})
+				shown, err := json.Marshal([]any{res, tc.reviewer.Check(t.Context())})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(tc.set) == 1 && tc.set["CLAUDE_CODE_USE_BEDROCK"] != "" {
+					return // no value to look for
+				}
+				if strings.Contains(string(shown), "MARKER-0341") {
+					t.Errorf("shown: %s", shown)
+				}
+				for _, c := range calls(t, dir) {
+					if strings.Contains(strings.Join(c.Args, " ")+c.Stdin, "MARKER-0341") {
+						t.Errorf("%q", c.Args)
+					}
+				}
+				if what == "rejected" {
+					for variable := range tc.set {
+						if !strings.Contains(res.Reviews[0].Reason, variable) {
+							t.Errorf("the reason does not name %s: %q", variable, res.Reviews[0].Reason)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// withoutRepo is input without a repository.
+func withoutRepo() Input {
+	in := input
+	in.Dir = ""
+	return in
 }

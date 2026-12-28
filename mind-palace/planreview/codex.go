@@ -20,9 +20,9 @@ import (
 // It is always passed, because `codex exec --json` never names the model.
 const codexDefaultModel = "gpt-6.3-astra"
 
-// codexAPIKey is the variable `codex exec` takes a key from when there is no
-// stored login.
-const codexAPIKey = "CODEX_API_KEY"
+// codexLoginVariables sign `codex exec` in without a stored login: an API key
+// and an access token of ChatGPT (testdata/README.md has the pages).
+var codexLoginVariables = []string{"CODEX_API_KEY", "CODEX_ACCESS_TOKEN"}
 
 // codexReviewer asks the installed Codex CLI, with the user's login. What the
 // CLI does is recorded in testdata/README.md.
@@ -193,7 +193,7 @@ func tomlString(s string) string {
 }
 
 // codexSignedIn asks `codex login status`, which reads the stored login and
-// contacts nobody. It does not look at CODEX_API_KEY.
+// contacts nobody. It does not look at codexLoginVariables.
 func codexSignedIn(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, cliCheckTimeout)
 	defer cancel()
@@ -201,40 +201,47 @@ func codexSignedIn(ctx context.Context) (bool, error) {
 	return err == nil && res.code == 0, err
 }
 
-// Check says ready with a stored login, and without one when CODEX_API_KEY is
-// set, when the try of the confinement holds.
+// codexLogin says whether there is a stored login, and without one names the
+// variables that sign Codex in. With a login they stay behind: it is a secret
+// less in the hands of the reviewer, and the login is what the user means to
+// use.
+func codexLogin(ctx context.Context) (stored bool, kept []string, err error) {
+	stored, err = codexSignedIn(ctx)
+	if err == nil && !stored {
+		kept = variablesSet(codexLoginVariables...)
+	}
+	return stored, kept, err
+}
+
+// Check says ready with a stored login, and without one when a variable signs
+// Codex in, when the try of the confinement holds.
 func (codexReviewer) Check(ctx context.Context) Availability {
 	program, err := findCLI(NameCodex)
 	if err != nil {
 		return Availability{State: StateNotInstalled, Reason: err.Error()}
 	}
-	signedIn, err := codexSignedIn(ctx)
+	stored, kept, err := codexLogin(ctx)
 	switch {
 	case err != nil:
 		// Not ready even with a key: a login may exist, and then the key is
 		// not what the user means to use.
 		return Availability{State: StateNoLogin, Reason: "`codex login status` gave no answer", Fix: "codex login"}
-	case !signedIn && os.Getenv(codexAPIKey) == "":
+	case !stored && len(kept) == 0:
 		return Availability{State: StateNoLogin, Reason: "Codex is not signed in", Fix: "codex login"}
 	}
+	notice := codexNotice + loginNotice("Codex", kept)
 	if err := codexConfined(ctx, codexProfileArgs(program), childEnv(os.Environ())); err != nil {
-		return Availability{State: StateNotConfined, Reason: err.Error(), Fix: codexConfineFix, Notice: codexNotice}
+		return Availability{State: StateNotConfined, Reason: err.Error(), Fix: codexConfineFix, Notice: notice}
 	}
-	return Availability{State: StateReady, Notice: codexNotice}
+	return Availability{State: StateReady, Notice: notice}
 }
 
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {
 	model := r.settings.model(NameCodex, req.Model, codexDefaultModel)
 	failed := Answer{Model: model}
-	// With a login the key stays behind: it is one secret less in the hands of
-	// the reviewer, and the login is what the user means to use.
-	signedIn, err := codexSignedIn(ctx)
+	_, kept, err := codexLogin(ctx)
 	if err != nil {
 		return failed, err
-	}
-	var keep []string
-	if !signedIn {
-		keep = []string{codexAPIKey}
 	}
 	tmp, err := os.MkdirTemp("", "clued-review-") // mode 0700
 	if err != nil {
@@ -284,21 +291,22 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 		"--json",
 		"--output-schema", schema,
 		"-o", last)
-	res, err := runCLI(ctx, NameCodex, req.Dir, childEnv(os.Environ(), keep...), req.Prompt, args...)
+	res, err := runCLI(ctx, NameCodex, req.Dir, childEnv(os.Environ(), kept...), req.Prompt, args...)
 	if err != nil {
 		return failed, err
 	}
+	res = res.hide(kept)
 	usage, problem := codexEvents(res.stdout)
 	failed.Usage = usage
 	if res.code != 0 {
 		// The -o file is empty then.
-		return failed, codexError(res, problem, req.Dir)
+		return failed, codexError(res, problem, req.Dir, kept)
 	}
 	raw, err := readCapped(last)
 	if err != nil {
 		return failed, err
 	}
-	answer, err := ParseAnswer(raw)
+	answer, err := ParseAnswer(hideValues(raw, kept))
 	answer.Model, answer.Usage, answer.Warning = model, usage, failed.Warning
 	return answer, err
 }
@@ -369,8 +377,9 @@ func codexEvents(stdout []byte) (usage Usage, problem string) {
 }
 
 // codexError is the error for a run that failed. problem is the message of
-// its events; what fails before the first event is on stderr only.
-func codexError(res cliResult, problem, dir string) error {
+// its events; what fails before the first event is on stderr only. kept are the
+// login variables that Codex was given.
+func codexError(res cliResult, problem, dir string, kept []string) error {
 	if problem == "" {
 		problem = lastProblem(res.stderr)
 	}
@@ -383,15 +392,16 @@ func codexError(res cliResult, problem, dir string) error {
 	}
 	code := ""
 	if json.Unmarshal([]byte(problem), &api) == nil && api.Error.Message != "" {
-		problem, code = api.Error.Message, api.Error.Code
+		// JSON in JSON: a value in it was escaped twice before.
+		problem, code = string(hideValues([]byte(api.Error.Message), kept)), api.Error.Code
 	}
 	all := code + " " + problem
 	message := cliMessage(problem, dir)
 	switch {
 	case containsAny(all, "status 401", "invalid_api_key", "not logged in"):
 		// The message of a rejected key quotes a part of the key.
-		if os.Getenv(codexAPIKey) != "" {
-			return fmt.Errorf("%w: correct %s, or unset it and run `codex login`", ErrUnauthorized, codexAPIKey)
+		if len(kept) > 0 {
+			return fmt.Errorf("%w: correct %s, or run `codex login`", ErrUnauthorized, strings.Join(kept, ", "))
 		}
 		return fmt.Errorf("%w: run `codex login`", ErrUnauthorized)
 	// No limit was reached in the try-out. "status: 429" has the shape of

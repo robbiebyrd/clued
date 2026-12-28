@@ -167,8 +167,8 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold ([more](#when-codex-is-not-confined)) | `gpt-6.3-astra` |
-| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold ([more](#when-codex-is-not-confined)) | `gpt-6.3-astra` |
+| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, or [Bedrock or Vertex](#a-login-in-the-environment) | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
 | `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
@@ -201,6 +201,22 @@ For `gemini` the notice is about Google's terms:
 > its products, and human reviewers may read it: do not send confidential text
 > there. With a key of a project that has active billing, Google does not use
 > it to improve its products.
+
+### A login in the environment
+
+`codex` and `claude` use their stored login. With one, every variable that
+could sign them in another way is removed, so that a key or a cloud account in
+your shell does not pay for what your subscription covers.
+
+Without a stored login they keep the variables of the table above. When
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or `CLAUDE_CODE_USE_VERTEX`
+is on, `claude` also keeps the credentials of that cloud: the AWS access key,
+session token, Bedrock API key and `AWS_SHARED_CREDENTIALS_FILE`, or
+`GOOGLE_APPLICATION_CREDENTIALS`. The plan then goes to that cloud. The
+`notice` names the variables that a reviewer is given, never their values, and
+a value that the CLI repeats is taken out of the result. To use Bedrock or
+Vertex on a machine with a stored login, sign out of it first
+(`claude auth logout`).
 
 ### When Codex is not confined
 

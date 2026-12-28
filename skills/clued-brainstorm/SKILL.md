@@ -150,7 +150,7 @@ Ask this apart from the send, as the one question of its message: may it read th
 
 Run `plan review <id> --dry-run`, with the same `--focus` and `--repository` as the review if it gets them. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes`, its `digest` and the masking rules that fired as `masked`. Keep the `digest` for the run. Tell the user, in one message:
 
-- The size, and to which company each chosen reviewer sends the plan.
+- The size, and to which company each chosen reviewer sends the plan, or to which cloud when its `notice` names one.
 - What was masked: name the rules in `masked`. Masking finds credentials, not business secrets.
 - When the command stops because the private tags do not pair up: nothing was sent. Say which line it names, and fix the plan with the user (close the span, or write the tag in another way where the plan only names it) before another try.
 - For `codex` and `claude`: whether it can read the repository, which is `repository` in the result. If it can, it reads files as they are, the unmasked plan file included, so masking covers only the text that is sent. Outside the folder it starts in it is kept from the user's files, which the `notice` describes.

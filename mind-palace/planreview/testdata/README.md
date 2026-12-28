@@ -209,6 +209,8 @@ the debug log says that project memory is off), but a git status.
 
 Set `CLUED_NO_CAPTURE=1`. Remove `ANTHROPIC_API_KEY` when a login exists: **the
 variable wins over the login**. With an invalid key the run failed with 401.
+Which variables stay without a login is under
+[Logins in the environment](#logins-in-the-environment).
 
 Names found in the environment inside Claude Code:
 
@@ -376,6 +378,52 @@ their place; the rest of the command is the same. This form ran once on
 0, a valid answer. What it leaves readable is in the table above. A machine
 where the try fails by itself was not at hand: it was only seen to fail with
 settings that were wrong on purpose.
+
+## Logins in the environment
+
+A CLI without a stored login keeps the variables below and no other that looks
+like a secret. With a stored login all of them are removed, the switches of the
+clouds too: they win over the login. The names are from the public
+documentation, read on 2026-12-28. **None of this was observed with a real
+token, key or cloud account.**
+
+| CLI | Variable | Kept | Page |
+|---|---|---|---|
+| `codex` | `CODEX_API_KEY` | without a stored login | [Environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables) |
+| `codex` | `CODEX_ACCESS_TOKEN` | the same | the same, and [Access tokens](https://learn.chatgpt.com/docs/enterprise/access-tokens), which shows it with `codex exec` |
+| `claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | without a stored login | [Authentication](https://code.claude.com/docs/en/authentication#authentication-precedence) |
+| `claude` | `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` | the same; each is a switch | [Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock) |
+| `claude` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_SHARED_CREDENTIALS_FILE` | with one of these two on | the same |
+| `claude` | `CLAUDE_CODE_SKIP_MANTLE_AUTH`, `CLAUDE_CODE_SKIP_BEDROCK_AUTH` | the same; settings for a gateway, whose names look like a secret | the same for the first, [Environment variables](https://code.claude.com/docs/en/env-vars) for the second |
+| `claude` | `CLAUDE_CODE_USE_VERTEX` | without a stored login; a switch | [Google Cloud's Agent Platform](https://code.claude.com/docs/en/google-vertex-ai) |
+| `claude` | `GOOGLE_APPLICATION_CREDENTIALS` | with that one on | the same |
+| `claude` | `CLAUDE_CODE_SKIP_VERTEX_AUTH` | with that one on | [Environment variables](https://code.claude.com/docs/en/env-vars) |
+
+`AWS_PROFILE`, `AWS_REGION`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`
+and the like do not look like a secret and stay in any case.
+
+Seen on 2026-12-28 with the pinned versions, an empty `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME`, and made-up values:
+
+- `claude auth status` says `loggedIn: true` with `ANTHROPIC_AUTH_TOKEN` or
+  `CLAUDE_CODE_OAUTH_TOKEN` (`authMethod` `oauth_token`), and with the switch
+  of a cloud alone (`third_party`). So the check for a stored login runs
+  without all of them. It takes `1`, `true`, `yes` and `on` for a switch that
+  is on, in any case and with spaces around it, and not `0`, `2`, `false` or
+  `enabled`.
+- With `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and its scopes it says `false`: only
+  `claude auth login` uses them, so they are not kept.
+- `codex login status` says `Not logged in` (exit 1) with `CODEX_ACCESS_TOKEN`
+  too, as with `CODEX_API_KEY`.
+
+Not kept, although documented: the identity tokens of workload identity
+federation (both CLIs), the keys of Microsoft Foundry, Claude Platform on AWS
+and on Google Cloud, and other sources of the AWS credential chain. `claude
+auth status` says `loggedIn: true` with the switch of Foundry and with
+`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, which stay in
+the environment: such a user shows as `ready`, and a review that needs a
+removed variable fails. Codex takes Bedrock and other providers from
+`config.toml`, which `--ignore-user-config` leaves unread.
 
 ## Antigravity CLI 1.6.4
 
