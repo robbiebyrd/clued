@@ -238,8 +238,11 @@ they describe another session, and one is a token. Do not remove
 - Run it **without `ANTHROPIC_API_KEY`** to learn whether a login exists: with
   the variable set, even an invalid one, it says `loggedIn: true`, `authMethod:
   api_key`.
-- A login that comes from the user's settings (`apiKeyHelper`, `env`) was not
-  tried; `--restricted` ignores those files.
+- Run it as `claude --restricted auth status`: a login or a cloud that comes
+  from the user's settings (`apiKeyHelper`, `env`) counts for the plain
+  command and not for a review, which `--restricted` keeps from those files
+  ([Logins in the environment](#logins-in-the-environment) has what was
+  seen).
 
 ### Output
 
@@ -397,13 +400,13 @@ token, key or cloud account.**
 | `codex` | `CODEX_ACCESS_TOKEN` | the same | the same, and [Access tokens](https://learn.chatgpt.com/docs/enterprise/access-tokens), which shows it with `codex exec` |
 | `claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | without a stored login | [Authentication](https://code.claude.com/docs/en/authentication#authentication-precedence) |
 | `claude` | `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` | when on; each is a switch | [Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock) |
-| `claude` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_SHARED_CREDENTIALS_FILE` | with one of these two on, or with `bedrock` or `mantle` in the settings | the same |
+| `claude` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_SHARED_CREDENTIALS_FILE` | with one of these two on | the same |
 | `claude` | `CLAUDE_CODE_SKIP_MANTLE_AUTH`, `CLAUDE_CODE_SKIP_BEDROCK_AUTH` | the same; settings for a gateway, whose names look like a secret | the same for the first, [Environment variables](https://code.claude.com/docs/en/env-vars) for the second |
 | `claude` | `CLAUDE_CODE_USE_VERTEX` | when on; a switch | [Google Cloud's Agent Platform](https://code.claude.com/docs/en/google-vertex-ai) |
-| `claude` | `GOOGLE_APPLICATION_CREDENTIALS` | with that one on, or with `vertex` in the settings | the same |
+| `claude` | `GOOGLE_APPLICATION_CREDENTIALS` | with that one on | the same |
 | `claude` | `CLAUDE_CODE_SKIP_VERTEX_AUTH` | the same | [Environment variables](https://code.claude.com/docs/en/env-vars) |
 | `claude` | `CLAUDE_CODE_USE_FOUNDRY` | when on; a switch | [Microsoft Foundry](https://code.claude.com/docs/en/microsoft-foundry) |
-| `claude` | `ANTHROPIC_FOUNDRY_API_KEY`, `ANTHROPIC_FOUNDRY_AUTH_TOKEN` | with that one on, or with `foundry` in the settings | the same |
+| `claude` | `ANTHROPIC_FOUNDRY_API_KEY`, `ANTHROPIC_FOUNDRY_AUTH_TOKEN` | with that one on | the same |
 | `claude` | `CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | the same | In the program. Its row of [Environment variables](https://code.claude.com/docs/en/env-vars) was not read word for word |
 
 `AWS_PROFILE`, `AWS_REGION`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`,
@@ -424,12 +427,23 @@ Seen on 2026-12-28 with the pinned versions, an empty `CLAUDE_CONFIG_DIR` or
   the switch of each; with three switches at once, `bedrock`.
   `CLAUDE_CODE_USE_GATEWAY`, a made-up `CLAUDE_CODE_USE_A_LATER_CLOUD`,
   `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` change nothing in its answer.
-- **A switch in `settings.json`.** With `{"env": {"CLAUDE_CODE_USE_BEDROCK":
-  "1"}}` in the config folder and no variable set, it says `loggedIn: true`
-  and `apiProvider` `bedrock`. So a cloud of the settings looks like a stored
-  login, and nothing in the environment switches it off. The adapter reads
-  `apiProvider` from the check that runs without any switch, names that cloud
-  in the notice, and keeps its credentials.
+- **A switch in `settings.json`, and `--restricted`.** With `{"env":
+  {"CLAUDE_CODE_USE_BEDROCK": "1"}}` in the config folder and no variable set,
+  `claude auth status` says `loggedIn: true` and `apiProvider` `bedrock`. A
+  review does not: `claude -p --restricted …` there, with no network, ended in
+  0.5 s with `Not logged in` (`api_error` `no_credential`), and the same
+  command without `--restricted` with `Could not load AWS credentials`. So the
+  plain check and the review disagree. `claude --restricted auth status`, with
+  the flag before `auth`, agrees with the review: `loggedIn: false`,
+  `firstParty`. After `status` the flag is an unknown option. With a stored
+  login it says `loggedIn: true` (`claude.ai`, `firstParty`), and with a
+  switch in the environment it still names that cloud.
+- So the adapter asks `claude --restricted auth status`, in an empty folder of
+  its own: once without the login variables and switches, for a stored login,
+  and, when a switch is kept, once more with the environment of the review.
+  The cloud that the notice names is the `apiProvider` of that second answer.
+  When it is `firstParty` the switch does nothing and is not passed on, nor
+  are its credentials.
 - With `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` it says
   `loggedIn: true` (`oauth_token`, `firstParty`) with no login stored.
 - With `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and its scopes it says `false`: only
@@ -456,14 +470,16 @@ providers from `config.toml`, which `--ignore-user-config` leaves unread.
 
 Not handled: `ANTHROPIC_BASE_URL` and the base URL variables of the clouds
 stay, so a gateway gets the text as it does from the user's own Claude Code,
-and the notice does not say so. A provider that the settings name and the
+and the notice does not say so. A user whose cloud or `apiKeyHelper` is only
+in the settings of Claude Code has no login for a review. A provider that the
 adapter does not know is named in the notice as `apiProvider` has it. The
 company of the `claude` reviewer stays `Anthropic` in the result also when a
 cloud gets the text; only the notice names the cloud.
 
 Not observed: a review through any cloud or gateway, `ANTHROPIC_PROFILE` with
-a profile on disk, an `apiKeyHelper`, and an older Claude Code that prints no
-`apiProvider` (the adapter then names no cloud of the settings).
+a profile on disk, a managed settings file (which `--restricted` may still
+read), and an older Claude Code that prints no `apiProvider` (the adapter then
+names the cloud by the switch that is on).
 
 ## Antigravity CLI 1.6.4
 

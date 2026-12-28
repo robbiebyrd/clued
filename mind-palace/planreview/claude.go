@@ -84,17 +84,22 @@ type claudeReviewer struct{ settings Settings }
 func (claudeReviewer) Name() string    { return NameClaude }
 func (claudeReviewer) Company() string { return CompanyAnthropic }
 
-// claudeStatus asks `claude auth status`, which contacts nobody, whether
-// there is a login, and which provider Claude Code's own settings name. It
-// runs without the login variables, the switches and the variables of
-// federation: with any of them it always says yes. So a yes is a stored
-// login, or a cloud that the user's settings.json switches on, which no
-// environment can switch off. Its output holds the e-mail address and goes
-// nowhere.
-func claudeStatus(ctx context.Context) (stored bool, provider string, err error) {
+// claudeStatus asks `claude --restricted auth status`, which contacts
+// nobody, whether Claude Code is signed in and who its provider is, with the
+// environment that claudeEnv makes of kept. It resolves settings as a review
+// does: --restricted leaves the user's and the folder's settings unread, so a
+// login or a cloud that only they name counts in neither, and it runs in an
+// empty folder of its own, never in the user's. Its output holds the e-mail
+// address and goes nowhere.
+func claudeStatus(ctx context.Context, kept []string) (signedIn bool, provider string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cliCheckTimeout)
 	defer cancel()
-	res, err := runCLI(ctx, NameClaude, "", claudeEnv(nil), "", "auth", "status")
+	empty, err := os.MkdirTemp("", "clued-review-") // mode 0700
+	if err != nil {
+		return false, "", errors.New("no temporary folder could be made")
+	}
+	defer os.RemoveAll(empty)
+	res, err := runCLI(ctx, NameClaude, empty, claudeEnv(kept), "", "--restricted", "auth", "status")
 	if err != nil {
 		return false, "", err
 	}
@@ -130,7 +135,7 @@ func switchedOn(name string) bool {
 // claudeSignIn is how Claude Code signs in for a review, and who gets the
 // text.
 type claudeSignIn struct {
-	stored bool     // claudeStatus said yes
+	stored bool     // there is a login that needs no variable
 	login  []string // the variables that sign in at Anthropic and are kept
 	cloud  []string // the switches and credentials of a cloud that are kept
 	clouds []string // who gets the text in place of Anthropic; none for Anthropic itself
@@ -143,13 +148,14 @@ func (s claudeSignIn) ready() bool    { return s.stored || len(s.login)+len(s.cl
 // are kept only without a stored login, so that no variable has another
 // account pay than the user means. A cloud is another matter: it decides who
 // gets the text, and in Claude Code itself it wins over a login. So a cloud
-// that a variable or the settings switch on stays on in both cases, with the
-// credentials of the environment that belong to it, which may be none: they
-// can be in the cloud's own files. The switch of a provider that is not in
-// claudeClouds is removed; one that the settings name can not be, and is
-// named as it is.
+// that a variable switches on stays on in both cases, with the credentials of
+// the environment that belong to it, which may be none: they can be in the
+// cloud's own files. Who then gets the text is not taken from the names of the
+// variables: Claude Code is asked, with the environment of the review.
 func claudeLogin(ctx context.Context) (claudeSignIn, error) {
-	stored, provider, err := claudeStatus(ctx)
+	// Without the login variables and the switches: with any of them the
+	// answer is always yes.
+	stored, _, err := claudeStatus(ctx, nil)
 	if err != nil {
 		return claudeSignIn{}, err
 	}
@@ -157,20 +163,40 @@ func claudeLogin(ctx context.Context) (claudeSignIn, error) {
 	if !stored {
 		s.login = variablesSet(claudeLoginVariables...)
 	}
-	known := provider == "" || provider == claudeOwnProvider
+	var names []string // the clouds whose switch is on
 	for _, cloud := range claudeClouds {
 		on := slices.DeleteFunc(slices.Clone(cloud.switches), func(name string) bool { return !switchedOn(name) })
-		inSettings := slices.Contains(cloud.providers, provider)
-		known = known || inSettings
-		if len(on) > 0 || inSettings {
-			s.clouds = append(s.clouds, cloud.name)
+		if len(on) > 0 {
+			names = append(names, cloud.name)
 			s.cloud = append(s.cloud, variablesSet(slices.Concat(on, cloud.credentials)...)...)
 		}
 	}
-	if !known {
-		s.clouds = append(s.clouds, fmt.Sprintf("the provider %q of Claude Code's settings", provider))
+	if len(names) == 0 {
+		return s, nil
+	}
+	signedIn, provider, err := claudeStatus(ctx, s.kept())
+	switch {
+	case err != nil:
+		return claudeSignIn{}, err
+	case !signedIn || provider == claudeOwnProvider: // the switch does nothing in this Claude Code
+		s.cloud = nil
+	case provider == "": // a Claude Code that does not say
+		s.clouds = names
+	default:
+		s.clouds = []string{claudeProviderName(provider)}
 	}
 	return s, nil
+}
+
+// claudeProviderName is the name of a provider as `claude auth status` has
+// it. One that claudeClouds does not have is named as it stands.
+func claudeProviderName(provider string) string {
+	for _, cloud := range claudeClouds {
+		if slices.Contains(cloud.providers, provider) {
+			return cloud.name
+		}
+	}
+	return fmt.Sprintf("the provider %q", provider)
 }
 
 // notice is what the user is told about the login and about who gets the
@@ -180,11 +206,8 @@ func (s claudeSignIn) notice() string {
 	if len(s.clouds) == 0 {
 		return notice
 	}
-	notice += " Claude Code is set up to send the text to " + strings.Join(s.clouds, " or ") + ", not to Anthropic itself."
-	if len(s.cloud) > 0 {
-		notice += " For that it is given these variables of your environment, with or without a stored login: " + strings.Join(s.cloud, ", ") + "."
-	}
-	return notice
+	return notice + " Claude Code is set up to send the text to " + strings.Join(s.clouds, " or ") + ", not to Anthropic itself." +
+		" For that it is given these variables of your environment, with or without a stored login: " + strings.Join(s.cloud, ", ") + "."
 }
 
 func (claudeReviewer) Check(ctx context.Context) Availability {
@@ -298,10 +321,8 @@ func (o claudeOutput) err(res cliResult, model, dir string, s claudeSignIn) erro
 	case o.APIError == "no_credential", o.APIErrorStatus == 401:
 		kept := strings.Join(s.kept(), ", ")
 		switch {
-		case len(s.clouds) > 0 && kept != "": // a login at Anthropic would not be used
+		case len(s.clouds) > 0: // a login at Anthropic would not be used
 			return fmt.Errorf("%w by %s: correct %s", ErrUnauthorized, strings.Join(s.clouds, " or "), kept)
-		case len(s.clouds) > 0:
-			return fmt.Errorf("%w by %s: sign in there as Claude Code's own settings expect", ErrUnauthorized, strings.Join(s.clouds, " or "))
 		case kept != "":
 			return fmt.Errorf("%w: correct %s, or run `%s`", ErrUnauthorized, kept, claudeLoginFix)
 		}

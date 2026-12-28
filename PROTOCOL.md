@@ -4825,10 +4825,12 @@ a stored login, as in Claude Code itself: with `CLAUDE_CODE_USE_BEDROCK`,
 `CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX` or
 `CLAUDE_CODE_USE_FOUNDRY` on, `claude` keeps that switch and the credentials
 of that cloud, the text goes to that cloud and not to Anthropic itself, and
-the `notice` says so. It says the same when Claude Code's own settings name
-another provider (`apiProvider` of `claude auth status`). Every other
-variable that starts with `CLAUDE_CODE_USE_`, and
-`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, are removed.
+the `notice` says so, by the `apiProvider` that `claude --restricted auth
+status` prints with the environment of the review. Claude Code's own settings
+files count neither for the login nor for the cloud: a review runs with
+`--restricted`, which leaves them unread. Every other variable that starts
+with `CLAUDE_CODE_USE_`, and `ANTHROPIC_FEDERATION_RULE_ID` and
+`ANTHROPIC_ORGANIZATION_ID`, are removed.
 The
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
 nothing outside the folder it starts in but the system folders and Codex's own

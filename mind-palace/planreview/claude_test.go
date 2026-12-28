@@ -53,7 +53,7 @@ func TestClaudeKeyIsRemovedWhenThereIsALogin(t *testing.T) {
 		}
 		all := calls(t, dir)
 		for _, c := range all[:len(all)-1] {
-			if _, ok := c.env("ANTHROPIC_API_KEY"); ok || !slices.Equal(c.Args, []string{"auth", "status"}) {
+			if _, ok := c.env("ANTHROPIC_API_KEY"); ok || !slices.Equal(c.Args, []string{"--restricted", "auth", "status"}) {
 				t.Errorf("login check: %q, with the key: %t", c.Args, ok)
 			}
 		}

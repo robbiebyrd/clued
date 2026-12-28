@@ -723,9 +723,11 @@ func TestLoginFromTheEnvironment(t *testing.T) {
 					if strings.Contains(a.Notice, name) != kept {
 						t.Errorf("stored %t: the notice about %s: %q", stored, name, a.Notice)
 					}
-					for _, c := range all[:len(all)-1] {
-						if _, ok := c.env(name); ok {
-							t.Errorf("%q has %s", c.Args, name)
+					// Each time Claude Code is asked first without any of them,
+					// and with a cloud a second time as the review will run.
+					for i, c := range all[:len(all)-1] {
+						if _, ok := c.env(name); ok != (cloud != "" && i%2 == 1) {
+							t.Errorf("call %d, %q, has %s: %t", i, c.Args, name, ok)
 						}
 					}
 				}
@@ -799,37 +801,63 @@ func TestUnknownSwitchesAndFederationAreRemoved(t *testing.T) {
 	}
 }
 
-// A cloud that Claude Code's own settings switch on is no variable that could
-// be removed: the notice names it, and its credentials are kept. A provider
-// that clued does not know is named as Claude Code names it.
-func TestACloudInClaudeSettingsIsNamed(t *testing.T) {
-	for provider, want := range map[string]string{
-		"bedrock": "send the text to Amazon Bedrock, not to Anthropic itself",
-		"mantle":  "send the text to Amazon Bedrock, not to Anthropic itself",
-		"vertex":  "send the text to Google Cloud, not to Anthropic itself",
-		"foundry": "send the text to Microsoft Foundry, not to Anthropic itself",
-		"later":   `send the text to the provider "later" of Claude Code's settings, not to Anthropic itself`,
+// Claude Code is asked about its login as a review is started: with
+// --restricted, which leaves the settings of the user and of the folder
+// unread, and in an empty folder of its own. A cloud that only a settings
+// file names is in neither, so no notice speaks of it.
+func TestClaudeIsAskedAsAReviewIsStarted(t *testing.T) {
+	dir := fakeCLI(t, NameClaude, fakeConfig{SignedIn: true})
+	here := repository(t)
+	t.Chdir(here)
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "1")
+	if a := (claudeReviewer{}).Check(t.Context()); !a.Ready() {
+		t.Fatalf("%+v", a)
+	}
+	asked := calls(t, dir)
+	if len(asked) != 2 {
+		t.Fatalf("%d calls", len(asked))
+	}
+	want, _ := filepath.EvalSymlinks(here)
+	for _, c := range asked {
+		if !slices.Equal(c.Args, []string{"--restricted", "auth", "status"}) {
+			t.Errorf("asked with %q", c.Args)
+		}
+		if got, _ := filepath.EvalSymlinks(c.Dir); got == want || len(c.DirNames) != 0 {
+			t.Errorf("asked in %q, which holds %q", c.Dir, c.DirNames)
+		}
+		if _, err := os.Stat(c.Dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the folder was not removed: %v", err)
+		}
+	}
+}
+
+// Who gets the text is what Claude Code says with the environment of the
+// review, not what the names of the variables suggest.
+func TestTheNoticeNamesTheProviderThatClaudeCodeNames(t *testing.T) {
+	const cloud = "not to Anthropic itself"
+	for status, want := range map[string]string{
+		`{"loggedIn": true, "apiProvider": "mantle"}`:     "send the text to Amazon Bedrock, " + cloud,
+		`{"loggedIn": true, "apiProvider": "foundry"}`:    "send the text to Microsoft Foundry, " + cloud,
+		`{"loggedIn": true, "apiProvider": "later"}`:      `send the text to the provider "later", ` + cloud,
+		`{"loggedIn": true}`:                              "send the text to Google Cloud, " + cloud, // an older Claude Code: by the switch
+		`{"loggedIn": true, "apiProvider": "firstParty"}`: "",                                        // the switch does nothing
 	} {
-		dir := fakeCLI(t, NameClaude, fakeConfig{Status: `{"loggedIn": true, "apiProvider": "` + provider + `"}`, Review: goodAnswer(t, NameClaude)})
-		t.Setenv("AWS_ACCESS_KEY_ID", loginMarker)
-		t.Setenv("ANTHROPIC_API_KEY", loginMarker+"-key")
+		dir := fakeCLI(t, NameClaude, fakeConfig{Status: status, Review: goodAnswer(t, NameClaude)})
+		t.Setenv("CLAUDE_CODE_USE_VERTEX", "1")
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", loginMarker)
 		a := claudeReviewer{}.Check(t.Context())
-		if !a.Ready() || !strings.Contains(a.Notice, want) || strings.Contains(a.Notice, "ANTHROPIC_API_KEY") {
-			t.Errorf("%s: %+v", provider, a)
+		if !a.Ready() || strings.Contains(a.Notice, cloud) != (want != "") || !strings.Contains(a.Notice, want) {
+			t.Errorf("%s: %+v", status, a)
 		}
 		if _, err := (claudeReviewer{}).Review(t.Context(), request(t)); err != nil {
 			t.Fatal(err)
 		}
-		aws := provider == "bedrock" || provider == "mantle"
-		if _, ok := lastCall(t, dir).env("AWS_ACCESS_KEY_ID"); ok != aws || strings.Contains(a.Notice, "AWS_ACCESS_KEY_ID") != aws {
-			t.Errorf("%s: the credential of Amazon was kept: %t, notice %q", provider, ok, a.Notice)
-		}
-	}
-	// Anthropic's own API, and a Claude Code that does not say, need no word.
-	for _, status := range []string{`{"loggedIn": true, "apiProvider": "firstParty"}`, `{"loggedIn": true}`} {
-		fakeCLI(t, NameClaude, fakeConfig{Status: status})
-		if a := (claudeReviewer{}).Check(t.Context()); !a.Ready() || strings.Contains(a.Notice, "not to Anthropic itself") {
-			t.Errorf("%s: %+v", status, a)
+		// A switch that does nothing is not passed on, and nor are its credentials.
+		review := lastCall(t, dir)
+		_, on := review.env("CLAUDE_CODE_USE_VERTEX")
+		_, credential := review.env("GOOGLE_APPLICATION_CREDENTIALS")
+		if on != (want != "") || credential != on || strings.Contains(a.Notice, "GOOGLE_APPLICATION_CREDENTIALS") != on {
+			t.Errorf("%s: the switch was kept: %t, its credential: %t, notice %q", status, on, credential, a.Notice)
 		}
 	}
 }

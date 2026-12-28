@@ -216,9 +216,13 @@ credentials of that cloud, with or without a stored login, as your own Claude
 Code does: the AWS access key, session token, Bedrock API key and
 `AWS_SHARED_CREDENTIALS_FILE`, or `GOOGLE_APPLICATION_CREDENTIALS`, or
 `ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`. The plan then
-goes to that cloud and not to Anthropic itself, and the `notice` says so. It
-says so too when the switch is in Claude Code's own `settings.json`, which
-clued can not switch off.
+goes to that cloud and not to Anthropic itself, and the `notice` says so.
+
+The switch has to be a variable of your environment. One that is only in
+Claude Code's `settings.json`, like an `apiKeyHelper` there, does not count: a
+review leaves your Claude Code settings unread, so that no plugin or hook of
+yours runs in it. `claude` then reviews with its stored login, or is
+`no_login`.
 
 The switch of any other provider, such as Claude Platform on AWS or on Google
 Cloud, and the variables of workload identity federation are removed:
