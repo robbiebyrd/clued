@@ -545,6 +545,83 @@ func (s *Service) Update(ctx context.Context, identifier, content string) (*mode
 	if err != nil {
 		return nil, err
 	}
+	if err := s.replaceContent(d, content); err != nil {
+		return nil, err
+	}
+	return s.save(ctx, d, "update", events.ActionUpdated)
+}
+
+// UpdateExpected is Update for a caller that read the document before: it
+// writes only while the document's `updated` is still expected, the one the
+// caller read, and is a Conflict that changes nothing otherwise. The read,
+// the comparison and the write run under the document's lock, as in
+// SetCheckbox, and the store compares once more as it writes (store.PutIf),
+// so of two updates that expect the same `updated` one is refused, also when
+// they come from two processes or, on a shared project, two members. A store
+// that has neither a lock nor a conditional write (the SQL, WebDAV and
+// Firestore plugins as primary) holds that within one process only.
+func (s *Service) UpdateExpected(ctx context.Context, identifier, content, expected string) (*model.Document, error) {
+	want, err := model.NormalizeTimestamp(strings.TrimSpace(expected))
+	if err != nil || want == "" {
+		return nil, newErr(KindBadRequest, "update: the expected updated %q is not a timestamp; give the %s's updated as you read it", expected, s.kind.Name)
+	}
+	id, err := s.documentID(identifier)
+	if err != nil {
+		return nil, err
+	}
+	if ctx, err = s.startWrite(store.WithLocalOverwrite(ctx), ""); err != nil {
+		return nil, err
+	}
+	s.palace.claimMu.Lock()
+	defer s.palace.claimMu.Unlock()
+	lockCtx, cancel := context.WithTimeout(ctx, claimLockTimeout)
+	defer cancel()
+	unlock, err := s.lock(lockCtx, id)
+	if err != nil {
+		if lockCtx.Err() != nil && ctx.Err() == nil { // waited in vain
+			return nil, newErr(KindConflict, "%s %s is being written elsewhere, nothing was written: %v", s.kind.Name, id, err)
+		}
+		return nil, storageErr(err)
+	}
+	defer unlock()
+	d, err := s.resolve(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	stored := d.FrontMatter.Updated
+	if have, err := model.NormalizeTimestamp(stored); err != nil || have != want {
+		return nil, s.changedSinceRead(id, stored, nil)
+	}
+	if err := s.replaceContent(d, content); err != nil {
+		return nil, err
+	}
+	// A hand edit of a shared project's file has not changed updated yet. The
+	// caller did not read it, unless it is the very content they send.
+	edit, err := s.localEdit(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if edit != nil && strings.TrimSpace(edit.Doc.Content) != strings.TrimSpace(markdown.SetH1(d.Content, d.FrontMatter.Title)) {
+		where := edit.Store
+		if edit.File != "" {
+			where = edit.File
+		}
+		return nil, newErr(KindConflict, "%s %s changed since it was read: %s has edits that are not on %s yet; its updated is still %s; nothing was written, read it again", s.kind.Name, id, where, edit.Primary, stored)
+	}
+	return s.saveIf(ctx, d, stored)
+}
+
+// changedSinceRead is the refusal of UpdateExpected; updated is the one the
+// document has now.
+func (s *Service) changedSinceRead(id, updated string, cause error) *Error {
+	e := newErr(KindConflict, "%s %s changed since it was read: its updated is now %s; nothing was written, read it again", s.kind.Name, id, updated)
+	e.Cause = cause
+	return e
+}
+
+// replaceContent puts new content into d, as Update takes it: a whole
+// document loses its front matter, and strict progress is checked.
+func (s *Service) replaceContent(d *model.Document, content string) error {
 	if strings.HasPrefix(strings.TrimLeft(content, "\xEF\xBB\xBF"), "---\n") {
 		// A whole document was supplied: keep its content, ignore its front matter.
 		if _, body, err := markdown.Split(content); err == nil {
@@ -559,11 +636,11 @@ func (s *Service) Update(ctx context.Context, identifier, content string) (*mode
 			}
 		}
 		if len(orphans) > 0 {
-			return nil, &Error{Kind: s.kind.UnknownProgressKeyError, Message: fmt.Sprintf("update: progress keys %s have no numbered heading in the new content; remove their progress entries first", strings.Join(orphans, ", ")), Problems: orphans}
+			return &Error{Kind: s.kind.UnknownProgressKeyError, Message: fmt.Sprintf("update: progress keys %s have no numbered heading in the new content; remove their progress entries first", strings.Join(orphans, ", ")), Problems: orphans}
 		}
 	}
 	d.Content = content
-	return s.save(ctx, d, "update", events.ActionUpdated)
+	return nil
 }
 
 // DeleteResult reports what Delete removed.

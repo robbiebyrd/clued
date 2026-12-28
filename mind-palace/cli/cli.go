@@ -540,7 +540,7 @@ func (kc *kindCommands) listCmd() *cobra.Command {
 }
 
 func (kc *kindCommands) updateCmd() *cobra.Command {
-	var content string
+	var content, expected string
 	c := &cobra.Command{
 		Use:   "update " + kc.arg() + " --content body.md",
 		Short: fmt.Sprintf("Replace a %s's content (front matter unchanged apart from updated)", kc.k.Title),
@@ -553,10 +553,15 @@ func (kc *kindCommands) updateCmd() *cobra.Command {
 			if err != nil {
 				return kc.badRequest(err.Error())
 			}
-			return kc.run(cmd, "update", ops.UpdateParams{Document: args[0], Content: data})
+			p := ops.UpdateParams{Document: args[0], Content: data}
+			if cmd.Flags().Changed("expected-updated") {
+				p.ExpectedUpdated = &expected
+			}
+			return kc.run(cmd, "update", p)
 		},
 	}
 	c.Flags().StringVarP(&content, "content", "c", "", "Markdown file with the new content, or - for stdin")
+	c.Flags().StringVar(&expected, "expected-updated", "", fmt.Sprintf("the %s's updated as you read it: a Conflict, and nothing written, when it changed since", kc.k.Name))
 	return c
 }
 

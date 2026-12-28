@@ -164,6 +164,7 @@ Rules that apply to every write:
 - The result is validated against the kind's JSON Schema before saving; a write that fails is not saved.
 - `updated` is stamped on every write; `id` and `created` are set once by `create`; `updated`, `started` and `completed` have no setters.
 - Content (below the front matter) changes only through `update`, `setCheckbox` and, for stories, the acceptance-criteria and work-log operations; front matter only through the setters.
+- `update` with `expectedUpdated` (`--expected-updated`), the `updated` the caller read, is a `Conflict` that writes nothing when the document changed since; without it the content is replaced whatever happened in between.
 - The content's H1 always matches `title`.
 - Synonyms and labels are accepted for type, status, priority and effort and stored as their primary value (`refactor` → `impr`, `approved` → `ready`, `P1` → `1`, `Medium` → `M`).
 - `tags` are trimmed and de-duplicated and may not contain whitespace; `due_date`, `planned_start` and `planned_end` accept any timestamp form and are stored as `YYYY-MM-DD`; `planned_end` may not be before `planned_start`; `order` is an integer; `assignee` is `provider:handle` without whitespace and only stories have it. `list` filters on `tag`, `milestone` and (stories) `assignee`.

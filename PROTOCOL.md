@@ -2839,9 +2839,28 @@ Documents:
 | `create` | `input` (`{slug?, frontMatter, body}` matching the creation schema), `template` | assigns the id, sets `created`/`updated`, defaults status to `pending`, writes `<id>-<type>-<slug>.md` |
 | `get`, `getFrontMatter`, `getContent` | `document` | read-only |
 | `list` | `type`, `status`, `priority`, `plan`, `story`, `tag`, `milestone`, `assignee` (stories), `includeArchived` | read-only; archived documents are hidden unless asked for |
-| `update` | `document`, `content` | replaces the Markdown below the front matter; the H1 is forced to the title |
+| `update` | `document`, `content`, `expectedUpdated` | replaces the Markdown below the front matter; the H1 is forced to the title. With `expectedUpdated`, only while the document's `updated` is that one (below) |
 | `delete` | `document`, `force` | refused while other documents link to it unless forced |
 | `validate` | `document` | read-only; returns the problems |
+
+`expectedUpdated` of `update` is the `updated` the caller read (a timestamp
+in any accepted form; an empty or unreadable one is a `BadRequest`). When
+the document has another `updated`, the call fails with `Conflict` (exit 9,
+HTTP 409), writes nothing, and its message gives the current one:
+`plan 0002-a3f changed since it was read: its updated is now
+2026-09-09T14:07:05.352Z; nothing was written, read it again`. The read, the
+comparison and the write run under the document's lock (the file store's lock
+file, a lease on the server or in MongoDB, waited for up to 10 s, then
+`Conflict`), and such a write always changes `updated`, so of two updates
+that name the same one only one passes. On a shared project the comparison is
+with the server's copy, again in the `If-Match` of the write (section 7.4),
+and a hand edit of the file that the server does not have yet is
+a `Conflict` too, unless it is the content being sent. A project whose own
+file is primary records no hand edits, so an edit that leaves `updated` alone
+is not noticed. A primary store with neither a lock nor a conditional write
+(SQL, WebDAV, Firestore) refuses a stale update, but does not exclude two
+processes that write at the same moment. Without `expectedUpdated` nothing is
+compared.
 
 Templates: `getTemplate` (`template`, default `default`), `listTemplates`,
 `createTemplate` and `updateTemplate` (`template`, `content`: a Go
@@ -4672,7 +4691,8 @@ an id or path):
 
 ```
 create --input <file.json> [--template id]       get <doc>            list [--type --status --priority --plan --story --tag --milestone --assignee --archived]
-update <doc> --content <body.md>                 delete <doc> [--force]                 validate <doc>
+update <doc> --content <body.md> [--expected-updated <updated>]
+delete <doc> [--force]                           validate <doc>
 schema                                           ops                                    template get|list|create|update|delete
 set-title <doc> <title> [--rename]               set-purpose <doc> <purpose>            set-type <doc> <type>
 set-status <doc> <status> [--force]              transitions <doc>                      set-priority <doc> <p>

@@ -170,8 +170,10 @@ func TestAWriteDuringTheQuestionIsKept(t *testing.T) {
 	typ, doc := reflect.TypeFor[*Service](), reflect.TypeFor[*model.Document]()
 	for i := range typ.NumMethod() {
 		m := typ.Method(i)
-		if m.Type.NumOut() != 2 || m.Type.Out(0) != doc || slices.Contains([]string{"Get", "Resolve", "Create"}, m.Name) {
-			continue // Create has TestACreateDuringTheQuestionGetsItsOwnNumber
+		if m.Type.NumOut() != 2 || m.Type.Out(0) != doc || slices.Contains([]string{"Get", "Resolve", "Create", "UpdateExpected"}, m.Name) {
+			// Create has TestACreateDuringTheQuestionGetsItsOwnNumber,
+			// UpdateExpected TestAnExpectedUpdateRefusesAWriteDuringTheQuestion.
+			continue
 		}
 		t.Run(m.Name, func(t *testing.T) {
 			op, ok := writeOps[m.Name]
@@ -227,6 +229,27 @@ func TestAWriteDuringTheQuestionIsKept(t *testing.T) {
 				t.Errorf("asked %d times", asked)
 			}
 		})
+	}
+}
+
+// What somebody else writes during the question changes updated, so an update
+// that expects the one read before is refused.
+func TestAnExpectedUpdateRefusesAWriteDuringTheQuestion(t *testing.T) {
+	st := memstore.New("mem")
+	other := plansWith(t, st)
+	p := create(t, other, "create-impl.json")
+	other.SetClock(func() time.Time { return time.Now().Add(time.Minute) })
+	s := plansWith(t, st, WithSession(sessionA, func(context.Context, string) Visibility {
+		if _, err := other.SetOrder(ctx, p.ID(), 7); err != nil {
+			t.Error(err)
+		}
+		return VisibilityPrivate
+	}))
+	if _, err := s.UpdateExpected(ctx, p.ID(), p.Content+"\nMore.\n", p.FrontMatter.Updated); !IsKind(err, KindConflict) {
+		t.Errorf("err = %v, want a Conflict", err)
+	}
+	if got, _ := other.Get(ctx, p.ID()); got.FrontMatter.Order != 7 || got.Content != p.Content {
+		t.Errorf("order %d, content changed %v", got.FrontMatter.Order, got.Content != p.Content)
 	}
 }
 
@@ -317,6 +340,9 @@ func TestAnOperationCancelledDuringTheQuestionDoesNothing(t *testing.T) {
 		},
 		"Update": func(ctx context.Context, s *Service, id string) error {
 			return onlyErr(s.Update(ctx, id, "# T\n\nNew.\n"))
+		},
+		"UpdateExpected": func(ctx context.Context, s *Service, id string) error {
+			return onlyErr(s.UpdateExpected(ctx, id, "# T\n\nNew.\n", "2026-01-31"))
 		},
 		"a setter":   func(ctx context.Context, s *Service, id string) error { return onlyErr(s.SetOrder(ctx, id, 3)) },
 		"a read":     func(ctx context.Context, s *Service, id string) error { return onlyErr(s.Get(ctx, id)) }, // sends the hand edit

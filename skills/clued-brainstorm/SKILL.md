@@ -99,12 +99,12 @@ As soon as goal and problem are agreed, create the plan, so that a long intervie
 
 Call `plan_create` with it, keep the returned id and `updated` time, and tell the user the id in one line.
 
-After each settled decision, save with `plan_update`: `{"plan": "<id>", "content": "<Markdown>"}`. The content is the **whole new body in Markdown**, not JSON and not only the changed part; what you leave out is gone. Use the template's headings. Write into it:
+After each settled decision, save with `plan_update`: `{"plan": "<id>", "content": "<Markdown>", "expectedUpdated": "<updated>"}`. The content is the **whole new body in Markdown**, not JSON and not only the changed part; what you leave out is gone. Use the template's headings. Write into it:
 
 - each decision as `- **What was decided.** — Why`, and each assumption the same way with a reason that starts with "Assumed:";
 - each topic that is still open as a `- [ ]` item under Open Questions, removed once it is settled.
 
-**Read before you write.** `plan_update` replaces what is stored, even when another session changed it a minute ago. Call `plan_get` first and compare `updated` with the time of your last write. If it is newer, merge the other change into your text, and ask the user about it if it contradicts a decision. Do the same when the call itself fails because the plan changed or with a conflict: read again, merge, send again.
+**Never write over a change you have not read.** `expectedUpdated` is the `updated` of the version your text is based on, copied exactly: the one that `plan_create`, `plan_get` or your last `plan_update` returned. Pass it every time. When the plan changed since, the call fails with a `Conflict` and writes nothing. Then read the plan again with `plan_get`, show the user what changed, merge it into your text, ask about it if it contradicts a decision, and send again with the `updated` you just read. Never leave `expectedUpdated` out, and never take the new time from the error without reading the plan, to get past a conflict.
 
 If the plan can not be saved, say so, keep the draft in the conversation, and try again after the next answer. Never write the file yourself.
 
@@ -173,7 +173,7 @@ Do not run it again by yourself after a failure or when your shell ended it: the
 
 1. **Merge** the findings that say the same thing, and keep who raised each. Where reviewers contradict each other, keep both views.
 2. **Check** each one against the plan and the code before you believe it. It is right, wrong, or a matter of choice.
-3. **Read the plan again** with `plan_get` before you change it, and compare its `updated` with the `updated` of the review's result. If they differ, someone changed the plan since it was sent: merge, do not overwrite. After your own first change, compare with the time of your last write, as in step 5.
+3. **Read the plan again** with `plan_get` before you change it, and compare its `updated` with the `updated` of the review's result. If they differ, someone changed the plan since it was sent: show the user what changed and merge, do not overwrite. Pass the `updated` you read as `expectedUpdated` when you save, as in step 5.
 4. **Fix clear mistakes yourself**, and tell the user in one line each.
 5. **Take a finding that would change a decision to the user**, one at a time, with your recommendation. Do the same with a reviewer's question that you can not answer from the plan or the code.
 
@@ -211,7 +211,7 @@ Run each as `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" <command>`. `--input` and `--
 | `code_context` | none: search the files as you usually do |
 | `plan_getSchema`, `plan_getTemplate` | `plan schema`, `plan template get` |
 | `plan_create` | `plan create --input -` |
-| `plan_update` | `plan update <id> --content -` |
+| `plan_update` | `plan update <id> --content - --expected-updated <updated>` |
 | `plan_validate` | `plan validate <id>` |
 | `plan_setType` | `plan set-type <id> dsgn` |
 | `story_getSchema`, `story_create` | `story schema`, `story create --input -` |
