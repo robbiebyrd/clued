@@ -172,7 +172,12 @@ with no release yet (a minor or major bumped by hand before merging) is
 released as it is; a release missing assets gets them uploaded, and a manual
 run (`workflow_dispatch`) bumps nothing (`scripts/release-plan.sh` makes
 that decision, once before the builds so they stamp the right version and
-again in the release job). The release
+again in the release job). When another merge lands before the job has pushed
+its bump, the push is rejected and the job starts over on the new main, up to
+five times in all (`scripts/release-bump.sh`): it leaves the release to the
+later merge's run when that merge starts one, and otherwise bumps, commits and
+pushes again. A push that fails for any other reason fails the job at once.
+The release
 collects the binaries the matrix built with the version stamped in
 (`/health` and the client's `User-Agent` report it; `--sums` writes their
 `SHA256SUMS`), or rebuilds them in the job when a release that finished
