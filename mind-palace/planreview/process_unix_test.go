@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,8 +15,8 @@ import (
 	"time"
 )
 
-// detach gives a process a group of its own.
-func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+// detach gives a process a session of its own, and so a process group too.
+func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // ended waits for the end of a process that is not a child of this one. Until
 // init collects it, a dead process can still be listed as a zombie.
@@ -72,22 +73,127 @@ func TestHangEndsWithItsChildProcess(t *testing.T) {
 	}
 }
 
-// A grandchild in another process group is not reached by the kill and holds
-// the pipes; the review ends all the same.
+// cleanUp ends, after the test, each child process that a fake in dir started
+// and that still runs.
+func cleanUp(t *testing.T, dir string) {
+	t.Cleanup(func() {
+		for _, c := range calls(t, dir) {
+			if c.ChildPID != 0 && syscall.Kill(c.ChildPID, 0) == nil {
+				_ = syscall.Kill(c.ChildPID, syscall.SIGKILL)
+			}
+		}
+	})
+}
+
+// A child process in a session of its own is not in the CLI's process group.
+// The timeout ends it all the same.
 func TestTimeoutWithADetachedChild(t *testing.T) {
 	dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Review: fakeAnswer{Child: true, Detached: true, Hang: true}})
+	cleanUp(t, dir)
 	in := input
 	in.Dir = t.TempDir()
 	const limit = 3 * time.Second // the fake has started by then, also with -race
 	start := time.Now()
 	r := mustRun(t, []Reviewer{codexReviewer{}}, in, Options{Timeout: limit}).Reviews[0]
 	late := time.Since(start) - limit
-	_ = syscall.Kill(childPID(t, dir), syscall.SIGKILL)
 	if r.Status != StatusTimeout || r.Model != codexDefaultModel {
 		t.Errorf("%+v", r)
 	}
 	if late > cliWaitDelay+3*time.Second {
 		t.Errorf("returned %s after the timeout", late)
+	}
+	if pid := childPID(t, dir); !ended(pid) {
+		t.Errorf("process %d still runs", pid)
+	}
+}
+
+// What ends one reviewer leaves another one alone, with its detached child.
+func TestEndOfOneReviewerLeavesTheOther(t *testing.T) {
+	dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Review: fakeAnswer{Child: true, Detached: true, Hang: true}})
+	cleanUp(t, dir)
+	review := func() (stop func(), done chan error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		done, req := make(chan error, 1), request(t)
+		go func() {
+			_, err := (codexReviewer{}).Review(ctx, req)
+			done <- err
+		}()
+		return cancel, done
+	}
+	stopOne, oneDone := review()
+	defer stopOne()
+	one := childPID(t, dir)
+	stopOther, otherDone := review()
+	defer stopOther()
+	other := 0
+	for range 500 {
+		if other = lastCall(t, dir).ChildPID; other != 0 && other != one {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if other == 0 || other == one {
+		t.Fatal("the other reviewer started no child process")
+	}
+
+	stopOne()
+	<-oneDone
+	if !ended(one) {
+		t.Errorf("process %d still runs", one)
+	}
+	select {
+	case err := <-otherDone:
+		t.Errorf("the other review ended: %v", err)
+	default:
+	}
+	if err := syscall.Kill(other, 0); err != nil {
+		t.Errorf("process %d of the other reviewer: %v", other, err)
+	}
+	if stat, err := os.ReadFile("/proc/" + strconv.Itoa(other) + "/stat"); err == nil && strings.Contains(string(stat), ") T ") {
+		t.Errorf("process %d of the other reviewer was stopped", other)
+	}
+	stopOther()
+	<-otherDone
+	if !ended(other) {
+		t.Errorf("process %d still runs", other)
+	}
+}
+
+func TestStartedBy(t *testing.T) {
+	const cli = 100
+	table := []process{
+		{pid: 1, parent: 0, group: 1},
+		{pid: 50, parent: 1, group: 50},     // mind-palace
+		{pid: 107, parent: 106, group: 106}, // below a detached child, listed before it
+		{pid: cli, parent: 50, group: cli},  // the CLI
+		{pid: 101, parent: cli, group: cli}, // its child
+		{pid: 102, parent: 1, group: cli},   // its group, without a parent
+		{pid: 103, parent: 102, group: 103}, // detached, below that one
+		{pid: 106, parent: 101, group: 106}, // detached, below its child
+		{pid: 108, parent: 1, group: 106},   // in a detached group, without a parent
+		{pid: 109, parent: 1, group: 109},   // detached, without a parent: not known as the CLI's
+		{pid: 200, parent: 50, group: 200},  // another reviewer
+		{pid: 201, parent: 200, group: 201}, // its detached child
+	}
+	got := startedBy(cli, table)
+	slices.Sort(got)
+	if want := []int{cli, 101, 102, 103, 106, 107, 108}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	// The CLI has ended and a stranger has its id.
+	if got := startedBy(cli, []process{{pid: cli, parent: 1, group: 7}, {pid: 300, parent: cli, group: 7}}); len(got) != 0 {
+		t.Errorf("got %v of a stranger", got)
+	}
+}
+
+// Both ways to list the processes find this one; ps is the way of macOS.
+func TestProcessList(t *testing.T) {
+	want := process{pid: os.Getpid(), parent: os.Getppid(), group: syscall.Getpgrp()}
+	if !slices.Contains(processes(t.Context()), want) {
+		t.Errorf("processes: no %+v", want)
+	}
+	if !slices.Contains(psProcesses(t.Context()), want) {
+		t.Errorf("ps: no %+v", want)
 	}
 }
 

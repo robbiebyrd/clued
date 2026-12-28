@@ -205,8 +205,8 @@ func findCLI(name string) (string, error) {
 
 // runCLI runs a CLI to its end, with stdin as its input and never through a
 // shell. An exit code other than 0 is no error here. When ctx is done, the
-// CLI's whole process group is ended and the error is ctx's. No error text
-// holds a path, an argument, the input or the output.
+// CLI is ended with what it started, as far as endGroup finds it, and the error
+// is ctx's. No error text holds a path, an argument, the input or the output.
 func runCLI(ctx context.Context, name, dir string, env []string, stdin string, args ...string) (cliResult, error) {
 	path, err := findCLI(name)
 	if err != nil {

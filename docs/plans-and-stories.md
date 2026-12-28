@@ -305,8 +305,19 @@ goes.
 The reviewers run at the same time, each with its own limit: 15 minutes
 for `gemini`, which can think for long on a hard prompt, and 5 minutes for the
 others, unless you set another. `plan reviewers` shows it as `timeout_seconds`. A review
-takes as long as its slowest reviewer. `codex` and
-`claude` spend from your subscription or key, the API reviewers from the key's
+takes as long as its slowest reviewer.
+
+At the limit, and when you stop the command, clued ends an installed CLI
+with the processes that the CLI started, also those in a process group or
+session of their own. Some can keep running after the review: a process that
+left the CLI's process group and whose own parent has already ended (a daemon
+does this), and one that runs as another user. On Windows any process whose
+parent has already ended stays. On a machine so busy that its processes can not
+be listed within a second, those outside the CLI's process group can stay too.
+A CLI that ends by itself can also leave a process running that it put in a
+group or session of its own; on Windows, any process.
+
+`codex` and `claude` spend from your subscription or key, the API reviewers from the key's
 account. An answer that is not in the asked format is asked for once more,
 within the same limit, and that costs tokens too.
 
