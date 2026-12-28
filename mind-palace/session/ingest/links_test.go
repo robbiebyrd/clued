@@ -7,6 +7,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 func TestLinksAreKeptOnTheSession(t *testing.T) {
@@ -88,5 +89,25 @@ func TestNoLinkComesFromAPrivateSpanOfACommand(t *testing.T) {
 				t.Errorf("links = %+v", got)
 			}
 		})
+	}
+}
+
+// No field of a link holds what masking hides in the event it came from.
+func TestLinksOfAMaskedEvent(t *testing.T) {
+	on := true
+	cfg := session.Config{RedactAtCapture: &on, RedactPatterns: []string{`project HID-\d+`, `https://\S+token=\S+`}}
+	f := newFixture(t)
+	store, err := redact.FromConfig(f.store, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Store, f.svc.Links = store, links.ScannerFor(cfg)
+	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "PostToolUse", "clued_agent": "claude-code", "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "git commit -m 'project HID-12 https://github.com/acme/hidden/pull/7?token=x " +
+			"https://linear.app/acme/issue/ENG-42/sk-abcdefghijklmnopqrstuvwxyz'"},
+		"tool_response": map[string]any{"stdout": ""}})
+	got := links.Of(sessionDoc(f.store, "s1"))
+	if len(got) != 1 || got[0].ID != "ENG-42" || got[0].URL != "https://linear.app/acme/issue/ENG-42/[REDACTED:api-key]" || got[0].Title != "" {
+		t.Errorf("links = %+v", got)
 	}
 }

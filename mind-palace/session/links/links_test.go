@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -179,6 +180,12 @@ func TestEventLeavesOutPrivateSpans(t *testing.T) {
 		"a fetch, list":                 {fetch(raw(map[string]any{"urls": []string{span, seen}})), "o/r#1/tool"},
 		"a fetch, unclosed":             {fetch(raw(map[string]any{"a": open, "url": seen})), "o/r#1/tool"},
 		"a fetch, no JSON":              {fetch(json.RawMessage(seen + " " + span)), "o/r#1/tool"},
+		"a list":                        {fetch(raw(map[string]any{"urls": []string{open, hidden + "</private> " + seen}})), "o/r#1/tool"},
+		"a list, unclosed":              {fetch(raw(map[string]any{"a": seen, "urls": []string{open, hidden}})), "o/r#1/tool"},
+		"content blocks":                {mcp("comment", raw(map[string]any{"content": []any{map[string]any{"type": "text", "text": open}, map[string]any{"type": "text", "text": hidden + "</private> " + seen}}}), none), "o/r#1/tool"},
+		"blocks of a result":            {mcp("create_pull_request", none, raw([]any{map[string]any{"type": "text", "text": open}, map[string]any{"type": "text", "text": hidden + "</private> " + seen}})), "o/r#1/tool"},
+		"a span of one field":           {fetch(raw(map[string]any{"a": "<private>", "url": seen})), "o/r#1/tool"},
+		"a command of a list":           {shell(codex.CommandString([]string{"git", "commit", "-m", open, "-m", hidden + "</private> ACME-1"}), ""), "ACME-1/command"},
 		"an MCP input":                  {mcp("addComment", object("body", span+" "+seen), none), "o/r#1/tool"},
 		"an MCP input, key":             {mcp("addComment", object("key", span+" "+seen), none), "o/r#1/tool"},
 		"an MCP ticket":                 {mcp("getIssue", object("issueKey", "<private>HID-12</private>"), none), ""},

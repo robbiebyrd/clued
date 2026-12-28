@@ -109,14 +109,21 @@ func mayHoldLogin(s string) bool {
 // MaskLogins is s with the logins of its addresses masked. The addresses with
 // the most levels of percent codes come first: masking one can then not make a
 // login of what is around it.
-func MaskLogins(s string) string {
+func MaskLogins(s string) string { return maskLogins(s, func([]edit) {}) }
+
+// maskLogins is MaskLogins, which calls each with the edits of every pass that
+// masks something, before the next one.
+func maskLogins(s string, each func([]edit)) string {
 	if !mayHoldLogin(s) {
 		return s
 	}
 	found := addresses(s)
 	for level := maxLevel; level >= 0; level-- {
-		var b strings.Builder
-		written := 0
+		var (
+			b       strings.Builder
+			edits   []edit
+			written = 0
+		)
 		for _, a := range found {
 			if a.level != level || a.from < written { // or in a login
 				continue
@@ -124,10 +131,12 @@ func MaskLogins(s string) string {
 			if at, _ := login(s, a); at >= 0 {
 				b.WriteString(s[written:a.to])
 				b.WriteString("[REDACTED:" + LoginRule + "]")
+				edits = append(edits, edit{a.to, at, "[REDACTED:" + LoginRule + "]"})
 				written = at
 			}
 		}
 		if written > 0 {
+			each(edits)
 			s = b.String() + s[written:]
 			found = addresses(s)
 		}

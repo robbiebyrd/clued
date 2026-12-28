@@ -24,19 +24,25 @@ const (
 // shell commands and MCP and fetch calls that ran, and the answer of a call
 // that created something. Files, search results and pages read are left out,
 // and so are the private spans of every text: they are removed before the text
-// is clipped or searched.
+// is clipped or searched. A link is made from the text and then from what
+// masking leaves of its place there (see masked).
 type Scanner struct {
 	// Projects are the ticket projects (ACME of ACME-123) whose keys count.
 	// Without any, every key counts that is not a known other name (UTF-8).
 	Projects []string
+	// Masks is the redactor of what is stored, nil when nothing is masked.
+	Masks *redact.Redactor
 }
 
-// ScannerFor is the scanner of a configuration, nil when it detects none.
+// ScannerFor is the scanner of a configuration, nil when it detects none. A
+// redactPatterns entry that does not compile is reported where the store is
+// opened.
 func ScannerFor(cfg session.Config) *Scanner {
 	if !cfg.CapturesLinks() {
 		return nil
 	}
-	return &Scanner{Projects: cfg.TicketProjects}
+	masks, _ := redact.AtCapture(cfg)
+	return &Scanner{Projects: cfg.TicketProjects, Masks: masks}
 }
 
 // Event returns the links the event names, each once; nil for none.
@@ -47,12 +53,12 @@ func (s *Scanner) Event(ev *agenthook.Event) []Link {
 	var found []Link
 	switch {
 	case ev.Kind == agenthook.KindPromptSubmitted:
-		text := clip(redact.StripPrivate(ev.Prompt))
-		found = append(addressesIn(text, SourcePrompt), s.tickets(withoutAddresses(text), SourcePrompt)...)
+		t := s.textOf(ev.Prompt)
+		found = append(addressesIn(t, SourcePrompt), s.tickets(t, SourcePrompt)...)
 	case ev.Kind == agenthook.KindToolPost && ev.Tool != nil:
 		found = s.tool(ev.Tool)
 	}
-	return firstOfEach(found)
+	return s.firstOfEach(found)
 }
 
 var (
@@ -69,24 +75,24 @@ var (
 func (s *Scanner) tool(t *agenthook.Tool) []Link {
 	switch t.Kind {
 	case agenthook.ToolShell:
-		command := clip(redact.StripPrivate(t.Command))
+		command := s.textOf(t.Command)
 		found := addressesIn(command, SourceCommand)
-		if aboutWork.MatchString(command) {
-			found = append(found, s.tickets(withoutAddresses(command), SourceCommand)...)
+		if aboutWork.MatchString(command.string) {
+			found = append(found, s.tickets(command, SourceCommand)...)
 		}
-		if creates.MatchString(command) {
-			found = append(found, addressesIn(clip(texts(t.Output)), SourceCommand)...)
+		if creates.MatchString(command.string) {
+			found = append(found, addressesIn(s.texts(t.Output), SourceCommand)...)
 		}
 		return found
 	case agenthook.ToolFetch:
-		return addressesIn(clip(texts(t.Input)), SourceTool)
+		return addressesIn(s.texts(t.Input), SourceTool)
 	case agenthook.ToolMCP:
-		found := addressesIn(clip(texts(t.Input)), SourceTool)
+		found := addressesIn(s.texts(t.Input), SourceTool)
 		var args map[string]any
 		if json.Unmarshal(t.Input, &args) == nil {
 			for name, v := range args {
 				if text, ok := v.(string); ok && ticketArg.MatchString(name) {
-					if key := redact.StripPrivate(text); ticketKey.MatchString(key) {
+					if key := s.textOf(text); ticketKey.MatchString(key.string) {
 						found = append(found, s.tickets(key, SourceTool)...)
 					}
 				}
@@ -97,10 +103,10 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 			name = t.MCP.Tool
 		}
 		if createTool.MatchString(name) {
-			output := clip(texts(t.Output))
+			output := s.texts(t.Output)
 			found = append(found, addressesIn(output, SourceTool)...)
-			for _, m := range createdKey.FindAllStringSubmatch(output, maxFound) {
-				found = append(found, s.tickets(m[1], SourceTool)...)
+			for _, m := range createdKey.FindAllStringSubmatchIndex(output.string, maxFound) {
+				found = append(found, s.ticketsIn(output, m[2], m[3], SourceTool)...)
 			}
 		}
 		return found
@@ -108,28 +114,29 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 	return nil
 }
 
-// texts is a JSON value as text to look for addresses in: the strings of it,
+// texts is a JSON value as a text to look for addresses in: the strings of it,
 // decoded and without their private spans, each on a line, a ticket's key with
-// its name. As in masking, a span ends with its string. A value that is no JSON
-// is one text.
-func texts(raw json.RawMessage) string {
+// its name. A span runs on through a list as in masking (redact.Place). A value
+// that is no JSON is one text.
+func (s *Scanner) texts(raw json.RawMessage) *text {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
-		return redact.StripPrivate(string(raw))
+		return s.textOf(string(raw))
 	}
-	var b strings.Builder
-	var walk func(v any)
-	walk = func(v any) {
+	b := textBuilder{masks: s.Masks}
+	var walk func(v any, at redact.Place)
+	walk = func(v any, at redact.Place) {
 		if b.Len() > maxScan {
 			return
 		}
 		switch v := v.(type) {
 		case string:
-			b.WriteString(redact.StripPrivate(v))
+			b.add(at.Text(v))
 			b.WriteByte('\n')
 		case []any:
+			items := at.Items()
 			for _, e := range v {
-				walk(e)
+				walk(e, items)
 			}
 		case map[string]any:
 			names := make([]string, 0, len(v))
@@ -139,15 +146,17 @@ func texts(raw json.RawMessage) string {
 			slices.Sort(names)
 			for _, name := range names {
 				if s, ok := v[name].(string); ok && (name == "key" || name == "identifier") {
-					b.WriteString(`"` + name + `":"` + redact.StripPrivate(s) + `"` + "\n")
+					b.WriteString(`"` + name + `":"`)
+					b.add(at.Field(name).Text(s))
+					b.WriteString(`"` + "\n")
 					continue
 				}
-				walk(v[name])
+				walk(v[name], at.Field(name))
 			}
 		}
 	}
-	walk(v)
-	return b.String()
+	walk(v, redact.Place{})
+	return b.text()
 }
 
 func clip(text string) string { return text[:min(len(text), maxScan)] }
@@ -155,10 +164,18 @@ func clip(text string) string { return text[:min(len(text), maxScan)] }
 var anyAddress = regexp.MustCompile("https?://[^\\s<>\"'`\\\\|]+")
 
 // addressesIn are the recognised addresses of the text.
-func addressesIn(text, source string) []Link {
+func addressesIn(t *text, source string) []Link {
 	var out []Link
-	for _, s := range anyAddress.FindAllString(text, -1) {
-		if l, ok := FromURL(strings.TrimRight(s, ".,;:!?)]}*_")); ok {
+	for _, at := range anyAddress.FindAllStringIndex(t.string, -1) {
+		address := strings.TrimRight(t.string[at[0]:at[1]], ".,;:!?)]}*_")
+		if _, ok := FromURL(address); !ok {
+			continue
+		}
+		l, ok := masked(address, t.hidden(at[0], at[0]+len(address)), FromURL)
+		if !ok {
+			continue
+		}
+		if l, ok = maskedAlone(l, t.masks, FromURL); ok {
 			l.Source = source
 			out = append(out, l)
 		}
@@ -166,7 +183,10 @@ func addressesIn(text, source string) []Link {
 	return out
 }
 
-func withoutAddresses(text string) string { return anyAddress.ReplaceAllString(text, " ") }
+// withoutAddresses is the text with spaces in the place of its addresses.
+func withoutAddresses(text string) string {
+	return anyAddress.ReplaceAllStringFunc(text, func(s string) string { return strings.Repeat(" ", len(s)) })
+}
 
 // notProjects are the names before a dash and a number that are no ticket
 // project: standards, encodings, models and the parts of a text.
@@ -184,19 +204,36 @@ func init() {
 
 var ticketLike = regexp.MustCompile(`[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,6}`)
 
-// tickets are the ticket keys that stand on their own in the text.
-func (s *Scanner) tickets(text, source string) []Link {
+// tickets are the ticket keys that stand on their own in the text, outside its
+// addresses.
+func (s *Scanner) tickets(t *text, source string) []Link {
+	return s.ticketsOf(t, withoutAddresses(t.string), 0, source)
+}
+
+// ticketsIn are the ticket keys of t[from:to], read for itself.
+func (s *Scanner) ticketsIn(t *text, from, to int, source string) []Link {
+	return s.ticketsOf(t, t.string[from:to], from, source)
+}
+
+// ticketsOf are the ticket keys of searched, which is what is read of t from
+// the place from on. One that masking hides, also in part, is left out.
+func (s *Scanner) ticketsOf(t *text, searched string, from int, source string) []Link {
 	var out []Link
-	for _, at := range ticketLike.FindAllStringIndex(text, -1) {
-		if at[0] > 0 && wordOrJoin(text[at[0]-1]) || at[1] < len(text) && goesOn(text[at[1]:]) {
+	for _, at := range ticketLike.FindAllStringIndex(searched, -1) {
+		if at[0] > 0 && wordOrJoin(searched[at[0]-1]) || at[1] < len(searched) && goesOn(searched[at[1]:]) {
 			continue
 		}
-		key := text[at[0]:at[1]]
+		key := searched[at[0]:at[1]]
 		project, _, _ := strings.Cut(key, "-")
 		if len(s.Projects) > 0 && !slices.Contains(s.Projects, project) || len(s.Projects) == 0 && notProjects[project] {
 			continue
 		}
-		out = append(out, Link{Kind: KindTicket, ID: key, Source: source})
+		if len(t.hidden(from+at[0], from+at[1])) > 0 {
+			continue
+		}
+		if l, ok := maskedAlone(Link{Kind: KindTicket, ID: key, Source: source}, t.masks, FromURL); ok {
+			out = append(out, l)
+		}
 	}
 	return out
 }
@@ -215,13 +252,19 @@ func goesOn(rest string) bool {
 }
 
 // firstOfEach leaves out repeats, an address standing before a bare key of the
-// same ticket, and ends the list at maxFound.
-func firstOfEach(found []Link) []Link {
+// same ticket, and ends the list at maxFound. With masking, a link gets from its
+// repeats what is hidden where it was named first.
+func (s *Scanner) firstOfEach(found []Link) []Link {
 	var out []Link
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, l := range found {
-		if key := l.Key(); !seen[key] && len(out) < maxFound {
-			seen[key] = true
+		key := l.Key()
+		if at, ok := seen[key]; ok {
+			if s.Masks != nil {
+				out[at] = Over(l, out[at])
+			}
+		} else if len(out) < maxFound {
+			seen[key] = len(out)
 			out = append(out, l)
 		}
 	}

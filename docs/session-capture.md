@@ -118,6 +118,15 @@ Confluence, Google Docs, Notion and Figma, and bare ticket keys such as
 `ACME-123`. Files and pages that are only read are left out, and so is what
 stands in a [private span](#private-spans) of a prompt, a command or a call.
 
+With `redactAtCapture`, a link holds nothing that masking hides in the text it
+was found in. A hidden part of its address is a mark there and the title made
+from it is left out; behind a hidden host only the ticket's key or
+`owner/repo#7` stays. When its name itself is hidden, the link is not stored.
+Links stored by older versions stay as they are. In remote mode, a server that
+masks treats the links it receives in the same way, but does not see the text
+around them: switch masking on in your own config too when a pattern needs that
+text, such as `project HID-\d+`.
+
 `/clued-link` asks you for what is missing or wrong. You can also do it from
 a shell:
 
@@ -401,7 +410,7 @@ text, as Codex does, a removed closing tag also ends the span for the lines
 added after it.
 
 [Links](#linked-artifacts) are detected in the text without its private spans,
-also with `redactAtCapture` off.
+also where a span runs on as above, and also with `redactAtCapture` off.
 
 ## Running the daemon by hand
 

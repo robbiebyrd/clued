@@ -63,40 +63,84 @@ func (p place) field(key string) place {
 // one mark for a span and those inside it, and notes what it leaves open. A
 // string wholly inside a span becomes one mark, so a list keeps its length.
 func (p place) maskPrivate(s string) string {
-	if p.open == nil {
-		s, _ = replacePrivate(s, privateMark, 0)
+	if p.public(s) {
 		return s
 	}
-	if p.role == line {
-		return p.open.maskLine(s)
-	}
-	s, p.open.after = replacePrivate(s, privateMark, p.open.after)
-	return s
+	return strings.Join(p.keep(s), privateMark)
 }
 
-// maskLine is maskPrivate for a line of a patch. What says whether the line is
+// public reports a string at p that no private span touches, as almost all.
+func (p place) public(s string) bool {
+	return (p.open == nil || *p.open == spans{}) && !strings.Contains(s, openPrivate)
+}
+
+// keep is what is around the private spans of s, a string at p (keepPublic),
+// and notes what s leaves open.
+func (p place) keep(s string) (kept []string) {
+	switch {
+	case p.open == nil:
+		kept, _ = keepPublic(s, 0)
+	case p.role == line:
+		return p.open.keepLine(s)
+	default:
+		kept, p.open.after = keepPublic(s, p.open.after)
+	}
+	return kept
+}
+
+// keepLine is keep for a line of a patch. What says whether the line is
 // added, removed or neither stays, so that the patch still counts and shows as
 // one. The removed lines and the added ones are each read with the lines
 // around them, as the file was and as it is: were they read as one text, the
 // closing tag of a removed line would end the span of the line added for it.
-func (o *spans) maskLine(s string) string {
-	if *o == (spans{}) && !strings.Contains(s, openPrivate) {
-		return s
-	}
+func (o *spans) keepLine(s string) (kept []string) {
 	mark := ""
 	if s != "" && strings.IndexByte(` +-\`, s[0]) >= 0 {
 		mark, s = s[:1], s[1:]
 	}
-	masked := s
 	switch mark {
 	case "-":
-		masked, o.before = replacePrivate(s, privateMark, o.before)
+		kept, o.before = keepPublic(s, o.before)
 	case "+":
-		masked, o.after = replacePrivate(s, privateMark, o.after)
+		kept, o.after = keepPublic(s, o.after)
 	default: // in both texts, and private when it is in either
-		masked, _ = replacePrivate(s, privateMark, max(o.before, o.after))
-		_, o.before = replacePrivate(s, "", o.before)
-		_, o.after = replacePrivate(s, "", o.after)
+		kept, _ = keepPublic(s, max(o.before, o.after))
+		_, o.before = keepPublic(s, o.before)
+		_, o.after = keepPublic(s, o.after)
 	}
-	return mark + masked
+	kept[0] = mark + kept[0]
+	return kept
+}
+
+// Place is where a value stands in a record, for a reader that walks one as
+// Value does and wants to know what is private in it: Items and Field are the
+// places of what is in the value. The zero Place is that of a record, or of a
+// string alone. The strings of a list are read in its order, each once.
+type Place struct{ at place }
+
+// Items is the place of each item of a list at p.
+func (p Place) Items() Place { return Place{p.at.items()} }
+
+// Field is the place of the value under key in an object at p.
+func (p Place) Field(key string) Place { return Place{p.at.field(key)} }
+
+// Text is the string s at p.
+func (p Place) Text(s string) Text {
+	if p.at.public(s) {
+		return Text{Public: s}
+	}
+	kept := p.at.keep(s)
+	t := Text{Public: strings.Join(kept, "")}
+	at := 0
+	for _, part := range kept[:len(kept)-1] {
+		at += len(part)
+		t.spans = append(t.spans, edit{at, at, privateMark})
+	}
+	return t
+}
+
+// Text is a string of a record without its private spans, tags included.
+type Text struct {
+	Public string
+	spans  []edit // the marks of the spans in it
 }

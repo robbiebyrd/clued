@@ -117,3 +117,55 @@ func TestWorkLinks(t *testing.T) {
 		t.Errorf("after a removal = %s", got)
 	}
 }
+
+// A link of the user's own is made from what masking leaves of its address.
+func TestLinksThatAreMasked(t *testing.T) {
+	on := true
+	cfg := session.Config{RedactAtCapture: &on, RedactPatterns: []string{"secret-plan", `HID-\d+`, `wiki\.acme\.com`}}
+	inner := memsession.New()
+	st, err := redact.FromConfig(inner, cfg)
+	must(t, err)
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account}))
+	svc := &query.Service{Store: st, AccountID: account}
+	const address = "https://linear.app/acme/issue/ENG-42/secret-plan"
+	got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: address}}})
+	if err != nil || len(got.Links) != 1 || got.Links[0].URL != "https://linear.app/acme/issue/ENG-42/[REDACTED:pattern-1]" || got.Links[0].Title != "" {
+		t.Fatalf("links = %+v, %v", got, err)
+	}
+	const other = "https://runbooks.acme.com/secret-plan?a=b"
+	got, err = svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Remove: []string{address}, Add: []query.LinkRef{{Ref: other, Title: "The secret-plan"}}})
+	if err != nil || len(got.Links) != 1 || got.Links[0].URL != "https://runbooks.acme.com/[REDACTED:pattern-1]?a=b" || got.Links[0].Title != "The [REDACTED:pattern-1]" {
+		t.Fatalf("links = %+v, %v", got, err)
+	}
+	d, err := inner.GetSession(ctx, account, "s1")
+	must(t, err)
+	if d.Map(session.UserLinksField)[got.Links[0].Key()] == nil {
+		t.Errorf("the key is not that of the masked link: %v", d)
+	}
+	if got, err = svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Remove: []string{other}}); err != nil || len(got.Links) != 0 {
+		t.Errorf("after the removal: %+v, %v", got, err)
+	}
+	for _, ref := range []string{"HID-12", "hid-12", "https://jira.acme.com/browse/HID-12", "https://wiki.acme.com/x"} {
+		if got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: ref}}}); err == nil {
+			t.Errorf("%s is added: %+v", ref, got)
+		}
+	}
+}
+
+// opaque is a store whose masking is not known, as a server can have for each
+// account.
+type opaque struct{ session.Store }
+
+func TestLinksOfAStoreWithItsOwnMasking(t *testing.T) {
+	masks, _ := redact.New([]string{"secret-plan", `HID-\d+`})
+	st := opaque{redact.Wrap(memsession.New(), masks, nil, redact.Links(links.MaskStored))}
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account}))
+	svc := &query.Service{Store: st, AccountID: account}
+	if _, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: "HID-12"}}}); err == nil {
+		t.Error("a link that the store dropped is no error")
+	}
+	got, err := svc.Links(ctx, query.SessionLinksArgs{SessionID: "s1", Add: []query.LinkRef{{Ref: "https://www.figma.com/design/AbC/secret-plan"}}})
+	if err != nil || len(got.Links) != 1 || got.Links[0].Title != "" {
+		t.Errorf("links = %+v, %v", got, err)
+	}
+}

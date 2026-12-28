@@ -106,7 +106,7 @@ func Fields(found []Link, at time.Time) session.Doc {
 		if l.Source == SourceUser {
 			field, doc[attrState] = session.UserLinksField, stateLinked
 		}
-		for k, v := range map[string]string{"provider": l.Provider, "id": l.ID, "url": l.URL, "title": l.Title} {
+		for k, v := range l.texts() {
 			if v != "" {
 				doc[k] = v
 			}
@@ -120,6 +120,11 @@ func Fields(found []Link, at time.Time) session.Doc {
 		return nil
 	}
 	return out
+}
+
+// texts are the attributes that say what the link is, "" for one it lacks.
+func (l Link) texts() map[string]string {
+	return map[string]string{"provider": l.Provider, "id": l.ID, "url": l.URL, "title": l.Title}
 }
 
 // Removal are the session fields that take the link off the session, for
@@ -178,7 +183,8 @@ func Of(stored session.Doc) []Link {
 	byKey := map[string]Link{}
 	lastSeen := timeOf(stored["last_seen"])
 	if branch, _ := stored.String("git_branch"); branch != "" {
-		for _, l := range (&Scanner{}).tickets(branch, SourceBranch) {
+		scan := &Scanner{}
+		for _, l := range scan.tickets(scan.textOf(branch), SourceBranch) {
 			l.SeenAt = lastSeen
 			byKey[l.Key()] = l
 		}
@@ -222,6 +228,18 @@ func Removed(stored session.Doc) []string {
 		}
 	}
 	return out
+}
+
+// AddedAt reports whether a stored session has a link that the user added at
+// the time at.
+func AddedAt(stored session.Doc, at time.Time) bool {
+	users, _ := asDoc(stored[session.UserLinksField])
+	for _, v := range users {
+		if l, state, ok := read(v); ok && state != stateRemoved && l.SeenAt.Equal(at.Truncate(time.Second)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Compare orders links: the user's first, then the ones named last.

@@ -2165,8 +2165,10 @@ replay of the write-ahead log) the detection reads:
 | A fetch or MCP call that ran | Addresses in its input, and a ticket key in an argument named for an issue or ticket; from the output only what a creating tool made |
 
 Every one of these texts is read without its `<private>…</private>` spans,
-also with `redactAtCapture` off. A text is one string of the event, and a span
-that is not closed runs to the end of its string.
+also with `redactAtCapture` off. A text is one string of the event. A span that
+is not closed runs to the end of its string, and on through the later strings
+of a list and the `text` of the later content blocks, as in masking
+(`redactAtCapture`, section 11).
 
 Files, search results and the pages read are not looked at. Known are the
 addresses of Jira, Linear, GitHub, GitLab, Bitbucket, Confluence, Google
@@ -2175,10 +2177,36 @@ unless its project is a known other name (`UTF-8`, `SHA-256`), or, with
 `ticketProjects` set, only when its project is listed. At most 20 links are
 taken from one event and 64 KiB of a text is read.
 
+With `redactAtCapture`, a link is found first and then made again from what
+masking leaves of the place it was read from, with the whole string as the
+text of the rules, so a rule that needs the words around a match counts:
+
+| Masking hides | The link |
+|---|---|
+| Nothing of its place, or only the login, the query or another part that a link leaves out | As without masking |
+| Another part of its address | The `url` has the mark (`https://linear.app/acme/issue/ENG-42/[REDACTED:api-key]`); no `title` when any of it is hidden |
+| The host or the scheme of its address | No `url` and no `provider`, only its `id`; none when it has no `id` or is recognised by its host alone |
+| Any part of its ticket key, of its `id` or of what identifies it in its address (a page's number, a document's id) | None |
+
+A rule that matches a field alone, though not in the text, counts too: such a
+`title` or `provider` is left out, and a link with such an `id` is not stored.
+The key is the hash of the masked fields, so a hidden name can not be found from
+it by hashing guesses; the key of a link with nothing hidden is the same with
+and without masking. A link that the user adds is made from its masked address
+in the same way, but keeps the marks in a title the user gave; one whose name is
+hidden is an error. Links stored before this rule keep their key and fields.
+
+A server with `redactAtCapture` does the same with the fields of a link that a
+client sends or that is added through its `/mcp`: it makes the title and the key
+from the masked fields, whatever the client sent, and does not store a link
+whose name is hidden. The text the link was found in is not sent with it, so a
+rule that needs the words around a match can hide a link only where it is
+detected: set `redactAtCapture` and `redactPatterns` on the client for those.
+
 Links are content: metadata-only capture (`captureContent: false`) stores
-none, `redactAtCapture` masks them and `captureLinks: false` turns the
-detection off. A server from before them answers `POST /sessions/{id}/meta`
-with 400, and the client then stores the event without its links.
+none and `captureLinks: false` turns the detection off. A server from before
+them answers `POST /sessions/{id}/meta` with 400, and the client then stores the
+event without its links.
 
 `find_sessions`, `get_session_context` and `get_full_session` return `links`
 as one merged list, `session_links` and `session links` read and change it,
