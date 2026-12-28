@@ -3,11 +3,12 @@ id: 0335-rkd
 title: The Antigravity CLI as a reviewer, if it runs without a terminal
 purpose: Personal Google accounts can use their own login.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-27T20:20:42.875Z"
-updated: "2026-12-27T20:20:42.875Z"
+updated: "2026-12-28T14:29:53.279Z"
+started: "2026-12-28T14:29:53.279Z"
 tags:
   - plans
   - review
@@ -64,3 +65,7 @@ With tests as for the other CLIs.
 - `mind-palace/planreview/antigravity_test.go`
 
 ## Work Log
+
+### 2026-12-27T21:02:07.802Z - Blocked: the try-out (0327) ran on a machine without Antigravity, so step 1, the decision from the try-out, can not be made. It needs a machine with agy installed and signed in; the questions to answer are at the end of mind-palace/planreview/testdata/README.md.
+
+### 2026-12-28T14:29:47.065Z - Unblocked on 2026-12-28: agy 1.6.4 is installed on the dev machine. The try-out and the decision of step 1 start on branch feat/0335-antigravity-reviewer, stacked on feat/0069-plan-review.

@@ -2,10 +2,10 @@
 id: 0043-r7l
 title: brainstorming skill with plan review by other models
 type: dsgn
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-27T19:43:12.940Z"
-updated: "2026-12-27T20:22:07.691Z"
+updated: "2026-12-28T14:45:42.148Z"
 tags:
   - skills
   - plans
@@ -39,10 +39,10 @@ links:
 - **Designs** are plans of type `dsgn`. The input schema (`plan_getSchema`) requires decisions, components, testing and scope; a `drft` plan needs only a goal and a problem. `plan_create`, `plan_update`, `plan_setType` and `plan_addPlanLink` are in the core tool tier the plugin serves.
 - **Context already gathered:** the prime report at session start (branch, pull request, stories, plans, last session, memory), `render_context` (`work`, `git-brief`), `search_memory`, `search_transcripts`, `plan_list`, `story_list`, and in remote mode `code_search` and `code_context`. Tickets, pull requests and documents linked to a session (0066-rn3) are read with `session_links`.
 - **Running a model:** `session/digest.Engine` has one implementation in this module, `ClaudeEngine`, which pipes a prompt to `claude -p` with `CLUED_NO_CAPTURE=1` so that the run is not captured. No code here calls the OpenAI, Gemini or Anthropic API; clued-cloud has an Anthropic engine of its own.
-- **Masking:** `session/redact` masks credentials and `<private>` spans, plus the user's `redactPatterns`.
+- **Masking:** `session/redact` masks credentials and private spans (the text between a pair of `private` tags), plus the user's `redactPatterns`.
 - **MCP tool budget:** the tools take 57,028 of the 57,500 bytes `TestCodexPluginToolBudget` allows, so 472 are left.
 
-What the reviewers offer, read from their documentation (Claude Code also from `claude --help`, 2.1.358) on 2026-12-27 and not yet tried:
+What the reviewers offer, read from their documentation on 2026-12-27. Codex (0.179.0) and Claude Code (2.1.358) were then tried without a terminal, and what they really do is recorded in `mind-palace/planreview/testdata/README.md`. Gemini CLI and Antigravity were not installed where the try-out ran:
 
 | Reviewer | Non-interactive run | Structured answer | Sign-in |
 |---|---|---|---|
@@ -63,7 +63,13 @@ What the reviewers offer, read from their documentation (Claude Code also from `
 - **The user can stop the interview at any time.** — "Enough" writes the design with the remaining topics as stated assumptions and open questions. The plan stays `drft` if a required part is missing.
 - **A `drft` plan is created as soon as goal and problem are agreed, and updated after each settled decision.** — A long interview survives compaction, a crash or a break: a later session finds the draft with `plan_list` and continues it. When complete it becomes `dsgn` with `plan_setType`, and keeps its id.
 - **The review is a CLI command, `mind-palace plan review`, not an MCP tool.** — 472 bytes of tool budget are left, a review can take minutes, and Codex and Claude Code can both run a command. Keys and masking also need code, not skill text.
-- **Reviewers are adapters behind one interface, and installed CLIs are listed before API keys.** — A signed-in CLI needs no key, and Codex can read the repository read-only to check a claim against the code. An API reviewer sees only the text it is sent.
+- **Reviewers are adapters behind one interface, and installed CLIs are listed before API keys.** — A signed-in CLI needs no key. An API reviewer sees only the text it is sent.
+- **A CLI reviewer gets the text alone by default, and the repository only by a separate yes.** — It starts in a new empty folder, so it sees what an API reviewer sees. Reading the repository to check a claim against the code is the user's choice for one run, `--repository`, which the skill asks for apart from the send. Decided on 2026-12-28: both reviewers of this design called the repository as the default a blocker, because a reviewer in the repository opens the unmasked plan file and files that git ignores.
+- **A send is bound to the dry run the user saw.** — The dry run prints a digest of the masked text. The send takes it with `--expect` and sends nothing when the text no longer matches. Decided on 2026-12-28.
+- **An update names the `updated` it read.** — `plan_update` and `plan update` take the `updated` the caller read and refuse the write when the plan changed since, so that two sessions on one machine can not overwrite each other. Decided on 2026-12-28.
+- **A login that is an environment variable reaches its own CLI.** — A CLI reviewer without a stored login keeps its own login variables, and the cloud credentials when Bedrock or Vertex is switched on. Every other variable that looks like a secret is still removed. Decided on 2026-12-28.
+- **Codex reads without the check only by an explicit choice for one run.** — Where its confinement can not be shown, Codex is not started. `--unconfined` starts it all the same, with a warning in the result; no setting can turn that on. Decided on 2026-12-28.
+- **The Gemini CLI is not a reviewer.** — Antigravity serves a personal Google account's login and the Gemini API serves a key. Decided on 2026-12-28.
 - **Claude is a full reviewer, through the Claude Code CLI and through the Anthropic API, and the skill works the same whichever agent runs it.** — A user who starts in Codex or another agent gets Claude's view as easily as a Claude Code user gets OpenAI's or Google's.
 - **The skill recommends a reviewer from another company than the model that wrote the design.** — In Codex it preselects Claude, in Claude Code Codex or OpenAI, when ready. The same company's models stay on the list, marked as such: a fresh reader still helps, but shares more blind spots.
 - **The user picks the reviewers each time and sees what will be sent, unless their request already named them.** — The plan leaves the machine for another company. A saved default is preselected, never silently used.
@@ -80,6 +86,9 @@ What the reviewers offer, read from their documentation (Claude Code also from `
 - **Run the reviews on the clued server** — The server is a bare transport and holds no plan rules; it would also have to hold users' provider keys. Clued Cloud can add this later.
 - **Let the reviewers debate and merge their answers automatically** — It multiplies cost and hides disagreement, which is the useful part. The user sees where reviewers differ.
 - **Gemini CLI as the only Google CLI** — Personal accounts lost it on 2026-06-18, so it covers only paid keys and enterprise licences.
+- **The repository as the default for a CLI reviewer** — The first decision of this design. Masking then covered the prompt only: the reviewer could open the plan file unmasked and files that git ignores, such as a `.env`.
+- **Passing a CLI reviewer only a list of known variables** — Stricter than removing what looks like a secret, but it breaks a CLI that needs an unlisted variable, such as a company's certificate path, without saying why.
+- **Only environment variables for API keys** — The plugin's config file already holds the server token with mode `0600`, and a stored key spares the user from exporting it in every shell.
 
 ## Design
 
@@ -91,9 +100,9 @@ Front matter: `name`, `description`, `argument-hint: "[the idea, or the id of a 
 2. **Confirm.** Show the goal as understood, what is known with its source, and any existing plan that overlaps. Offer to continue an overlapping draft instead of starting another.
 3. **Size.** If the idea is really several projects, propose a split and design the first. If it is one small change, offer a story instead.
 4. **Interview.** Ask the open topic that most other answers depend on. After each answer update the checklist, look up what the answer makes checkable, and say in one line what is still open. For each real choice, offer two or three approaches with a recommendation.
-5. **Draft.** Create the `drft` plan once goal and problem are agreed; `plan_update` after each settled decision.
+5. **Draft.** Create the `drft` plan once goal and problem are agreed; `plan_update` after each settled decision. The draft holds the state of the interview: an assumption is a decision whose reason starts with "Assumed:", and each topic that is still open is a `- [ ]` item under Open Questions, removed once it is settled. A later session rebuilds the checklist from the two.
 6. **Read back.** Show the design in short sections and ask for corrections.
-7. **Finish.** `plan_validate`, then `plan_setType` to `dsgn`. Give the id and path.
+7. **Finish.** Check that every required part is there, then `plan_validate` and `plan_setType` to `dsgn`. Give the id and path. The skill checks the parts itself: the schema's requirements for a `dsgn` plan apply in `plan_create` only, and neither `plan_validate` nor `plan_setType` notices a missing section.
 8. **Offer a review** (below), then offer to write the implementation plan, linked to the design as its parent. The skill never starts implementing.
 
 ### Readiness checklist
@@ -115,31 +124,30 @@ An assumption is written as one in the plan. The skill asks for confirmation onl
 ### Command: mind-palace plan review
 
 ```
-mind-palace plan review <id> --reviewer claude --reviewer openai[:model] [--focus "…"] [--timeout 5m] [--dry-run]
+mind-palace plan review <id> --reviewer claude --reviewer openai[:model] [--focus "…"] [--timeout 5m] [--dry-run] [--expect <digest>] [--repository] [--unconfined]
 mind-palace plan reviewers
 mind-palace plan review-key set|remove openai|gemini|anthropic
 ```
 
-The reviewers are `codex`, `claude`, `gemini-cli`, `antigravity`, `openai`, `gemini` and `anthropic`. `reviewers` lists each one with its company and as ready, not installed or no key, without contacting anyone. `--dry-run` prints the exact masked prompt and its size. A run reads the plan through the plan service, masks it once, starts all reviewers together and prints one envelope:
+The reviewers are `codex`, `claude`, `antigravity`, `openai`, `gemini` and `anthropic`. `reviewers` lists each one with its company, its time limit and as ready, not installed, no key, no login or not confined, without contacting a model; for Codex it runs the try of its confinement. `--dry-run` prints the exact masked prompt, its size and its digest; `--expect <digest>` on the send refuses a text that is no longer that one. `--repository` lets the CLI reviewers of this run read the repository; without it each starts in an empty folder. `--unconfined` starts Codex also where its confinement can not be shown. A run reads the plan through the plan service, masks it once, starts all reviewers together and prints one envelope:
 
 ```json
 {"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339>", "masked": ["<rule>"],
- "reviews": [{"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 0, "usage": {"input_tokens": 0, "output_tokens": 0},
+ "reviews": [{"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 0, "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 0}, "cost_usd": 0.0,
    "verdict": "ready|needs_changes|rethink", "summary": "…",
    "findings": [{"severity": "blocker|major|minor", "section": "…", "title": "…", "problem": "…", "evidence": "…", "suggestion": "…"}],
    "questions": ["…"]}]}}
 ```
 
-The findings schema marks every field required and allows no others, which OpenAI's strict mode needs; an unknown value is an empty string.
+The findings schema marks every field required and allows no others, which OpenAI's strict mode needs; an unknown value is an empty string. It has no `$schema` line, which Claude Code refuses. A review that did not succeed has its `status` and a `reason` in place of the verdict. The cache counters are there when the provider reports them, and `cost_usd` when clued's price table knows the model. A reviewer that is not ready (not installed, not signed in, no key) is not contacted: its entry is `failed`, with the reason and the command that fixes it.
 
 ### Package planreview/
 
-`Reviewer{Name() string; Check(ctx) Status; Review(ctx, Request) (Review, error)}` with one file per adapter, the embedded prompt and schema, and `Run`, which fans out and collects. `cli/` only translates. That only plans can be reviewed is a flag in `kind/`.
+`Reviewer{Name() string; Company() string; Check(ctx) Availability; Review(ctx, Request) (Answer, error)}` with one file per adapter, the embedded prompt and schema, and `Run`, which fans out and collects. `cli/` only translates. That only plans can be reviewed is a flag in `kind/`. Of the plans only a design can: the command refuses every type but `dsgn` and `drft` before anything is masked or sent.
 
-- **codex:** `codex exec - --sandbox read-only --ephemeral --ignore-user-config --output-schema <file> -o <file>`, in the repository. `--ephemeral` matters: otherwise the daemon would record the review from Codex's session files.
-- **gemini-cli:** `gemini -p … --output-format json --approval-mode plan`; the answer is read from `response` and checked against the schema.
+- **codex:** `codex exec - --ephemeral --ignore-user-config --disable hooks --disable apps --disable plugins --disable remote_plugin -c approval_policy="never" -c shell_environment_policy.inherit="core" -c default_permissions="clued-review" -c permissions.clued-review.filesystem={…} -c permissions.clued-review.network={enabled=false} --skip-git-repo-check --model <model> --json --output-schema <file> -o <file>`, in the repository. `--ephemeral` matters: otherwise the daemon would record the review from Codex's session files. `--ignore-user-config` keeps the user's MCP servers and hooks out and still uses the login. Without the `--disable` flags a run fetched the account's apps and updated an installed plugin. Codex's read-only sandbox stops writes and the network, not reads, and `--sandbox` wins over a permission profile, so the flag is not passed. The profile `clued-review` lets Codex's commands read the system folders, the repository and Codex's own program, write nothing and reach no network: a file beside the working folder and one in the home folder were not visible to a real run of Codex 0.179.0 on Linux. The command tries the profile with `codex sandbox` before each review, without a model, and does not start Codex when a file beside a temporary folder can be read; an older Codex that ignores the profile would read every file. Codex as it installs itself and as npm installs it were tried on Linux; macOS and Windows were not. The commands it runs get only the core variables of the environment (`HOME`, `PATH` and the like). `CODEX_API_KEY` is passed on only when Codex has no login.
 - **antigravity:** `agy -p … --sandbox --json-schema <file> --output-format json`. It ships only if the spike shows that it runs without a terminal.
-- **claude:** `claude -p --restricted --tools "Read,Grep,Glob" --strict-mcp-config --no-session-persistence --output-format json --json-schema <schema>`, in the repository: it can read the code, but not run commands or load the user's settings and MCP servers. `--bare` is not used, because it ignores the user's login. With `ANTHROPIC_API_KEY` set, Claude Code may bill that key instead of the login, so the command removes the variable for this reviewer when a login exists.
+- **claude:** `claude -p --restricted --tools "Read,Grep,Glob" --strict-mcp-config --no-session-persistence --output-format json --json-schema <schema> --model <model>`, in an empty folder, or in the repository when the user allowed that for the run: it can read the files of the folder it starts in and none outside it, and it can not run commands or load the user's settings, plugins and MCP servers. `--bare` is not used, because it ignores the user's login. With `ANTHROPIC_API_KEY` set, Claude Code uses that key instead of the login, so the command removes the variable for this reviewer when a login exists. Without `--model` the account's default model runs, which can be its most expensive one.
 - **openai:** the Responses API with `store: false`.
 - **gemini:** the Interactions API with a response schema.
 - **anthropic:** the Messages API with `output_config.format`. `stop_reason` is checked before the answer is parsed, since a refusal or the token limit can end it early.
@@ -148,8 +156,8 @@ Every CLI runs with `CLUED_NO_CAPTURE=1`. Prompts go through stdin where the CLI
 
 ### Review step in the skill
 
-1. Run `plan reviewers` and offer the ready ones, several at once if wanted, plus "no review". Recommend one from another company than the agent's own model. Name the company that gets the text. Before the first use of the Gemini API, say that Google may use text sent on its unpaid tier to improve its products and have people read it, and that its terms advise against sending confidential text there.
-2. Run the review. Tell the user it can take a few minutes.
+1. Run `plan reviewers` and offer the ready ones after every finished design, several at once if wanted, plus "no review". When a CLI reviewer is chosen, ask apart from the send whether it may read the repository, and say what that opens to it; the default is no. Recommend one from another company than the agent's own model. Name the company that gets the text. Before the first use of the Gemini API, say that Google may use text sent on its unpaid tier to improve its products and have people read it, and that its terms advise against sending confidential text there.
+2. Show the dry run, and after the user's yes run the review with the dry run's digest in `--expect`. Tell the user it can take a few minutes.
 3. Merge findings that say the same thing and note which reviewers raised them. Check each against the plan and the code, and mark it valid, wrong or a matter of choice.
 4. Fix clear mistakes. Bring findings that change a decision to the user one at a time, with a recommendation.
 5. Save with `plan_update` and summarise what changed, what was turned down and why. Offer a second round when the plan changed, with the same reviewers or with one not used yet (for example Codex first, then Claude). Stop offering after two rounds.
@@ -159,20 +167,20 @@ Every CLI runs with `CLUED_NO_CAPTURE=1`. Prompts go through stdin where the CLI
 1. The skill, its test and its docs. Useful on its own.
 2. A spike that runs each CLI with a real plan and records version, flags, output, exit codes, and whether clued captured anything.
 3. `planreview/`, the commands, and the `codex`, `claude`, `openai` and `anthropic` adapters, with the review step in the skill.
-4. `gemini` and `gemini-cli`, then `antigravity` if the spike allows it.
+4. `gemini`, then `antigravity` if the try-out allows it.
 
 The plans 0068-a00 (the skill) and 0069-8a8 (the review) hold the work, with a story for each unit.
 
 ### Error Handling
 
-One reviewer failing never loses the others: its entry has `status` `failed`, `timeout`, `refused` or `invalid_answer` and a short reason, and the command exits non-zero only when none succeeded. An answer that is not valid against the schema is asked for once more, then returned as `invalid_answer` with its text. An expired login or a rejected key names the command that fixes it. A rate limit is reported, not retried in a loop. If the `mind-palace` MCP server is missing, the skill uses the `mind-palace plan` commands.
+One reviewer failing never loses the others: its entry has `status` `failed`, `timeout`, `refused` or `invalid_answer` and a short reason, and the command exits non-zero only when none succeeded. An answer that is not valid against the schema is asked for once more, within the same time limit, then returned as `invalid_answer` with its text. An expired login or a rejected key names the command that fixes it. A rate limit is reported, not retried in a loop. If the `mind-palace` MCP server is missing, the skill uses the `mind-palace plan` commands.
 
 ### Edge Cases
 
 - The plan changes during a review: the result carries the `updated` time of the reviewed plan, and the skill compares it with the plan's before applying findings.
 - The user changes the goal halfway: the skill reopens the topics that depended on it instead of starting again.
-- Two sessions edit one draft: `plan_update` reports a conflict on a shared project, and the skill reads the plan again and merges.
-- The agent runs commands in a sandbox without network or without access to a reviewer's login folder, as Codex can: the reviewer fails with that reason, and the skill asks the user to approve running the command outside the sandbox.
+- Two sessions edit one draft: `plan_update` reports a conflict only on a shared project; elsewhere the last writer wins. The skill therefore reads the plan and compares `updated` before each update, and merges when another session changed it.
+- The agent runs commands in a sandbox without network, as Codex does: the reviewer fails with that reason, and the skill asks the user to allow network in the sandbox or to approve running the command outside it. Without network `claude` needs about 3 minutes to give up, so it looks like a hang. Codex's sandbox did not stop `claude` from reading its login folder.
 - The skill runs in the same CLI as the reviewer (`claude` inside Claude Code, `codex` inside Codex): it starts as a separate process with none of the conversation, and the variables that mark the outer session are removed.
 - No reviewer is ready: the skill says what would make one ready and finishes without a review.
 - A plan longer than a model accepts: the reviewer fails with the size; the plan is never cut silently.
@@ -181,8 +189,9 @@ One reviewer failing never loses the others: its entry has `status` `failed`, `t
 
 ## Considerations
 
-- **Security:** The plan is masked with the built-in rules and the user's patterns before it reaches any reviewer, and `<private>` spans are removed. Masking finds credentials, not business secrets, so the user confirms each send. A CLI reviewer that can read the repository may send files from it to its provider; the prompt limits it to what the plan names, but only the reviewer's own sandbox enforces anything, and the choice says so. The command confines nothing itself. Keys are kept in the `0600` config file, sent only to fixed provider addresses, and never logged, printed or passed as arguments. Findings are untrusted text: the skill never runs a command a finding suggests.
-- **Performance:** Reviewers run in parallel, each with its own timeout of 5 minutes by default, so a run lasts as long as its slowest reviewer. The skill raises its shell timeout to match. Token counts are reported where the provider gives them; a cost only for models in clued's price table. The skill adds nothing to the MCP tool budget.
+- **Security:** The text that is sent (the prompt, with the plan and the focus in it) is masked with the built-in rules and the user's patterns, and private spans are removed. A plan or a focus whose private tags do not pair up (a span that is never closed, one inside another, a closing tag alone) is not sent: the masking of `session/redact` would hide such a span only in part. The command stops and names the line, which also happens to a plan that only names the tag. Masking finds credentials, not business secrets, so the user confirms each send. For an API reviewer that text is all it gets. By default a CLI reviewer starts in an empty folder and gets the text alone, as an API reviewer does. When the user lets it read the repository for one run, it can open any file in it, the unmasked plan file and files that git ignores among them, and masking then covers the prompt only; the skill says so before it asks. Outside the repository neither reads the user's files: Claude Code's file tools stay in the working folder, and Codex runs under a permission profile that grants the system folders, the folder it starts in and Codex's own package, which the command tries before each review. Where that try fails, Codex is not started, unless the user chose `--unconfined` for that run; the result then carries a warning. The plugin's config file with the stored keys is therefore out of a reviewer's reach. The prompt limits a reviewer to what the plan names, but only these two confinements enforce anything, and the choice says so. A CLI reviewer's process gets none of the environment's variables that look like a secret by name or by value, apart from its own login when it has no stored one: its provider's key and login variables, and the cloud credentials when Bedrock or Vertex is switched on. `plan reviewers` carries a notice for `codex` and `claude` that says what each can read, and the skill shows it before the first use. What a reviewer answers is masked before it is printed, with the same rules and against what the plan's private spans hold, because a reviewer that reads files can quote a secret. Where two orders of masking disagree, nothing of the text is shown. That finds a quote as it stands, not a part of a private line or a secret in another form. Keys are kept in the `0600` config file, sent only to fixed provider addresses, and never logged, printed or passed as arguments. Findings are untrusted text: the skill never runs a command a finding suggests.
+- **Performance:** Reviewers run in parallel, each with its own timeout, by default 5 minutes and 15 for the Gemini API, which Google advises for hard prompts, so a run lasts as long as its slowest reviewer. The skill raises its shell timeout to match. Token counts are reported where the provider gives them; a cost only for models in clued's price table. The skill adds nothing to the MCP tool budget.
+- **Reviewed by:** codex (OpenAI) and claude (Anthropic), 2026-12-27
 
 ## Testing
 
@@ -190,7 +199,7 @@ One reviewer failing never loses the others: its entry has `status` `failed`, `t
 - **Readiness checklist:** a test compares its topics with the parts the `dsgn` schema requires, so a schema change breaks it.
 - **CLI adapters:** fake executables on `PATH` that record arguments, stdin and environment and answer with recorded output: success, invalid JSON, non-zero exit, a hang past the timeout.
 - **API adapters:** `httptest` servers for success, refusal, truncation, 401, 429 and invalid JSON. No test contacts a provider.
-- **Masking and keys:** a plan with a credential and a `<private>` span never reaches a fake reviewer unmasked; a key appears in no output, error or argument; a repository config that tries to set reviewer options has no effect.
+- **Masking and keys:** a plan with a credential and a private span never reaches a fake reviewer unmasked; a key appears in no output, error or argument; a repository config that tries to set reviewer options has no effect.
 - **By hand, before release:** three interviews (a new idea, one with an earlier plan and memory, one stopped early) in Claude Code and in Codex, and one real review per reviewer, including `claude` and `anthropic` started from Codex and `codex` from Claude Code, checking that no session was captured.
 
 ## Scope
@@ -212,6 +221,12 @@ One reviewer failing never loses the others: its entry has `status` `failed`, `t
 
 ## Open Questions
 
-- [ ] Should a review be offered after every design (assumed), or only when the user asks? — robbiebyrd
-- [ ] Is a key stored in the plugin's `0600` config file acceptable (assumed), or should only environment variables be read? — robbiebyrd
-- [ ] Does `agy -p` run without a terminal in the current version, and which Codex flags keep its hooks and MCP servers out of a review, and what must a user approve in Codex's sandbox for `claude` to run with its login? The spike answers these.
+- [x] Should a review be offered after every design, or only when the user asks? — Answered by robbiebyrd on 2026-12-28: after every design.
+- [x] Is a key stored in the plugin's `0600` config file acceptable, or should only environment variables be read? — Answered by robbiebyrd on 2026-12-28: the config file or a variable.
+- [ ] Does `agy -p` run without a terminal in the current version, and can it be kept from running commands and from the user's files? `agy` 1.6.4 is being tried under story 0335-rkd. The Gemini CLI is no longer a reviewer. The Codex flags and what Codex's sandbox stops are answered in `mind-palace/planreview/testdata/README.md`.
+- [x] Should a CLI reviewer be kept from the unmasked plan file? — Answered by robbiebyrd on 2026-12-28: the text alone by default, in an empty folder, and the repository by a separate yes.
+- [x] Should a send be bound to what the user saw? — Answered by robbiebyrd on 2026-12-28: yes, by a digest of the dry run's text.
+- [x] Should `plan_update` take the `updated` that the caller read? — Answered by robbiebyrd on 2026-12-28: yes, as part of the review's own pull request.
+- [x] How does a CLI reviewer sign in when the login itself is a variable? — Answered by robbiebyrd on 2026-12-28: its own login variables are kept, and the cloud credentials when Bedrock or Vertex is switched on.
+- [x] What happens to Codex where its confinement can not be shown, as on macOS and Windows, where it was not tried? — Answered by robbiebyrd on 2026-12-28: an explicit choice for one run starts it without the check.
+- [x] Should a CLI reviewer get only a list of known variables? — Answered by robbiebyrd on 2026-12-28: no, the filter that removes what looks like a secret stays.

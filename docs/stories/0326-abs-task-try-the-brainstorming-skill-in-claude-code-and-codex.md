@@ -7,7 +7,7 @@ status: pending
 priority: "3"
 effort: M
 created: "2026-12-27T20:20:17.739Z"
-updated: "2026-12-27T20:20:17.739Z"
+updated: "2026-12-27T21:57:07.287Z"
 tags:
   - skills
   - plans
@@ -61,3 +61,5 @@ Turn each needless question and each gap into a change.
 - `skills/clued-brainstorm/SKILL.md`
 
 ## Work Log
+
+### 2026-12-27T21:57:07.287Z - Not run in the session that built the skill: the interviews need a person in Claude Code and in Codex, and each creates a plan in the shared project. The skill is on feat/0324-brainstorm-skill, and with the review step on feat/0069-plan-review.
