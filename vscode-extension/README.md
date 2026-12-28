@@ -18,7 +18,7 @@ The buttons at the top of each section:
 | Group By | Groups by type, status, priority, effort or nothing. Stories can also be grouped by plan: a story `included` in several plans appears under each of them, and stories with none go under **Unplanned**. |
 | Sort By | Sorts the rows inside each group by type, status, priority, effort, created, updated, tags, milestone, due date or order. Status, type, priority and effort follow the order in the repository's mind-palace configuration, not the alphabet. Empty values always sort last. |
 | Reverse Sort | Switches between ascending and descending. |
-| Show/Hide Archived | Archived documents are hidden by default. When shown, they appear only in a last group named **Archived**, never mixed into the others. |
+| Show/Hide | Opens one list of the statuses and the types. Check the ones to hide: a document whose status or type is checked leaves the section until you uncheck it. Archived is checked to begin with. When it is not, archived documents appear only in a last group named **Archived**, never mixed into the others. |
 | Refresh | Reads everything again. |
 
 Each section remembers its own choices per workspace.
@@ -27,8 +27,19 @@ Each section remembers its own choices per workspace.
 which statuses the workflow allows next for that document, shows them in a
 dropdown, and applies the one you pick. The service can still refuse a move,
 for example completing a story with an open acceptance criterion. Its
-message is shown, and nothing changes. Apart from the preview's checkboxes,
-the extension writes nothing else.
+message is shown, and nothing changes.
+
+**Archive All** is the button on the **Complete** group's row when a section
+is grouped by status. It asks once, with the number of documents, then moves
+every plan or story the group lists to `archived`, four at a time; with a
+session chosen that is only the session's documents. You can cancel it while
+it runs, and what is already archived stays archived. A document the service
+refuses stays where it is and is named in the closing message with the
+service's reason; the others are still archived. In the default workflow an
+archived document moves on to pending or ready, not back to complete.
+
+Apart from these two buttons and the preview's checkboxes, the extension
+writes nothing.
 
 ## Sessions
 
@@ -171,13 +182,13 @@ while. The timeout is two minutes.
 | Setting | Default | What it does |
 |---|---|---|
 | `clued.binaryPath` | empty | Absolute path of the `mind-palace` binary (machine scope) |
-| `clued.showArchived` | `false` | Whether a section that has not been toggled yet shows archived documents |
+| `clued.showArchived` | `false` | Whether a section whose Show/Hide menu has not been used yet shows archived documents |
 
 ## Untrusted workspaces
 
 In an untrusted workspace the sections still load, but the extension never
-runs the workspace's `scripts/clued`, Advance Status is hidden and
-refused, the preview's checkboxes cannot be clicked, and the sessions are
+runs the workspace's `scripts/clued`, Advance Status and Archive All are
+hidden and refused, the preview's checkboxes cannot be clicked, and the sessions are
 looked up by the folder's path, not its git origin (git would read the
 repository's own config).
 

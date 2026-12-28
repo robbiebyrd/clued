@@ -86,10 +86,10 @@
         "icon": "$(arrow-swap)"
       },
       {
-        "command": "clued.plans.toggleArchived",
-        "title": "Show/Hide Archived",
+        "command": "clued.plans.showHide",
+        "title": "Show/Hide…",
         "category": "Clued Plans",
-        "icon": "$(archive)"
+        "icon": "$(eye)"
       },
       {
         "command": "clued.plans.refresh",
@@ -116,10 +116,10 @@
         "icon": "$(arrow-swap)"
       },
       {
-        "command": "clued.stories.toggleArchived",
-        "title": "Show/Hide Archived",
+        "command": "clued.stories.showHide",
+        "title": "Show/Hide…",
         "category": "Clued Stories",
-        "icon": "$(archive)"
+        "icon": "$(eye)"
       },
       {
         "command": "clued.stories.refresh",
@@ -137,6 +137,12 @@
         "title": "Advance Status",
         "category": "Clued",
         "icon": "$(arrow-right)"
+      },
+      {
+        "command": "clued.archiveComplete",
+        "title": "Archive All",
+        "category": "Clued",
+        "icon": "$(archive)"
       },
       {
         "command": "clued.openText",
@@ -174,7 +180,7 @@
           "group": "navigation@3"
         },
         {
-          "command": "clued.plans.toggleArchived",
+          "command": "clued.plans.showHide",
           "when": "view == clued.plans",
           "group": "navigation@4"
         },
@@ -199,7 +205,7 @@
           "group": "navigation@3"
         },
         {
-          "command": "clued.stories.toggleArchived",
+          "command": "clued.stories.showHide",
           "when": "view == clued.stories",
           "group": "navigation@4"
         },
@@ -224,6 +230,10 @@
           "when": "false"
         },
         {
+          "command": "clued.archiveComplete",
+          "when": "false"
+        },
+        {
           "command": "clued.openText",
           "when": "false"
         },
@@ -241,6 +251,11 @@
         {
           "command": "clued.openText",
           "when": "(view == clued.plans || view == clued.stories) && viewItem == doc",
+          "group": "inline"
+        },
+        {
+          "command": "clued.archiveComplete",
+          "when": "(view == clued.plans || view == clued.stories) && viewItem == completeGroup && isWorkspaceTrusted",
           "group": "inline"
         }
       ],
@@ -264,7 +279,7 @@
         "clued.showArchived": {
           "type": "boolean",
           "default": false,
-          "description": "Show archived plans and stories, in a separate Archived group, in views that have not set it themselves."
+          "description": "Show archived plans and stories, in a separate Archived group, in views whose Show/Hide menu has not been used."
         }
       }
     }

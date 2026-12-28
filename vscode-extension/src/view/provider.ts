@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { ALL, ARCHIVED, buildGroups, type Group } from '../model/group';
+import { ALL, ARCHIVED, buildGroups, isCompleteGroup, type Group } from '../model/group';
+import { shownDocs } from '../model/hidden';
 import { docRow, groupRow } from '../model/rows';
 import type { Doc, Kind, KindConfig, ViewState } from '../model/types';
 
@@ -7,6 +8,9 @@ export type Node =
   | { type: 'group'; group: Group }
   | { type: 'doc'; doc: Doc; groupKey: string }
   | { type: 'error'; message: string };
+
+/** The context value of the one group row that carries Archive All. */
+const COMPLETE_GROUP = 'completeGroup';
 
 /** The tree of one kind's documents, grouped and sorted by the view's state. */
 export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Disposable {
@@ -34,6 +38,11 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
   /** The documents of the last successful load. */
   get documents(): readonly Doc[] {
     return this.docs;
+  }
+
+  /** The loaded documents the view lists whatever session is chosen: those whose status and type are not hidden. */
+  get listed(): Doc[] {
+    return shownDocs(this.docs, this.state);
   }
 
   setData(docs: Doc[], cfg: KindConfig, planTitles: Map<string, string>): void {
@@ -68,6 +77,17 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     return this.getChildren().length === 0;
   }
 
+  /** Whether the tree shows nothing only because every document it would list has a hidden status or type. */
+  get allHidden(): boolean {
+    return this.isEmpty && this.inSession().length > 0;
+  }
+
+  /** The loaded documents the chosen session wrote; all of them when no session is chosen. */
+  private inSession(): Doc[] {
+    const session = this.session;
+    return session === undefined ? this.docs : this.docs.filter((d) => d.sessions.includes(session));
+  }
+
   setState(state: ViewState): void {
     this.state = state;
     this.emitter.fire();
@@ -79,9 +99,7 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     }
     if (this.error !== undefined) return [{ type: 'error', message: this.error }];
     if (!this.cfg) return [];
-    const session = this.session;
-    const docs = session === undefined ? this.docs : this.docs.filter((d) => d.sessions.includes(session));
-    return buildGroups(docs, this.state, this.cfg, this.planTitles).flatMap((group): Node[] =>
+    return buildGroups(this.inSession(), this.state, this.cfg, this.planTitles).flatMap((group): Node[] =>
       group.key === ALL
         ? group.docs.map((doc) => ({ type: 'doc', doc, groupKey: ALL }))
         : [{ type: 'group', group }],
@@ -108,7 +126,7 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
       item.id = row.id;
       item.description = row.description;
       item.tooltip = row.tooltip;
-      item.contextValue = 'group';
+      item.contextValue = isCompleteGroup(node.group, this.state) ? COMPLETE_GROUP : 'group';
       return item;
     }
     const cfg = this.cfg;

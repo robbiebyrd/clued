@@ -85,7 +85,12 @@ export const stub = {
     v.visible = visible;
     for (const l of v.visibility) l({ visible });
   },
-  pick: undefined as undefined | ((items: any[]) => any),
+  /** Answers a quick pick: one item, or with canPickMany the checked items; undefined dismisses it. */
+  pick: undefined as undefined | ((items: any[], options?: any) => any),
+  /** Answers a modal warning: the action to choose of `actions`, or undefined to dismiss it. */
+  confirm: undefined as undefined | ((message: string, options: any, actions: string[]) => string | undefined),
+  /** Whether a progress that can be cancelled reports that the user cancelled it. */
+  cancelled: false,
   infos: [] as string[],
   errors: [] as string[],
   opened: [] as string[],
@@ -100,6 +105,8 @@ export const stub = {
     this.commands.clear();
     this.views.clear();
     this.pick = undefined;
+    this.confirm = undefined;
+    this.cancelled = false;
     this.infos = [];
     this.errors = [];
     this.opened = [];
@@ -163,6 +170,17 @@ export enum ViewColumn {
   One = 1,
 }
 
+export enum QuickPickItemKind {
+  Separator = -1,
+  Default = 0,
+}
+
+export enum ProgressLocation {
+  SourceControl = 1,
+  Window = 10,
+  Notification = 15,
+}
+
 const fileUri = (p: string) => ({ fsPath: p, scheme: 'file', toString: () => `file://${p}` });
 export const Uri = {
   file: fileUri,
@@ -199,10 +217,12 @@ export const window = {
     stub.views.set(id, v);
     return v;
   },
-  showQuickPick: async (items: any[]) => stub.pick?.(items),
+  showQuickPick: async (items: any[], options?: any) => stub.pick?.(items, options),
   showInformationMessage: async (m: string) => void stub.infos.push(m),
   showErrorMessage: async (m: string) => void stub.errors.push(m),
-  withProgress: async (_o: unknown, fn: Fn) => fn(),
+  showWarningMessage: async (m: string, o: unknown, ...actions: string[]) => stub.confirm?.(m, o, actions),
+  withProgress: async (_o: unknown, fn: Fn) =>
+    fn({ report: () => undefined }, { get isCancellationRequested() { return stub.cancelled; } }),
   createWebviewPanel: (viewType: string, title: string, showOptions: unknown, options: unknown) => {
     const p = new FakePanel(viewType, title, showOptions, options);
     stub.panels.push(p);
