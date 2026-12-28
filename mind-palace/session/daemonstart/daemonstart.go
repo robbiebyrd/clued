@@ -37,6 +37,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // The files this package reads and writes in the config folder.
@@ -52,8 +53,8 @@ const (
 
 // Default waits, the ones hooks/session-start uses.
 const (
-	DefaultStartWait = 3 * time.Second
-	DefaultStopWait  = 5 * time.Second
+	DefaultStartWait = 3 * time.Second * timescale.Factor
+	DefaultStopWait  = 5 * time.Second * timescale.Factor
 )
 
 const pollInterval = 100 * time.Millisecond

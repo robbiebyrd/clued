@@ -26,9 +26,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
-const gitTimeout = 2 * time.Second
+const gitTimeout = 2 * time.Second * timescale.Factor
 
 // Origin returns the URL of the "origin" remote of the repository at dir,
 // WithoutLogin, or "" when there is none or git fails. A project is named

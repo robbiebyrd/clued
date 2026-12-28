@@ -22,16 +22,17 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // StoreTimeout bounds the SESSION lookup, connect included: a MongoDB that is
 // down must cost a sentinel line, not the whole budget.
-const StoreTimeout = 2 * time.Second
+const StoreTimeout = 2 * time.Second * timescale.Factor
 
 // RemoteStoreTimeout bounds the same lookups when the store is a clued
 // server: every store call is an HTTPS round trip, so the local bound would
 // report a healthy server as unavailable.
-const RemoteStoreTimeout = 6 * time.Second
+const RemoteStoreTimeout = 6 * time.Second * timescale.Factor
 
 // DefaultMemoryBudget is the MEMORY section's token budget when the deps
 // name none.

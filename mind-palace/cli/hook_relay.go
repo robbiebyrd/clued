@@ -27,18 +27,19 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // otelBudget bounds the trace export a SessionEnd capture runs.
-const otelBudget = 3 * time.Second
+const otelBudget = 3 * time.Second * timescale.Factor
 
 // relayBudget bounds one remote capture end to end: the event insert, the
 // catch-up and the WAL flush share it, and whatever is left when it ends is
 // retried by the next hook.
-const relayBudget = 5 * time.Second
+const relayBudget = 5 * time.Second * timescale.Factor
 
 // warmBudget caps the warming of the context cache.
-const warmBudget = 2 * time.Second
+const warmBudget = 2 * time.Second * timescale.Factor
 
 // catchupDirName is the directory under the config directory that keeps the
 // per-session catch-up state and lock files.
@@ -151,11 +152,11 @@ func relayService(cfg session.Config, configDir string, store session.Store, pro
 // codexBudget is the part of relayBudget that the catch-up of Codex may take,
 // so that the WAL flush, the trace and the code sync have some left while a
 // large rollout is sent.
-const codexBudget = 3 * time.Second
+const codexBudget = 3 * time.Second * timescale.Factor
 
 // codexLookBudget is the part of relayBudget in which it has to be told whether
 // an event's session was in an excluded folder.
-var codexLookBudget = time.Second
+var codexLookBudget = time.Second * timescale.Factor
 
 // relayMayStore is the ingest.Service.MayStore of a relay with excludePaths: no
 // hook event of a Codex session goes out once the session was in such a folder

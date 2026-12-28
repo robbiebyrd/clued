@@ -308,7 +308,7 @@ func TestEventRelayBoundsAHungDaemon(t *testing.T) {
 		}
 	}()
 	walPath := filepath.Join(t.TempDir(), "events.wal")
-	env := []string{"HOME=" + t.TempDir(), "PATH=" + binaryDir(t) + ":/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off"}
+	env := []string{"HOME=" + t.TempDir(), "PATH=" + releasedBinaryDir(t) + ":/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off"}
 	start := time.Now()
 	if r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-hung"}`, env); r.code != 0 {
 		t.Fatalf("got %+v", r)
