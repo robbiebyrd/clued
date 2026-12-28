@@ -25,11 +25,14 @@ type claudeCloud struct {
 	name                  string
 	providers             []string // what `claude auth status` calls it
 	switches, credentials []string
+	// addresses are the variables that say where the cloud is reached. They do
+	// not look like a secret, so Claude Code gets them in any case.
+	addresses []string
 }
 
 // claudeClouds are the clouds that Claude Code can send the text to in place
 // of Anthropic: the variables that switch one on, and those that sign in
-// there. Settings whose names do not look like a secret, such as AWS_PROFILE,
+// there or name another address. Settings whose names do not look like a secret, such as AWS_PROFILE,
 // need no mention.
 var claudeClouds = []claudeCloud{
 	{
@@ -40,18 +43,22 @@ var claudeClouds = []claudeCloud{
 			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
 			"AWS_SHARED_CREDENTIALS_FILE", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
 		},
+		// Both services can be on at once.
+		[]string{"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_ENDPOINT_URL"},
 	},
 	{
 		"Google Cloud", // its Agent Platform, once Vertex AI
 		[]string{"vertex"},
 		[]string{"CLAUDE_CODE_USE_VERTEX"},
 		[]string{"GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_CODE_SKIP_VERTEX_AUTH"},
+		[]string{"ANTHROPIC_VERTEX_BASE_URL"},
 	},
 	{
 		"Microsoft Foundry",
 		[]string{"foundry"},
 		[]string{"CLAUDE_CODE_USE_FOUNDRY"},
 		[]string{"ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH"},
+		[]string{"ANTHROPIC_FOUNDRY_BASE_URL", foundryResource},
 	},
 }
 
@@ -83,6 +90,10 @@ type claudeReviewer struct{ settings Settings }
 
 func (claudeReviewer) Name() string    { return NameClaude }
 func (claudeReviewer) Company() string { return CompanyAnthropic }
+
+func (r claudeReviewer) Model() string {
+	return r.settings.model(NameClaude, "", claudeDefaultModel)
+}
 
 // claudeStatus asks `claude --restricted auth status`, which contacts
 // nobody, whether Claude Code is signed in and who its provider is, with the
@@ -142,7 +153,11 @@ type claudeSignIn struct {
 }
 
 func (s claudeSignIn) kept() []string { return slices.Concat(s.login, s.cloud) }
-func (s claudeSignIn) ready() bool    { return s.stored || len(s.login)+len(s.cloud) > 0 }
+
+// provider is who gets the text in place of Anthropic, "" for Anthropic.
+func (s claudeSignIn) provider() string { return strings.Join(s.clouds, " or ") }
+
+func (s claudeSignIn) ready() bool { return s.stored || len(s.login)+len(s.cloud) > 0 }
 
 // claudeLogin finds out how Claude Code signs in. Its own login variables
 // are kept only without a stored login, so that no variable has another
@@ -217,7 +232,7 @@ func (s claudeSignIn) notice() string {
 	if len(s.clouds) == 0 {
 		return notice
 	}
-	notice += " Claude Code is set up to send the text to " + strings.Join(s.clouds, " or ") + ", not to Anthropic itself."
+	notice += " Claude Code is set up to send the text to " + s.provider() + ", not to Anthropic itself."
 	if len(s.cloud) > 0 {
 		notice += " For that it is given these variables of your environment, with or without a stored login: " + strings.Join(s.cloud, ", ") + "."
 	}
@@ -240,12 +255,35 @@ func (claudeReviewer) Check(ctx context.Context) Availability {
 	return Availability{State: StateReady, Notice: claudeNotice + s.notice()}
 }
 
+// errOtherProvider is why a review by Claude Code is not started.
+var errOtherProvider = errors.New("who gets the text from Claude Code changed since the dry run, so it was not started; do the dry run again")
+
+// destination asks Claude Code as Check does.
+func (claudeReviewer) destination(ctx context.Context) destination {
+	s, _ := claudeLogin(ctx) // without an answer, as for Anthropic itself
+	var names []string
+	for _, cloud := range claudeClouds {
+		if slices.Contains(s.clouds, cloud.name) {
+			names = append(names, cloud.addresses...)
+		}
+	}
+	if len(names) == 0 {
+		names = []string{"ANTHROPIC_BASE_URL"}
+	}
+	to := addressedBy(names...)
+	to.provider = s.provider()
+	return to
+}
+
 func (r claudeReviewer) Review(ctx context.Context, req Request) (Answer, error) {
 	model := r.settings.model(NameClaude, req.Model, claudeDefaultModel)
 	failed := Answer{Model: model}
 	s, err := claudeLogin(ctx)
 	if err != nil {
 		return failed, err
+	}
+	if s.provider() != req.Provider {
+		return failed, errOtherProvider
 	}
 	kept := s.kept()
 	res, err := runCLI(ctx, NameClaude, req.Dir, claudeEnv(kept), req.Prompt,

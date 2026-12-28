@@ -146,22 +146,29 @@ of type `dsgn`, or a draft of one (`drft`).
 
 ```bash
 mind-palace plan reviewers                             # who is ready; nothing of a plan is sent
-mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
-mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
-mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run
-mind-palace plan review 0043-r7l --reviewer codex --repository   # Codex may also read the repository, unmasked
+mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling" --dry-run
+                                                       # the exact text, who would get it, and a digest; contacts no reviewer
+mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling" --expect sha256:…
+                                                       # sends what that dry run showed
 mind-palace plan review-key set openai                 # store an API key; asks for it
 ```
 
-`--dry-run` prints the whole text as `prompt`, its size as `bytes`, and under
-`masked` the names of the masking rules that found something. With the same
-`--focus` and `--repository`, a review of the unchanged plan sends that same text. To be sure of
-it, give the `digest` that the dry run prints in `--expect`: if the plan, the
-focus or the masking changed in between, the command stops and sends nothing.
-`--reviewer`
-can be repeated and takes a model after a colon (`openai:<model>`). This is
-not `mind-palace review`, which lists finished plans and stories whose status
-is still open.
+A review takes two commands: a dry run, then the same command with the
+`digest` that it printed in `--expect` in place of `--dry-run`. Without
+`--expect` nothing is ever sent. `--dry-run` prints the whole text as `prompt`,
+its size as `bytes`, under `masked` the names of the masking rules that found
+something, and under `recipients` each reviewer with its company and model. A
+recipient also has a `provider` when a [cloud](#a-login-in-the-environment)
+gets the text in place of the company, and a `gateway`, the host only, when
+a [variable](#a-login-in-the-environment) sets another address. With `--repository`, `repository_path` is the folder that opens. If
+the plan, the focus, the masking, a reviewer, its model, who gets the text,
+that folder or `--unconfined` is another one than in the dry run, the command
+stops and sends nothing. The model counts also when it comes from your settings; the order of
+the reviewers does not. A dry run without `--reviewer` shows the text only and
+prints no `digest`. With `--repository`, in both commands, `codex` and `claude`
+may also read the repository, unmasked. `--reviewer` can be repeated and takes
+a model after a colon (`openai:<model>`). This is not `mind-palace review`,
+which lists finished plans and stories whose status is still open.
 
 ### Who receives what
 
@@ -216,7 +223,8 @@ credentials of that cloud, with or without a stored login, as your own Claude
 Code does: the AWS access key, session token, Bedrock API key and
 `AWS_SHARED_CREDENTIALS_FILE`, or `GOOGLE_APPLICATION_CREDENTIALS`, or
 `ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`. The plan then
-goes to that cloud and not to Anthropic itself, and the `notice` says so.
+goes to that cloud and not to Anthropic itself, and the `notice` and the dry
+run say so.
 
 The switch has to be a variable of your environment. One that is only in
 Claude Code's `settings.json`, like an `apiKeyHelper` there, does not count: a
@@ -228,7 +236,16 @@ The switch of any other provider, such as Claude Platform on AWS or on Google
 Cloud, and the variables of workload identity federation are removed:
 `claude` then reviews with its stored login, or is `no_login`.
 `ANTHROPIC_BASE_URL` stays, so a gateway that you set up gets the plan as it
-does from your own Claude Code; the `notice` does not mention it.
+does from your own Claude Code, and so does `OPENAI_BASE_URL` for `codex`. The
+`notice` does not mention it; the dry run shows its host as `gateway`, and a
+send to another address than the confirmed one is refused. An address with a
+login in it is removed. With a cloud on, the same holds for the address
+variables of that cloud in place of `ANTHROPIC_BASE_URL`:
+`ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`,
+`AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`;
+`ANTHROPIC_VERTEX_BASE_URL`; or `ANTHROPIC_FOUNDRY_BASE_URL` and
+`ANTHROPIC_FOUNDRY_RESOURCE`, whose name is shown as it is. Other ways to
+redirect a CLI, such as a proxy or its own settings, are not checked.
 
 The `notice` names the variables that a reviewer is given, never their
 values, and a value that the CLI repeats is taken out of the result.
@@ -240,7 +257,8 @@ Where it does not hold, such as with a Codex that does not know permission
 profiles, `plan reviewers` says `not_confined`, and Codex is not started.
 Update Codex, or choose `openai`, which gets only the text.
 
-`plan review --unconfined` starts Codex there all the same, for that run. Its
+`plan review --unconfined`, in the dry run and in the send, starts Codex there
+all the same, for that run. Its
 commands can not write and have no network then, but **they can read every file
 that you can read**, your logins and keys included, and what they read can go
 to OpenAI. The review has a `warning` that says so. Where the confinement

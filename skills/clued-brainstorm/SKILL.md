@@ -136,7 +136,7 @@ Recommend one from another company than your own model, since a model of the sam
 
 A reviewer that is not listed is not in this version: treat it as not ready. For one that is not ready, give its `reason` and its `fix`, which the user runs. When the `fix` stores a key (`plan review-key set <provider>`), the user runs it in a terminal of their own, with the full path of `scripts/clued` in place of `mind-palace` if that is not found. **Never ask for a key in the conversation, never pass one yourself, and never read the config file.** clued records the conversation.
 
-When `codex` is `not_confined`, clued could not see that Codex's commands are kept to the folder it starts in, and does not start it. Say so, give its `fix`, and recommend another reviewer. Only if the user still wants Codex, ask in a message of its own whether it may run without that limit: it could then read every file of the user's, logins and keys included, and send what it reads to OpenAI. No answer is a no. Never pass `--unconfined` by yourself: add it to the review command only after a yes to that question, for this round only. The review then has a `warning`: report it.
+When `codex` is `not_confined`, clued could not see that Codex's commands are kept to the folder it starts in, and does not start it. Say so, give its `fix`, and recommend another reviewer. Only if the user still wants Codex, ask in a message of its own whether it may run without that limit: it could then read every file of the user's, logins and keys included, and send what it reads to OpenAI. No answer is a no. Never pass `--unconfined` by yourself: add it to the dry run and the review command only after a yes to that question, for this round only. The review then has a `warning`: report it.
 
 When none is ready, say what would make one ready and go to Finish. On "no review", go to Finish.
 
@@ -148,16 +148,16 @@ Ask this apart from the send, as the one question of its message: may it read th
 
 ### Say what is sent
 
-Run `plan review <id> --dry-run`, with the same `--focus` and `--repository` as the review if it gets them. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes`, its `digest` and the masking rules that fired as `masked`. Keep the `digest` for the run. Tell the user, in one message:
+Run `plan review <id> --dry-run --reviewer <name>`, with every chosen reviewer and the same `--focus`, `--repository` and `--unconfined` as the review if it gets them. It contacts nobody and prints the exact text as `prompt`, its size as `bytes`, the masking rules that fired as `masked`, who gets it as `recipients` (each reviewer with its `company` and `model`), the folder that `--repository` opens as `repository_path`, and a `digest` that binds all of this. Keep the `digest` for the run. Tell the user, in one message:
 
-- The size, and to which company each chosen reviewer sends the plan, or to which cloud when its `notice` names one.
+- The size, and to which company and model each chosen reviewer sends the plan. When a recipient has a `provider`, that one gets the text and not the company; when it has a `gateway`, the text goes by way of that host. Name both.
 - What was masked: name the rules in `masked`. Masking finds credentials, not business secrets.
 - When the command stops because the private tags do not pair up: nothing was sent. Say which line it names, and fix the plan with the user (close the span, or write the tag in another way where the plan only names it) before another try.
-- For `codex` and `claude`: whether it can read the repository, which is `repository` in the result. If it can, it reads files as they are, the unmasked plan file included, so masking covers only the text that is sent. Outside the folder it starts in it is kept from the user's files, which the `notice` describes.
+- For `codex` and `claude`: whether it can read the repository, which is `repository` in the result. If it can, name the folder in `repository_path`: it reads files as they are, the unmasked plan file included, so masking covers only the text that is sent. Outside the folder it starts in it is kept from the user's files, which the `notice` describes.
 - For `antigravity` and a reviewer of kind `api`: it gets only that text, in both cases.
 - The reviewer's `notice`, when it has one, before its first use.
 
-End with the question whether to send it. Without a yes, send nothing. If the plan or the focus changes before the run, do the dry run again and ask again.
+End with the question whether to send it. Without a yes, send nothing. If the plan, the focus, a reviewer, its model or one of the flags changes before the run, do the dry run again and ask again.
 
 ### Run
 
@@ -167,7 +167,7 @@ Say that it can take a few minutes, with `gemini` up to 15. Then run this once:
 "${CLAUDE_PLUGIN_ROOT}/scripts/clued" plan review <id> --expect <digest> --reviewer <name> [--reviewer <name>] [--focus '<what to look at most>'] [--repository]
 ```
 
-- **Digest.** Always pass the `digest` of the dry run that the user said yes to in `--expect`. The command then sends that text or nothing. When it refuses with `Conflict` (exit code 9), the plan changed since the dry run and nothing was sent: do the dry run again, show the user what it says now, and ask again. Never take the new digest without a new yes, and never leave `--expect` out.
+- **Digest.** Always pass the `digest` of the dry run that the user said yes to in `--expect`, with the same flags as that dry run. The command then sends that text to those reviewers or nothing. When it refuses with `Conflict` (exit code 9), the plan changed since the dry run, or a reviewer, a model, a flag, the folder or who gets the text is another one, and nothing was sent: do the dry run again, show the user what it says now, and ask again. Never take the new digest without a new yes, and never leave `--expect` out: without it nothing is sent.
 - **Timeout.** `plan reviewers` shows the time limit of each reviewer in seconds: 900 for `gemini` and 300 for the others, unless the user configured another. All run at the same time. Set your shell's timeout above the longest limit of the chosen ones. When your shell can not wait that long, run the command in the background and wait for its end, or give all of them a shorter limit with `--timeout`, such as `9m`.
 - **Focus.** Keep it in single quotes, so that the shell does not read it.
 - **Sandbox.** In Codex, and wherever a sandbox stops the network, ask the user first to allow network or to approve running this command outside the sandbox. Without network `claude` needs about 3 minutes to fail, which looks like a hang.

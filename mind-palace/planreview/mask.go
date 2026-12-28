@@ -3,7 +3,6 @@ package planreview
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -31,8 +30,6 @@ type Prompt struct {
 	Text string `json:"prompt"`
 	// Bytes is the size of Text.
 	Bytes int `json:"bytes"`
-	// Digest names Text, for Options.Expect.
-	Digest string `json:"digest"`
 	// Masked names the masking rules that fired, sorted; never nil.
 	Masked []string `json:"masked"`
 
@@ -40,6 +37,8 @@ type Prompt struct {
 	// spans held; Run masks the answers with both.
 	redactor *redact.Redactor
 	private  []*regexp.Regexp
+	// folders are what hideFolders takes out of an answer; Run sets them.
+	folders []string
 }
 
 // What the prompt says of the repository. Every reviewer of a run gets the same
@@ -87,30 +86,8 @@ func BuildPrompt(in Input, patterns []string) (Prompt, error) {
 	).Replace(promptTemplate))
 	names := redact.Merge(append([]string{}, masked...), fired)
 	private := privateMatchers(redactor, in.Focus, in.Content)
-	return Prompt{Text: text, Bytes: len(text), Digest: digestTexts([]string{text}), Masked: names, redactor: redactor, private: private}, nil
+	return Prompt{Text: text, Bytes: len(text), Masked: names, redactor: redactor, private: private}, nil
 }
-
-// digestTexts names what the reviewers of one run are sent, one text for each:
-// "sha256:" and the SHA-256 of the text in hex when all get the same one. When
-// the texts differ, it is the SHA-256 of the sorted digests of the different
-// ones, a line each, so that a change of any of them changes it.
-func digestTexts(texts []string) string {
-	digests := make([]string, len(texts))
-	for i, text := range texts {
-		digests[i] = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text)))
-	}
-	slices.Sort(digests)
-	digests = slices.Compact(digests)
-	if len(digests) == 1 {
-		return digests[0]
-	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(strings.Join(digests, "\n"))))
-}
-
-var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-// IsDigest reports whether s has the form of a digest.
-func IsDigest(s string) bool { return digestForm.MatchString(s) }
 
 // maskBuiltin masks with the rules that need no configuration.
 func maskBuiltin(s string) (string, []string) {

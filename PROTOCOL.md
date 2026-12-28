@@ -4722,7 +4722,7 @@ ready [--limit n] [--milestone m] [--tag t] [--unassigned]                      
 Plans only, for a review by other AI models:
 
 ```
-plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--unconfined] [--dry-run | --expect <digest>]
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--unconfined] (--dry-run | --expect <digest>)
 plan reviewers
 plan review-key set|remove openai|anthropic|gemini
 ```
@@ -4753,10 +4753,13 @@ only the parents. Not ended are a process outside the group whose parent has
 ended (on Windows any whose parent has ended), one of another user, and those
 outside the group when the processes can not be listed within a second. After
 a reviewer that ends by itself only what is left in its group, and below that,
-is ended, and on Windows nothing. `--expect` takes the `digest` of a dry run: when
-the text to send is not that one any more, nothing is sent, no reviewer is
-started, and the error is `Conflict` (exit 9). Without it, the plan is sent as
-it is now. A reviewer of kind `cli` gets the masked text
+is ended, and on Windows nothing. `--expect` takes the `digest` of a dry run
+with the same flags, and nothing is sent without it (`BadRequest`, exit 2).
+When the plan, the text to send, a reviewer, its model, who gets the text, the
+folder that `--repository` opens or `--unconfined` is not what that dry run
+showed, nothing is sent, no reviewer is checked or
+started, and the error is `Conflict` (exit 9). No option, config key or
+variable turns this off. A reviewer of kind `cli` gets the masked text
 alone: it starts in a new empty folder (mode 0700) that is removed when it has
 ended. With `--repository` it starts in the repository and can read every file
 there, unmasked. The flag is for one run: no config key and no variable does
@@ -4769,20 +4772,43 @@ has a `warning`, whatever its `status`. For a reviewer that is confined the
 flag changes nothing. It prints:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"], "repository": false,
+{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"], "repository": false, "unconfined": false,
  "reviews": [
   {"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 41200, "usage": {"input_tokens": 9000, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1200}, "cost_usd": 0.02,
    "verdict": "ready|needs_changes|rethink", "summary": "…",
    "findings": [{"severity": "blocker|major|minor", "section": "…", "title": "…", "problem": "…", "evidence": "…", "suggestion": "…"}],
    "questions": ["…"]},
-  {"reviewer": "openai", "status": "failed", "reason": "…", "duration_ms": 0}]}}
+  {"reviewer": "openai", "model": "…", "status": "failed", "reason": "…", "duration_ms": 0}]}}
 ```
 
-`digest` names the text that was sent: the SHA-256 of the masked prompt, with
-the plan and the focus in it. Should the reviewers of one run get different
-texts, it is the SHA-256 of the sorted digests of those texts, one on a line,
-and so covers each of them. It does not cover which reviewers are asked, nor
-the files that a `cli` reviewer reads.
+`digest` names what was sent and to whom. It is the SHA-256 of a list of
+parts, each written as its length in bytes in decimal, a colon and the part.
+The first part is the version, `clued plan review v4`, the second the plan's
+id. Then comes one part for each different reviewer and model, sorted by their
+bytes, which is itself such a list of eight parts: the reviewer's name; its
+company; the provider that gets the text in place of the company, empty for
+the company itself; the address variables that the CLI is given, again such a
+list, of the name and the whole value of each one in the order below, empty
+without any; the model
+it is asked for; the absolute path, with links followed, of the folder that
+`--repository` opens, empty without the flag; `true` or `false` for
+`--unconfined`; and the masked prompt with the plan and the focus in it. The
+model is the one named in
+`--reviewer`, else the one of `planReview.models`, else the reviewer's
+default, so a changed setting changes the digest; the order of the
+`--reviewer` flags and one given twice do not. The digest covers neither
+`--timeout` nor the content of the files that a `cli` reviewer reads. The
+address variables are `OPENAI_BASE_URL` for `codex`, and for `claude` those of
+the provider in use: `ANTHROPIC_BASE_URL` for Anthropic itself;
+`ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`,
+`AWS_ENDPOINT_URL_BEDROCK_RUNTIME` and `AWS_ENDPOINT_URL` for Amazon Bedrock;
+`ANTHROPIC_VERTEX_BASE_URL` for Google Cloud; `ANTHROPIC_FOUNDRY_BASE_URL` and
+`ANTHROPIC_FOUNDRY_RESOURCE` for Microsoft Foundry. Other ways to send a CLI's
+text elsewhere, such as its own settings files, a proxy or
+`ANTHROPIC_UNIX_SOCKET`, are not bound, nor is the account or region of a
+cloud. `claude` looks once
+more as its review starts: when the provider is not the bound one, the review
+is not started and is `failed`.
 
 `reviews` is in the order asked for. `status` is `ok`; `failed` (also a
 reviewer that is not ready, which is not contacted, a login or key that is
@@ -4793,7 +4819,9 @@ every file of the user's (`--unconfined`). Any status but `ok` has a `reason` an
 `summary`, `findings` or `questions`. What a reviewer wrote (`summary`, the
 texts of `findings`, `questions`, `answer`) is masked before it is printed,
 with the rules that masked the plan and against what the plan's private spans
-hold: a reviewer that reads files can quote a secret or a private span. `model` is left out when it is not
+hold: a reviewer that reads files can quote a secret or a private span. In these
+texts and in `reason`, `<repository>` stands for the path of the folder that
+`--repository` opened, where a reviewer wrote it out. `model` is left out when it is not
 known, `usage` when no tokens were reported, and `cost_usd`, an estimate in US
 dollars, when the model's price is not known. In `usage` the input, cache
 read and cache write counters do not overlap, and the two cache counters are
@@ -4804,19 +4832,39 @@ The exit code is 0 when at least one review is `ok`. When none is, the same
 result is printed on stdout with `"ok": false`, an error of the kind
 `NoReview` on stderr, and the exit code is 1. What stops the command before
 anyone is contacted prints only the error: `BadRequest` (exit 2) for no
-`--reviewer` (the message lists the ready ones), an unknown reviewer, an
+`--reviewer` (the message lists the ready ones), no `--expect`, an unknown reviewer, an
 invalid masking pattern, a plugin config file that can not be read, or an
 `--expect` that is no digest or stands beside `--dry-run`, `NotFound` (exit 4)
-for an unknown plan, and `Conflict` (exit 9) for a text that is not the one of
+for an unknown plan, and `Conflict` (exit 9) for a send that is not the one of
 `--expect`.
 
-`--dry-run` contacts nobody, needs no `--reviewer` and prints the exact text a
-run with the same `--focus` and `--repository` would send. `bytes` is the size of `prompt`, `digest` its digest for
-`--expect`; `reviewers` are the
-`--reviewer` values as typed:
+`--dry-run` contacts nobody and prints the exact text that a run with the same
+flags would send, and what its `digest`, for `--expect`, binds: that text,
+`recipients` (each different reviewer with its company and model, sorted),
+`repository`, `repository_path` and `unconfined`. `repository_path` is the
+folder that `--repository` opens, the root of the git repository or else the
+working folder, as an absolute path with links followed; it is there only with
+the flag, and only in a dry run. A recipient has a `provider` when somebody
+else than its company gets the text (`Amazon Bedrock`, `Google Cloud`,
+`Microsoft Foundry`, or another that Claude Code names), and a `gateway`, the
+host of each address variable above that the CLI is given (several stand with
+a comma between them), or the name of the Foundry resource. For `claude` the dry
+run asks `claude --restricted auth status`, once or, with a cloud switched on,
+twice, which contacts nobody; without an answer there is no `provider`. `bytes` is the size of `prompt`; `reviewers`
+are the `--reviewer` values as typed. Without a `--reviewer` it prints the
+text all the same, with empty `recipients` and no `digest`, because no send
+could be confirmed with it:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "repository": false, "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "prompt": "…", "bytes": 21874, "masked": [], "digest": "sha256:<64 hex digits>",
+ "recipients": [{"reviewer": "codex", "company": "OpenAI", "model": "…"}, {"reviewer": "openai", "company": "OpenAI", "model": "<model>"}], "repository": false, "unconfined": false}}
+```
+
+With `--repository`, and with a cloud and a gateway for `claude`, the last lines
+are:
+
+```json
+ "recipients": [{"reviewer": "claude", "company": "Anthropic", "provider": "Amazon Bedrock", "gateway": "gateway.example.com", "model": "…"}], "repository": true, "repository_path": "/path/to/repository", "unconfined": false}}
 ```
 
 `plan reviewers` sends nothing of any plan and exits 0. It contacts nobody,

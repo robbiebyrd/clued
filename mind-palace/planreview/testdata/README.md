@@ -471,13 +471,41 @@ federation (both CLIs), the keys of Claude Platform on AWS and on Google Cloud,
 and other sources of the AWS credential chain. Codex takes Bedrock and other
 providers from `config.toml`, which `--ignore-user-config` leaves unread.
 
-Not handled: `ANTHROPIC_BASE_URL` and the base URL variables of the clouds
-stay, so a gateway gets the text as it does from the user's own Claude Code,
-and the notice does not say so. A user whose cloud or `apiKeyHelper` is only
+`ANTHROPIC_BASE_URL` stays for `claude`, and `OPENAI_BASE_URL`, whose name is
+in the program of the pinned version, for `codex`, so a gateway gets the text
+as it does from the user's own CLI. The notice does not say so; the dry run
+shows the host as `gateway`, and its digest binds the whole address. Either is
+removed when its value holds a login. That Codex really follows
+`OPENAI_BASE_URL` was not tried.
+
+The addresses of the clouds stay in the same way, whichever cloud is on. The
+names are in the program of Claude Code 2.1.358 (read there on 2026-12-28, as
+text; what the program does with them can not be read from it), and all but the
+last two are in its [Environment
+variables](https://code.claude.com/docs/en/env-vars):
+
+| Cloud | Variables |
+|---|---|
+| Amazon Bedrock | `ANTHROPIC_BEDROCK_BASE_URL`; `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` for Mantle, which can be on beside Bedrock |
+| Google Cloud | `ANTHROPIC_VERTEX_BASE_URL` |
+| Microsoft Foundry | `ANTHROPIC_FOUNDRY_BASE_URL`, or `ANTHROPIC_FOUNDRY_RESOURCE`: a name of 2 to 64 letters, digits and hyphens, no address |
+| Amazon Bedrock, by the AWS SDK | `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`, `AWS_ENDPOINT_URL` |
+
+A text in the program says that `ANTHROPIC_BEDROCK_BASE_URL` is what its
+clients use for Bedrock, and that `AWS_ENDPOINT_URL*` is for the SDK's own
+clients. Whether a review's text can go by way of those was not seen, so they
+are bound too. With a cloud on, the digest binds the variables of that cloud
+and not `ANTHROPIC_BASE_URL`: nothing in the program or the documentation says
+that it applies then. That Claude Code follows any of them was not tried with
+a real cloud.
+
+Neither shown nor bound: `ANTHROPIC_UNIX_SOCKET`, through which the program can
+send its requests, and what chooses the account or the region of a cloud, such
+as `AWS_PROFILE`, `AWS_REGION` and `ANTHROPIC_VERTEX_PROJECT_ID`. A user whose cloud or `apiKeyHelper` is only
 in the settings of Claude Code has no login for a review. A provider that the
 adapter does not know is named in the notice as `apiProvider` has it. The
-company of the `claude` reviewer stays `Anthropic` in the result also when a
-cloud gets the text; only the notice names the cloud.
+company of the `claude` reviewer stays `Anthropic` also when a cloud gets the
+text; the notice names the cloud, and so does `provider` in a dry run.
 
 Not observed: a review through any cloud or gateway, `ANTHROPIC_PROFILE` with
 a profile on disk, a managed settings file (which `--restricted` may still

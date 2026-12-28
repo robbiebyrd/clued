@@ -65,6 +65,10 @@ type antigravityReviewer struct{ settings Settings }
 func (antigravityReviewer) Name() string    { return NameAntigravity }
 func (antigravityReviewer) Company() string { return CompanyGoogle }
 
+func (r antigravityReviewer) Model() string {
+	return r.settings.model(NameAntigravity, "", antigravityDefaultModel)
+}
+
 // noLogin reports whether `agy models` ended because there is no login. Its
 // exit code is 1 for every failure.
 func (r cliResult) noLogin() bool {

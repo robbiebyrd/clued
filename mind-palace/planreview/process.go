@@ -22,8 +22,6 @@ import (
 const (
 	// maxCLIOutput is how much a CLI may print on stdout, and on stderr.
 	maxCLIOutput = 4 << 20
-	// maxCLIMessage caps what an error quotes of a CLI's own message, in bytes.
-	maxCLIMessage = 300
 	// cliWaitDelay is how long a CLI's pipes may stay open once it has ended
 	// or was killed. It is well below stopGrace.
 	cliWaitDelay = 2 * time.Second
@@ -276,7 +274,8 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 var aPath = regexp.MustCompile("(https?://\\S+)|(^|[\\s\"'`(=<\\[:])(?:~|[A-Za-z]:)?(?:[/\\\\][^\\s/\\\\\"'`:;,()<>]+){2,}[/\\\\]?")
 
 // cliMessage makes a CLI's own message fit for an error: its first line,
-// short, without the paths of this machine.
+// without the paths of this machine. It is not cut here: Review.mask does that
+// once the text is masked.
 func cliMessage(text, dir string) string {
 	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
 	for _, prefix := range []string{"Error: ", "ERROR: "} {
@@ -295,11 +294,7 @@ func cliMessage(text, dir string) string {
 		}
 		return m[2] + "<path>"
 	}))
-	text = strings.ReplaceAll(text, "\x00", "")
-	if len(text) > maxCLIMessage {
-		text = strings.ToValidUTF8(text[:maxCLIMessage], "") + "…"
-	}
-	return text
+	return strings.ReplaceAll(text, "\x00", "")
 }
 
 // lastProblem is the line of a CLI's stderr that says why it failed: the last

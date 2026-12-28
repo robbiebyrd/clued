@@ -33,6 +33,10 @@ func newOpenAI(s Settings) *openAI { return &openAI{settings: s, base: openAIBas
 func (*openAI) Name() string    { return NameOpenAI }
 func (*openAI) Company() string { return CompanyOpenAI }
 
+func (o *openAI) Model() string {
+	return o.settings.model(NameOpenAI, "", openAIModel)
+}
+
 func (o *openAI) Check(context.Context) Availability {
 	return checkAPIKey(o.settings, ProviderOpenAI, CompanyOpenAI, openAIKeyEnv)
 }

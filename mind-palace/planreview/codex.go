@@ -31,6 +31,10 @@ type codexReviewer struct{ settings Settings }
 func (codexReviewer) Name() string    { return NameCodex }
 func (codexReviewer) Company() string { return CompanyOpenAI }
 
+func (r codexReviewer) Model() string {
+	return r.settings.model(NameCodex, "", codexDefaultModel)
+}
+
 // codexNotice is what the user is told before Codex reviews: what its
 // commands can read (testdata/README.md).
 const codexNotice = "Codex gets the masked text and starts in an empty folder. " +
@@ -234,6 +238,11 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 		return Availability{State: StateNotConfined, Reason: err.Error(), Fix: codexConfineFix, Notice: notice}
 	}
 	return Availability{State: StateReady, Notice: notice}
+}
+
+// destination is OpenAI, by way of the gateway that the environment names.
+func (codexReviewer) destination(context.Context) destination {
+	return addressedBy("OPENAI_BASE_URL")
 }
 
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {

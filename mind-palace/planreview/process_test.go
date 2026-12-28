@@ -277,6 +277,9 @@ func fakeCLI(t *testing.T, name string, cfg fakeConfig) string {
 		"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY",
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
 		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
+		"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_FOUNDRY",
+		"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+		"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
 	} {
 		t.Setenv(key, "") // restores it after the test
 		os.Unsetenv(key)
@@ -328,6 +331,13 @@ const secretPrompt = "Review this plan: the prompt."
 
 func request(t *testing.T) Request {
 	return Request{Prompt: secretPrompt, Dir: t.TempDir(), Schema: Schema()}
+}
+
+// requestTo is request for a text that the user confirmed for this provider.
+func requestTo(t *testing.T, provider string) Request {
+	req := request(t)
+	req.Provider = provider
+	return req
 }
 
 func goodAnswer(t *testing.T, name string) fakeAnswer {
@@ -524,7 +534,7 @@ func TestCLIMessage(t *testing.T) {
 		`in "/repo dir/sub" and (/usr/lib/z)`:        `in "<path>/sub" and (<path>)`,
 		`at C:\Users\me\x.txt`:                       "at <path>",
 		"see https://example.com/a/b and run /login": "see https://example.com/a/b and run /login",
-		strings.Repeat("é", 1000):                    strings.Repeat("é", maxCLIMessage/2) + "…",
+		strings.Repeat("é", 1000):                    strings.Repeat("é", 1000), // Review.mask cuts it
 	} {
 		if got := cliMessage(in, "/repo dir"); got != want {
 			t.Errorf("cliMessage(%.40q) = %q, want %q", in, got, want)
@@ -706,7 +716,7 @@ func TestLoginFromTheEnvironment(t *testing.T) {
 				if !a.Ready() {
 					t.Fatalf("%+v", a)
 				}
-				if _, err := tc.reviewer.Review(t.Context(), request(t)); err != nil {
+				if _, err := tc.reviewer.Review(t.Context(), requestTo(t, tc.cloud())); err != nil {
 					t.Fatal(err)
 				}
 				all := calls(t, dir)
@@ -757,7 +767,7 @@ func TestACloudStaysOnWithAStoredLogin(t *testing.T) {
 			strings.Contains(a.Notice, "ANTHROPIC_API_KEY") == stored || strings.Contains(a.Notice, "no stored login") == stored {
 			t.Errorf("stored %t: %+v", stored, a)
 		}
-		if _, err := (claudeReviewer{}).Review(t.Context(), request(t)); err != nil {
+		if _, err := (claudeReviewer{}).Review(t.Context(), requestTo(t, "Amazon Bedrock")); err != nil {
 			t.Fatal(err)
 		}
 		review := lastCall(t, dir)
@@ -852,7 +862,8 @@ func TestTheNoticeNamesTheProviderThatClaudeCodeNames(t *testing.T) {
 		if !a.Ready() || strings.Contains(a.Notice, cloud) != (want != "") || !strings.Contains(a.Notice, want) {
 			t.Errorf("%s: %+v", status, a)
 		}
-		if _, err := (claudeReviewer{}).Review(t.Context(), request(t)); err != nil {
+		provider := strings.TrimSuffix(strings.TrimPrefix(want, "send the text to "), ", "+cloud)
+		if _, err := (claudeReviewer{}).Review(t.Context(), requestTo(t, provider)); err != nil {
 			t.Fatal(err)
 		}
 		// A switch that does nothing is not passed on, and nor are its credentials.
@@ -880,7 +891,8 @@ func TestAProviderWithoutAVariableIsNamed(t *testing.T) {
 		if !a.Ready() || !strings.Contains(a.Notice, want) || strings.Contains(a.Notice, "ANTHROPIC_API_KEY") {
 			t.Errorf("%s: %+v", provider, a)
 		}
-		if _, err := (claudeReviewer{}).Review(t.Context(), request(t)); err != nil {
+		named := strings.TrimSuffix(strings.TrimPrefix(want, "send the text to "), ", not to Anthropic itself")
+		if _, err := (claudeReviewer{}).Review(t.Context(), requestTo(t, named)); err != nil {
 			t.Fatal(err)
 		}
 		review := lastCall(t, dir)

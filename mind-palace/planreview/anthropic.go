@@ -35,6 +35,10 @@ func newAnthropic(s Settings) *anthropic { return &anthropic{settings: s, base: 
 func (*anthropic) Name() string    { return NameAnthropic }
 func (*anthropic) Company() string { return CompanyAnthropic }
 
+func (a *anthropic) Model() string {
+	return a.settings.model(NameAnthropic, "", anthropicModel)
+}
+
 func (a *anthropic) Check(context.Context) Availability {
 	return checkAPIKey(a.settings, ProviderAnthropic, CompanyAnthropic, anthropicKeyEnv)
 }

@@ -2,7 +2,6 @@ package planreview
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 // fake is a reviewer that contacts nobody. It records what it is sent.
 type fake struct {
 	name   string
+	model  string
 	review func(ctx context.Context, call int) (Answer, error)
 	// check is what Check answers; ready when nil.
 	check func() Availability
@@ -29,6 +29,7 @@ type fake struct {
 
 func (f *fake) Name() string    { return f.name }
 func (f *fake) Company() string { return "Fake" }
+func (f *fake) Model() string   { return f.model }
 
 func (f *fake) Check(context.Context) Availability {
 	if f.check != nil {
@@ -66,9 +67,10 @@ func waiting(ctx context.Context, _ int) (Answer, error) {
 
 var input = Input{Plan: "0001-abc", Updated: "2026-12-27T20:22:07.691Z", Content: "# A plan\n\nDo it.\n", Dir: "/repo"}
 
+// mustRun does a dry run and sends what it showed.
 func mustRun(t *testing.T, reviewers []Reviewer, in Input, opts Options) Result {
 	t.Helper()
-	res, err := Run(t.Context(), reviewers, in, opts)
+	res, err := Run(t.Context(), reviewers, in, confirmed(t, reviewers, in, opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +157,8 @@ func TestRunWithoutAReviewDoesNotSucceed(t *testing.T) {
 func TestCancelledRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	res, err := Run(ctx, []Reviewer{&fake{name: "a", review: waiting}}, input, Options{})
+	reviewers := []Reviewer{&fake{name: "a", review: waiting}}
+	res, err := Run(ctx, reviewers, input, confirmed(t, reviewers, input, Options{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +242,7 @@ func TestResultJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","digest":"` + res.Digest + `","masked":[],"repository":true,"reviews":[` +
+		want := `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","digest":"` + res.Digest + `","masked":[],"repository":true,"unconfined":false,"reviews":[` +
 			`{"reviewer":"a","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[],"questions":[]},` +
 			`{"reviewer":"b","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[{"severity":"major","section":"Testing","title":"t","problem":"p","evidence":"","suggestion":""}],"questions":[]},` +
 			`{"reviewer":"c","status":"failed","reason":"no","duration_ms":0},` +
@@ -397,7 +400,7 @@ func TestPrivateTagsThatDoNotPairUpStopTheSend(t *testing.T) {
 			t.Errorf("%s: the error quotes the text: %v", tc.name, err)
 		}
 		f := &fake{name: "a", review: good}
-		if _, err := Run(t.Context(), []Reviewer{f}, in, Options{}); err == nil || len(f.calls()) != 0 {
+		if _, err := Run(t.Context(), []Reviewer{f}, in, Options{}); err == nil || errors.Is(err, ErrNoDryRun) || len(f.calls()) != 0 {
 			t.Errorf("%s: Run gave %v after %d calls", tc.name, err, len(f.calls()))
 		}
 	}
@@ -410,8 +413,8 @@ func TestPrivateTagsThatDoNotPairUpStopTheSend(t *testing.T) {
 
 func TestInvalidPatternStopsTheRun(t *testing.T) {
 	f := &fake{name: "a", review: good}
-	if _, err := Run(t.Context(), []Reviewer{f}, input, Options{RedactPatterns: []string{"fine", "("}}); err == nil {
-		t.Error("no error")
+	if _, err := Run(t.Context(), []Reviewer{f}, input, Options{RedactPatterns: []string{"fine", "("}}); err == nil || errors.Is(err, ErrNoDryRun) {
+		t.Errorf("err = %v", err)
 	}
 	if n := len(f.calls()); n != 0 {
 		t.Errorf("the reviewer was called %d times", n)
@@ -891,71 +894,6 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 			t.Errorf("answer = %q", r.Answer)
 		}
 	})
-}
-
-func TestDigestIsOfTheTextThatIsSent(t *testing.T) {
-	digest := func(in Input, patterns ...string) string {
-		t.Helper()
-		p, err := BuildPrompt(in, patterns)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(p.Text))); p.Digest != want {
-			t.Errorf("digest %s, want %s", p.Digest, want)
-		}
-		return p.Digest
-	}
-	same := digest(input)
-	if again := digest(input); again != same {
-		t.Errorf("the same text has the digests %s and %s", same, again)
-	}
-	plan, focus := input, input
-	plan.Content += "More.\n"
-	focus.Focus = "errors"
-	for name, other := range map[string]string{"plan": digest(plan), "focus": digest(focus), "pattern": digest(input, "Do it")} {
-		if other == same {
-			t.Errorf("another %s has the same digest", name)
-		}
-	}
-	// What is not in the text does not count.
-	elsewhere := input
-	elsewhere.Dir, elsewhere.Updated = "/other", "2027-01-01T00:00:00Z"
-	if digest(elsewhere) != same {
-		t.Error("the folder or the time changed the digest")
-	}
-}
-
-func TestDigestOfSeveralTexts(t *testing.T) {
-	one := digestTexts([]string{"a"})
-	if digestTexts([]string{"a", "a"}) != one {
-		t.Error("the same text for two reviewers has another digest than for one")
-	}
-	two := digestTexts([]string{"a", "b"})
-	if two == one || two == digestTexts([]string{"b"}) || two == digestTexts([]string{"ab"}) || two == digestTexts([]string{"a", "c"}) {
-		t.Error("the digest does not cover the text of every reviewer")
-	}
-	if digestTexts([]string{"b", "a", "b"}) != two {
-		t.Error("the order of the reviewers changed the digest")
-	}
-}
-
-func TestRunSendsOnlyTheExpectedText(t *testing.T) {
-	r := &fake{name: "a", review: good, check: func() Availability {
-		t.Error("the reviewer was started")
-		return Availability{}
-	}}
-	_, err := Run(t.Context(), []Reviewer{r}, input, Options{Expect: digestTexts([]string{"another text"})})
-	if !errors.Is(err, ErrChanged) || len(r.calls()) != 0 {
-		t.Errorf("err = %v, %d calls", err, len(r.calls()))
-	}
-	r.check = nil
-	res := mustRun(t, []Reviewer{r}, input, Options{})
-	if res.Digest != digestTexts([]string{r.calls()[0].Prompt}) {
-		t.Errorf("the digest %s is not of the text that was sent", res.Digest)
-	}
-	if again := mustRun(t, []Reviewer{r}, input, Options{Expect: res.Digest}); again.Digest != res.Digest || !again.Succeeded() {
-		t.Errorf("the expected text was not sent: %+v", again)
-	}
 }
 
 // The prompt says whether there is a repository to read, and says nothing
