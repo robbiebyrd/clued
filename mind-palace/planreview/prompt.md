@@ -13,7 +13,7 @@ Words such as [PRIVATE] or [REDACTED:name] stand where something was removed on 
 - Look for what would make the design fail, or cost much to change later: a wrong assumption, a missing case, a contradiction between two sections, a risk to security or data, a part that can not work as described, a much simpler way to the same goal.
 - Report few findings, each one substantial. Leave out style, wording, formatting and general advice. When nothing would change the design, report no findings.
 - Say in which section of the plan each problem is, and give the evidence: quote the plan, or name the file and what it holds. A problem you can not support is a question, not a finding.
-- If you can read the repository, read only what the plan names and what you need to check a claim. Change nothing and run nothing. If you can not read it, do not guess what the code does.
+- {{repository}}
 
 # The answer
 

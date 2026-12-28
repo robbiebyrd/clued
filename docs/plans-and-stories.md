@@ -149,12 +149,13 @@ mind-palace plan reviewers                             # who is ready; contacts 
 mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
 mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
 mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run
+mind-palace plan review 0043-r7l --reviewer codex --repository   # Codex may also read the repository, unmasked
 mind-palace plan review-key set openai                 # store an API key; asks for it
 ```
 
 `--dry-run` prints the whole text as `prompt`, its size as `bytes`, and under
 `masked` the names of the masking rules that found something. With the same
-`--focus`, a review of the unchanged plan sends that same text. To be sure of
+`--focus` and `--repository`, a review of the unchanged plan sends that same text. To be sure of
 it, give the `digest` that the dry run prints in `--expect`: if the plan, the
 focus or the masking changed in between, the command stops and sends nothing.
 `--reviewer`
@@ -166,23 +167,26 @@ is still open.
 
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
-| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included; outside it only the system folders and Codex's own program. clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
-| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | The text, and **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold | `gpt-6.3-astra` |
+| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
 | `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
 | `anthropic` | Anthropic | `ANTHROPIC_API_KEY`, or the stored key `anthropic` | Only the text that is sent | `claude-opus-5-6` |
 
 The text is clued's instructions to the reviewer, your `--focus` and the plan
-without its front matter. Masking covers only this text. What `codex` or
-`claude` reads in a file is not masked and can go to its company, so choose
-`antigravity` or an API reviewer when a file must not get there. All three
-installed CLIs are started so that they change no files, and without the
-variables of your environment that look like a secret by name or by value; the
-commands that `codex` runs see only `HOME`, `PATH` and the like. None of them
-reads your files outside the repository: the plugin's config file with its
-stored keys is out of their reach. `plan reviewers` prints these warnings as
-`notice`.
+without its front matter. Masking covers only this text. `codex` and `claude`
+start in an empty folder that is removed afterwards. With `--repository` they
+start in the repository and can check the plan against the code, but what they
+read there is not masked and can go to their company. The flag is for one run,
+and no setting turns it on; `antigravity` and an API reviewer get the text
+alone in any case.
+All three installed CLIs are started so that they
+change no files, and without the variables of your environment that look like
+a secret by name or by value; the commands that `codex` runs see only `HOME`,
+`PATH` and the like. None of them reads your files outside the folder it starts in: the
+plugin's config file with its stored keys is out of their reach. `plan
+reviewers` prints these warnings as `notice`.
 
 Three things to know about `antigravity`. `agy` keeps a transcript of each
 review, the text and the answer, in `~/.gemini/antigravity-cli/brain` on your
@@ -294,7 +298,8 @@ exit codes are in [PROTOCOL.md](../PROTOCOL.md#9-the-command-line).
 `clued-brainstorm` offers a review once the design is written. It lists the
 reviewers that are ready with their companies, and recommends one from another
 company than the agent's own model, which shares fewer of its blind spots. It
-sends nothing before you have chosen. Then it checks the findings against the
+sends nothing before you have chosen. Whether `codex` or `claude` may read the
+repository is a question of its own, and no answer means no. Then it checks the findings against the
 plan and the code, and works through them with you: those that would change a
 decision come to you one at a time.
 

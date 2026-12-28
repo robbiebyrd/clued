@@ -59,10 +59,13 @@ type fakeConfig struct {
 
 // fakeCall is what the fake CLI received; a line of calls.jsonl.
 type fakeCall struct {
-	Args  []string
-	Env   []string
-	Dir   string
-	Stdin string
+	Args []string
+	Env  []string
+	Dir  string
+	// DirMode and DirNames are the mode of Dir and what is in it.
+	DirMode  os.FileMode
+	DirNames []string
+	Stdin    string
 	// Schema and SchemaMode are the --output-schema file and the mode of its
 	// folder, TempDir.
 	Schema, TempDir string
@@ -95,6 +98,13 @@ func fakeMain(name string) int {
 	}
 	call := fakeCall{Args: os.Args[1:], Env: os.Environ()}
 	call.Dir, _ = os.Getwd()
+	if info, err := os.Stat(call.Dir); err == nil {
+		call.DirMode = info.Mode().Perm()
+	}
+	entries, _ := os.ReadDir(call.Dir)
+	for _, e := range entries {
+		call.DirNames = append(call.DirNames, e.Name())
+	}
 	record := func() {
 		line, _ := json.Marshal(call)
 		f, err := os.OpenFile(filepath.Join(dir, "calls.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -495,5 +505,109 @@ func TestCLIMessage(t *testing.T) {
 		if got := cliMessage(in, "/repo dir"); got != want {
 			t.Errorf("cliMessage(%.40q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// repository is a folder with a file in it.
+func repository(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A CLI reviewer gets the text alone: it starts in an empty folder of its own,
+// which is gone afterwards, however the review ended.
+func TestCLIStartsInAnEmptyFolder(t *testing.T) {
+	good := map[string]fakeAnswer{} // read before the folder changes
+	for _, r := range cliReviewers() {
+		good[r.Name()] = goodAnswer(t, r.Name())
+	}
+	t.Chdir(repository(t)) // where the command itself runs
+	for _, r := range cliReviewers() {
+		for name, tc := range map[string]struct {
+			answer  fakeAnswer
+			timeout time.Duration
+			status  string
+		}{
+			"good":           {good[r.Name()], 0, StatusOK},
+			"failed":         {fakeAnswer{Code: 3}, 0, StatusFailed},
+			"invalid answer": {fakeAnswer{Last: "Fine.", Stdout: `{"is_error": false, "result": "Fine."}`}, 0, StatusInvalidAnswer},
+			"timeout":        {fakeAnswer{Hang: true}, 3 * time.Second, StatusTimeout}, // the fake has started by then, also with -race
+		} {
+			t.Run(r.Name()+" "+name, func(t *testing.T) {
+				dir := fakeCLI(t, r.Name(), fakeConfig{SignedIn: true, Review: tc.answer})
+				in := input
+				in.Dir = ""
+				res := mustRun(t, []Reviewer{r}, in, Options{Timeout: tc.timeout})
+				if res.Reviews[0].Status != tc.status || res.Repository {
+					t.Errorf("%+v", res)
+				}
+				call := lastCall(t, dir)
+				if call.Stdin == "" {
+					t.Fatal("no review was started")
+				}
+				if len(call.DirNames) != 0 {
+					t.Errorf("the folder holds %q", call.DirNames)
+				}
+				if filepath.Separator == '/' && call.DirMode != 0o700 {
+					t.Errorf("the folder has mode %o", call.DirMode)
+				}
+				if _, err := os.Stat(call.Dir); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the folder was not removed: %v", err)
+				}
+				checkStartFolder(t, r.Name(), call)
+			})
+		}
+	}
+}
+
+func TestCLIStartsInTheRepositoryWhenAllowed(t *testing.T) {
+	for _, r := range cliReviewers() {
+		dir := fakeCLI(t, r.Name(), fakeConfig{SignedIn: true, Review: goodAnswer(t, r.Name())})
+		in := input
+		in.Dir = repository(t)
+		res := mustRun(t, []Reviewer{r}, in, Options{})
+		if res.Reviews[0].Status != StatusOK || !res.Repository {
+			t.Errorf("%s: %+v", r.Name(), res)
+		}
+		call := lastCall(t, dir)
+		want, _ := filepath.EvalSymlinks(in.Dir)
+		got, _ := filepath.EvalSymlinks(call.Dir)
+		if r.Name() == NameAntigravity {
+			// Never the repository: agy runs the hooks of the folder it is in.
+			if got == want || len(call.DirNames) != 0 {
+				t.Errorf("%s: started in %q, which holds %q", r.Name(), call.Dir, call.DirNames)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: folder %q, want %q", r.Name(), got, want)
+		}
+		if _, err := os.Stat(filepath.Join(in.Dir, ".env")); err != nil {
+			t.Errorf("%s: the repository was touched: %v", r.Name(), err)
+		}
+		checkStartFolder(t, r.Name(), call)
+	}
+}
+
+// checkStartFolder: the folder that Codex's profile grants is the one it was
+// started in.
+func checkStartFolder(t *testing.T, name string, call fakeCall) {
+	t.Helper()
+	if name != NameCodex {
+		return
+	}
+	i := slices.Index(call.Args, "-C")
+	if i < 0 {
+		t.Fatalf("no -C in %q", call.Args)
+	}
+	if pwd, _ := call.env("PWD"); call.Args[i+1] != pwd || filepath.Base(pwd) != filepath.Base(call.Dir) {
+		t.Errorf("-C %q, started in %q", call.Args[i+1], call.Dir)
+	}
+	if !strings.Contains(strings.Join(call.Args, " "), `":workspace_roots"="read"`) {
+		t.Errorf("the profile does not grant the folder: %q", call.Args)
 	}
 }

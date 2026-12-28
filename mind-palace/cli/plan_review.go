@@ -36,6 +36,8 @@ type dryRun struct {
 	Updated string `json:"updated"`
 	// Reviewers are the --reviewer values as typed.
 	Reviewers []string `json:"reviewers"`
+	// Repository says whether the CLI reviewers could read the repository.
+	Repository bool `json:"repository"`
 	planreview.Prompt
 }
 
@@ -79,6 +81,7 @@ func (kc *kindCommands) planReviewCmd() *cobra.Command {
 		timeout time.Duration
 		dry     bool
 		expect  string
+		inRepo  bool
 	)
 	c := &cobra.Command{
 		Use:   "review " + kc.arg() + " --reviewer name[:model]",
@@ -90,6 +93,10 @@ The plan is masked before it is sent: credentials, <private> spans and matches
 of your redactPatterns are taken out. The rest leaves this machine for each
 reviewer's company. --dry-run contacts nobody and prints the exact text with
 its digest. With that digest in --expect, a run sends this text or nothing.
+
+A reviewer of kind cli gets that text alone and starts in an empty folder. With
+--repository it starts in the repository, for this run, and can read every file
+there: the unmasked plan file and files that git ignores too.
 
 Exit code 0 when at least one reviewer gave a review, 1 when none did; the
 result on stdout then has "ok": false and says why for each.
@@ -112,19 +119,20 @@ status is still open.`,
 			// Interrupted, the reviewers' processes are ended first.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, expect)
+			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, inRepo, expect)
 		},
 	}
 	f := c.Flags()
 	f.StringArrayVar(&specs, "reviewer", nil, "a reviewer, name or name:model (repeatable)")
 	f.StringVar(&focus, "focus", "", "what the reviewers should look at most")
 	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds, else the reviewer's own)")
+	f.BoolVar(&inRepo, "repository", false, "let the reviewers of kind cli read the repository in this run, unmasked files included")
 	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt and its size")
 	f.StringVar(&expect, "expect", "", "the digest of a dry run; send nothing when the text is not that one any more")
 	return c
 }
 
-func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry bool, expect string) error {
+func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry, inRepo bool, expect string) error {
 	if err := kc.checkSessionConfig(); err != nil {
 		return kc.badRequest(err.Error())
 	}
@@ -156,10 +164,10 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	if err := planreview.CheckPlanType(doc.FrontMatter.Type); err != nil {
 		return kc.badRequest(err.Error())
 	}
-	dir := workingDir()
-	in := planreview.Input{
-		Plan: doc.ID(), Updated: doc.FrontMatter.Updated, Content: doc.Content, Focus: focus,
-		Dir: cmp.Or(gitinfo.Root(ctx, dir), dir),
+	in := planreview.Input{Plan: doc.ID(), Updated: doc.FrontMatter.Updated, Content: doc.Content, Focus: focus}
+	if inRepo {
+		dir := workingDir()
+		in.Dir = cmp.Or(gitinfo.Root(ctx, dir), dir)
 	}
 
 	if dry {
@@ -167,7 +175,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 		if err != nil {
 			return kc.badRequest(err.Error())
 		}
-		return kc.printReview(true, dryRun{Plan: in.Plan, Updated: in.Updated, Reviewers: append([]string{}, specs...), Prompt: prompt})
+		return kc.printReview(true, dryRun{Plan: in.Plan, Updated: in.Updated, Reviewers: append([]string{}, specs...), Repository: inRepo, Prompt: prompt})
 	}
 
 	res, err := planreview.Run(ctx, chosen, in, planreview.Options{

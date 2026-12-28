@@ -42,6 +42,15 @@ type Prompt struct {
 	private  []*regexp.Regexp
 }
 
+// What the prompt says of the repository. Every reviewer of a run gets the same
+// text, so each of the two is also true for one of kind api.
+const (
+	withRepository = "If you can read the repository, read only what the plan names and what you need to check a claim. " +
+		"Change nothing and run nothing. If you can not read it, do not guess what the code does."
+	withoutRepository = "You can not read the repository: this text is all you get, and a folder you may be running in is empty. " +
+		"Do not look for files and run nothing. Do not guess what the code does: take your evidence from the plan."
+)
+
 // BuildPrompt returns the exact text that Run sends to every reviewer for the
 // same input and patterns. It contacts nobody. The whole text is masked with
 // the built-in rules, the <private> spans and patterns, the user's
@@ -65,10 +74,15 @@ func BuildPrompt(in Input, patterns []string) (Prompt, error) {
 	if focus == "" {
 		focus = noFocus
 	}
+	repository := withoutRepository
+	if in.Dir != "" {
+		repository = withRepository
+	}
 	// One pass, so that a placeholder in the focus or the plan stays as it is.
 	text, masked := redactor.String(strings.NewReplacer(
 		"{{marker}}", marker(focus, in.Content),
 		"{{focus}}", focus,
+		"{{repository}}", repository,
 		"{{plan}}", strings.TrimRight(in.Content, "\n"),
 	).Replace(promptTemplate))
 	names := redact.Merge(append([]string{}, masked...), fired)

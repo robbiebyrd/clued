@@ -33,21 +33,21 @@ func (codexReviewer) Company() string { return CompanyOpenAI }
 
 // codexNotice is what the user is told before Codex reviews: what its
 // commands can read (testdata/README.md).
-const codexNotice = "Codex runs in the repository and can read every file in it, the plan file as it is " +
-	"and files that git ignores, such as a .env, among them. " +
-	"Masking covers only the text that is sent. What Codex reads can go to OpenAI. " +
-	"clued checks before each review that Codex's commands see no file of yours outside the repository, " +
+const codexNotice = "Codex gets the masked text and starts in an empty folder. " +
+	"With --repository it starts in the repository and can read every file in it, the plan file as it is " +
+	"and files that git ignores, such as a .env, among them; that is not masked and can go to OpenAI. " +
+	"clued checks before each review that Codex's commands see no file of yours outside the folder it starts in, " +
 	"and does not start Codex when that does not hold."
 
 // codexProfile names the permission profile that a review runs under.
 const codexProfile = "clued-review"
 
 // errNotConfined is why Codex was not started.
-var errNotConfined = errors.New("codex could not be shown to keep what its commands read to the repository, " +
+var errNotConfined = errors.New("codex could not be shown to keep what its commands read to the folder it starts in, " +
 	"so it was not started; a reviewer of kind api gets only the text")
 
 // codexFolders are the folders that Codex's commands must be able to read
-// besides the repository: Codex starts itself again inside its sandbox, and
+// besides the folder it starts in: Codex starts itself again inside its sandbox, and
 // without its own program no command runs. Only a folder that is Codex's
 // package counts, with codex-package.json in it and the program in its bin/:
 // the one that Codex installs itself as, or the one beside the launcher of
@@ -113,8 +113,8 @@ func within(path, dir string) bool {
 
 // codexProfileArgs are the settings of the profile, the same for the try
 // before a review and for the review: the commands of Codex read the system
-// folders (":minimal"), the working folder and Codex itself, write nothing
-// and have no network.
+// folders (":minimal"), the folder that -C names and Codex itself, write
+// nothing and have no network.
 func codexProfileArgs(program string) []string {
 	return []string{
 		"-c", "permissions." + codexProfile + ".filesystem=" + codexFilesystem(codexFolders(program)),
@@ -256,7 +256,10 @@ func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) 
 	}
 	args = append(args, profile...)
 	args = append(args,
-		// A plan can live outside a git repository. The flag does not make
+		// The folder that the profile grants as the workspace: the one Codex
+		// starts in, empty or the repository.
+		"-C", req.Dir,
+		// Neither an empty folder nor every plan is in a git repository. The flag does not make
 		// Codex trust the folder: its .codex/config.toml stays unread.
 		"--skip-git-repo-check",
 		"--model", model,

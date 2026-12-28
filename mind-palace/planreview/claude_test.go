@@ -65,8 +65,14 @@ func TestClaudeKeyIsRemovedWhenThereIsALogin(t *testing.T) {
 
 func TestClaudeNotice(t *testing.T) {
 	fakeCLI(t, NameClaude, fakeConfig{SignedIn: true})
-	if a := (claudeReviewer{}).Check(t.Context()); !a.Ready() || !strings.Contains(a.Notice, "repository") || !strings.Contains(a.Notice, "git ignores") {
-		t.Errorf("the notice does not say what Claude Code can read: %+v", a)
+	a := claudeReviewer{}.Check(t.Context())
+	if !a.Ready() {
+		t.Errorf("%+v", a)
+	}
+	for _, want := range []string{"empty folder", "--repository", "every file in it", "plan file", "git ignores", "Anthropic"} {
+		if !strings.Contains(a.Notice, want) {
+			t.Errorf("no %q in %q", want, a.Notice)
+		}
 	}
 }
 

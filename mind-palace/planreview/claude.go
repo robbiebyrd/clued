@@ -22,10 +22,10 @@ const anthropicAPIKey = "ANTHROPIC_API_KEY"
 const claudeLoginFix = "claude auth login"
 
 // claudeNotice is what the user is told before Claude Code reviews: its file
-// tools reach the whole repository (testdata/README.md).
-const claudeNotice = "Claude Code runs in the repository and can read every file in it, the plan file as it is " +
-	"and files that git ignores, such as a .env, among them. " +
-	"Masking covers only the text that is sent. What Claude Code reads can go to Anthropic."
+// tools reach the whole folder it starts in (testdata/README.md).
+const claudeNotice = "Claude Code gets the masked text and starts in an empty folder. " +
+	"With --repository it starts in the repository and can read every file in it, the plan file as it is " +
+	"and files that git ignores, such as a .env, among them; that is not masked and can go to Anthropic."
 
 // claudeReviewer asks the installed Claude Code, with the user's login. What
 // the CLI does is recorded in testdata/README.md.
@@ -82,6 +82,8 @@ func (r claudeReviewer) Review(ctx context.Context, req Request) (Answer, error)
 	}
 	res, err := runCLI(ctx, NameClaude, req.Dir, childEnv(os.Environ(), keep...), req.Prompt,
 		"-p",
+		// Confines the file tools to req.Dir. They stay when that is empty:
+		// they find nothing there, and one command line was tried.
 		"--restricted",
 		"--tools", "Read,Grep,Glob",
 		"--strict-mcp-config",

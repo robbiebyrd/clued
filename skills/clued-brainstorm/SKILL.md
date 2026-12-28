@@ -138,15 +138,21 @@ A reviewer that is not listed is not in this version: treat it as not ready. For
 
 When none is ready, say what would make one ready and go to Finish. On "no review", go to Finish.
 
+### Ask whether it may read the repository
+
+Only when a chosen reviewer is of kind `cli`. Without more it gets the masked text alone and starts in an empty folder. With `--repository` it starts in the repository and can check the plan against the code, but masking does not cover what it reads there.
+
+Ask this apart from the send, as the one question of its message: may it read the repository? Say that this opens every file there to it and its company, the unmasked plan file and files that git ignores, such as a `.env`, among them. No answer is a no, and so is an answer to something else. Pass `--repository` only after a yes, for this round only: it holds for all chosen reviewers of kind `cli`.
+
 ### Say what is sent
 
-Run `plan review <id> --dry-run`, with the same `--focus` as the review if it gets one. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes`, its `digest` and the masking rules that fired as `masked`. Keep the `digest` for the run. Tell the user, in one message:
+Run `plan review <id> --dry-run`, with the same `--focus` and `--repository` as the review if it gets them. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes`, its `digest` and the masking rules that fired as `masked`. Keep the `digest` for the run. Tell the user, in one message:
 
 - The size, and to which company each chosen reviewer sends the plan.
 - What was masked: name the rules in `masked`. Masking finds credentials, not business secrets.
 - When the command stops because the private tags do not pair up: nothing was sent. Say which line it names, and fix the plan with the user (close the span, or write the tag in another way where the plan only names it) before another try.
-- For `codex` and `claude`: each runs in the repository and can read its files, the unmasked plan file included, so masking covers only the text that is sent. Outside the repository it is kept from the user's files, which the `notice` describes.
-- For `antigravity` and a reviewer of kind `api`: it gets only that text.
+- For `codex` and `claude`: whether it can read the repository, which is `repository` in the result. If it can, it reads files as they are, the unmasked plan file included, so masking covers only the text that is sent. Outside the folder it starts in it is kept from the user's files, which the `notice` describes.
+- For `antigravity` and a reviewer of kind `api`: it gets only that text, in both cases.
 - The reviewer's `notice`, when it has one, before its first use.
 
 End with the question whether to send it. Without a yes, send nothing. If the plan or the focus changes before the run, do the dry run again and ask again.
@@ -156,7 +162,7 @@ End with the question whether to send it. Without a yes, send nothing. If the pl
 Say that it can take a few minutes, with `gemini` up to 15. Then run this once:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/clued" plan review <id> --expect <digest> --reviewer <name> [--reviewer <name>] [--focus '<what to look at most>']
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" plan review <id> --expect <digest> --reviewer <name> [--reviewer <name>] [--focus '<what to look at most>'] [--repository]
 ```
 
 - **Digest.** Always pass the `digest` of the dry run that the user said yes to in `--expect`. The command then sends that text or nothing. When it refuses with `Conflict` (exit code 9), the plan changed since the dry run and nothing was sent: do the dry run again, show the user what it says now, and ask again. Never take the new digest without a new yes, and never leave `--expect` out.

@@ -4711,7 +4711,7 @@ ready [--limit n] [--milestone m] [--tag t] [--unassigned]                      
 Plans only, for a review by other AI models:
 
 ```
-plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--dry-run | --expect <digest>]
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--dry-run | --expect <digest>]
 plan reviewers
 plan review-key set|remove openai|anthropic|gemini
 ```
@@ -4737,10 +4737,15 @@ wins over `planReview.models`. `--focus` says what to look at most.
 minutes for `gemini`, 5 for the others). `--expect` takes the `digest` of a dry run: when
 the text to send is not that one any more, nothing is sent, no reviewer is
 started, and the error is `Conflict` (exit 9). Without it, the plan is sent as
-it is now. It prints:
+it is now. A reviewer of kind `cli` gets the masked text
+alone: it starts in a new empty folder (mode 0700) that is removed when it has
+ended. With `--repository` it starts in the repository and can read every file
+there, unmasked. The flag is for one run: no config key and no variable does
+the same, and for `antigravity` and an `api` reviewer it opens nothing. `repository` in the
+result says which of the two it was, and so does the prompt. It prints:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"],
+{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"], "repository": false,
  "reviews": [
   {"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 41200, "usage": {"input_tokens": 9000, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1200}, "cost_usd": 0.02,
    "verdict": "ready|needs_changes|rethink", "summary": "…",
@@ -4781,12 +4786,12 @@ for an unknown plan, and `Conflict` (exit 9) for a text that is not the one of
 `--expect`.
 
 `--dry-run` contacts nobody, needs no `--reviewer` and prints the exact text a
-run would send. `bytes` is the size of `prompt`, `digest` its digest for
+run with the same `--focus` and `--repository` would send. `bytes` is the size of `prompt`, `digest` its digest for
 `--expect`; `reviewers` are the
 `--reviewer` values as typed:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "repository": false, "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
 ```
 
 `plan reviewers` contacts nobody and exits 0:
@@ -4801,13 +4806,13 @@ run would send. `bytes` is the size of `prompt`, `digest` its digest for
 ```
 
 `kind` is `cli` for a reviewer that runs on this machine, `api` for one that
-is sent the text over the network. `codex` and `claude` run in the repository
-and can read it; `antigravity` and every `api` reviewer see only the text
-sent. A `cli` reviewer runs
+is sent the text over the network. `codex` and `claude` can read the
+repository with `--repository`; `antigravity` and every `api` reviewer see
+only the text sent. A `cli` reviewer runs
 without the variables of the environment that look like a secret by name or
 by value, apart from its own provider's key when it has no login; the
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
-nothing outside the repository but the system folders and Codex's own
+nothing outside the folder it starts in but the system folders and Codex's own
 package. That is a permission profile, which `plan review` tries with
 `codex sandbox` before each review: when a file beside a temporary folder
 can be read, or none in it, Codex is not started and its review is `failed`.

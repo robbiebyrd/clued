@@ -237,7 +237,7 @@ func TestResultJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","digest":"` + res.Digest + `","masked":[],"reviews":[` +
+		want := `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","digest":"` + res.Digest + `","masked":[],"repository":true,"reviews":[` +
 			`{"reviewer":"a","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[],"questions":[]},` +
 			`{"reviewer":"b","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[{"severity":"major","section":"Testing","title":"t","problem":"p","evidence":"","suggestion":""}],"questions":[]},` +
 			`{"reviewer":"c","status":"failed","reason":"no","duration_ms":0},` +
@@ -932,5 +932,39 @@ func TestRunSendsOnlyTheExpectedText(t *testing.T) {
 	}
 	if again := mustRun(t, []Reviewer{r}, input, Options{Expect: res.Digest}); again.Digest != res.Digest || !again.Succeeded() {
 		t.Errorf("the expected text was not sent: %+v", again)
+	}
+}
+
+// The prompt says whether there is a repository to read, and says nothing
+// that is false for a reviewer of kind api.
+func TestPromptSaysWhetherTheRepositoryCanBeRead(t *testing.T) {
+	without := input
+	without.Dir = ""
+	const alone, open = "You can not read the repository", "If you can read the repository"
+	for _, tc := range []struct {
+		in          Input
+		says, never string
+	}{{without, alone, open}, {input, open, alone}} {
+		prompt, err := BuildPrompt(tc.in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt.Text, tc.says) || strings.Contains(prompt.Text, tc.never) || strings.Contains(prompt.Text, "{{") {
+			t.Errorf("folder %q: want %q and not %q in:\n%s", tc.in.Dir, tc.says, tc.never, prompt.Text)
+		}
+		if tc.in.Dir != "" && strings.Contains(prompt.Text, tc.in.Dir) {
+			t.Error("the prompt names the folder")
+		}
+	}
+}
+
+// An API reviewer needs no folder and gets none.
+func TestNoFolderForAnAPIReviewer(t *testing.T) {
+	in := input
+	in.Dir = ""
+	f := &fake{name: NameOpenAI, review: good}
+	mustRun(t, []Reviewer{f}, in, Options{})
+	if dir := f.calls()[0].Dir; dir != "" {
+		t.Errorf("folder %q", dir)
 	}
 }

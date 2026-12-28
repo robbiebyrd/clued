@@ -362,8 +362,8 @@ func TestPlanReviewRun(t *testing.T) {
 		if strings.Contains(req.Prompt, fakeCredential) || strings.Contains(req.Prompt, "customer-4711") {
 			t.Error("a credential or a match of the user's pattern reached the reviewer")
 		}
-		if want, _ := filepath.EvalSymlinks(e.repo); req.Dir != want && req.Dir != e.repo {
-			t.Errorf("dir = %s, want %s", req.Dir, e.repo)
+		if _, err := os.Stat(req.Dir); req.Dir == "" || !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("dir = %q, want an empty folder that is gone now (%v)", req.Dir, err)
 		}
 	}
 	slices.Sort(models)
@@ -660,6 +660,35 @@ func TestPlanReviewHelp(t *testing.T) {
 	for _, want := range []string{"`mind-palace review`", "status is still open", "masked", "leaves this machine"} {
 		if !strings.Contains(strings.Join(strings.Fields(r.stdout), " "), want) {
 			t.Errorf("the help lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}
+
+// Only the flag lets a CLI reviewer into the repository, and only for one run.
+func TestPlanReviewRepository(t *testing.T) {
+	e := newReviewEnv(t)
+	e.writeConfig(t, `{"repository": true, "planReview": {"repository": true}}`)
+	t.Setenv("CLUED_PLAN_REVIEW_REPOSITORY", "true")
+	root, err := filepath.EvalSymlinks(e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []bool{true, false} {
+		codex := &fakeReviewer{name: planreview.NameCodex}
+		args := []string{"review", e.plan, "--reviewer", "codex"}
+		if flag {
+			args = append(args, "--repository")
+		}
+		r := e.run(t, "", []*fakeReviewer{codex}, args...)
+		if r.code != 0 || result(t, r)["repository"] != flag {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		if got, _ := filepath.EvalSymlinks(codex.reqs[0].Dir); (got == root) != flag {
+			t.Errorf("%v: dir = %q", args, codex.reqs[0].Dir)
+		}
+		dry := e.run(t, "", []*fakeReviewer{codex}, append(args, "--dry-run")...)
+		if dry.code != 0 || result(t, dry)["repository"] != flag || result(t, dry)["prompt"] != codex.reqs[0].Prompt {
+			t.Errorf("%v: the dry run differs from the run: %+v", args, dry)
 		}
 	}
 }

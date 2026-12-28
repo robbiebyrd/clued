@@ -476,3 +476,29 @@ func TestBrainstormHandlesReviewResults(t *testing.T) {
 		}
 	}
 }
+
+// TestBrainstormAsksForTheRepositoryApart: a CLI reviewer gets the text alone
+// unless the user said yes to a question of its own, and that question stands
+// before the dry run, whose text depends on the answer.
+func TestBrainstormAsksForTheRepositoryApart(t *testing.T) {
+	skill := brainstormSkill(t)
+	checkCommand(t, remoteEnv(t, remoteHome(t, "", ""), closedPort(t)), "plan review <id> --repository")
+	_, section, found := strings.Cut(skill, "\n### Ask whether it may read the repository\n")
+	if !found {
+		t.Fatal("no question about the repository")
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	for _, want := range []string{"`cli`", "apart from the send", "the unmasked plan file", "git ignores", "No answer is a no", "`--repository`", "only after a yes"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the question about the repository does not say %q", want)
+		}
+	}
+	if ask, dry := strings.Index(skill, section), strings.Index(skill, "--dry-run"); ask > dry {
+		t.Errorf("the question (%d) stands after the dry run (%d)", ask, dry)
+	}
+	for _, c := range reviewCommands(t, skill) {
+		if c.sends() && strings.Contains(c.line, "--repository") && !strings.Contains(c.line, "[--repository]") {
+			t.Errorf("%q passes --repository without a condition", c.line)
+		}
+	}
+}

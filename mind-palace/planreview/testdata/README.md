@@ -25,8 +25,10 @@ Durations are single runs.
 - Leave `$schema` out of the findings schema: `claude` refuses the 2020-12 one.
 - Read `is_error`, not `subtype`, from `claude`: a failure also says
   `"subtype": "success"`.
-- Neither CLI is kept from the unmasked plan file: both can read any file in
-  the repository. Outside it, `claude --restricted` refuses, and Codex sees
+- In the repository neither CLI is kept from the unmasked plan file: both can
+  read any file there. So the adapters start them in an empty folder unless
+  the user passes `--repository` ([below](#from-an-empty-folder)). Outside the
+  folder they start in, `claude --restricted` refuses, and Codex sees
   only the system folders and its own program, but only under a permission
   profile and without `--sandbox`: `--sandbox read-only` reads every file the
   user can read, and wins over the profile. The adapter tries the profile
@@ -91,10 +93,10 @@ codex exec - --ephemeral --ignore-user-config
   -c 'default_permissions="clued-review"'
   -c 'permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read","<folder of Codex>"="read"}'
   -c 'permissions.clued-review.network={enabled=false}'
-  --skip-git-repo-check --model <model> --json --output-schema <file> -o <file>
+  -C <folder> --skip-git-repo-check --model <model> --json --output-schema <file> -o <file>
 ```
 
-Folder: the repository. Prompt: stdin.
+Folder: an empty one, or the repository with `--repository`. Prompt: stdin.
 
 | Part | Why |
 |---|---|
@@ -108,6 +110,7 @@ Folder: the repository. Prompt: stdin.
 | `--disable apps`, `plugins`, `remote_plugin` | Without them a run fetched the account's app tools and **updated an installed remote plugin** under `~/.codex/plugins/cache`. With them only `models_cache.json` changed. The three were tried together, not one by one |
 | `-c approval_policy="never"` | Removes the approval warning on stderr. `exec` rejects approval requests in any case. `-c` is called deprecated in `--help`, and works |
 | `-c shell_environment_policy.inherit="core"` | The commands that Codex runs then see `HOME`, `LANG`, `LOGNAME`, `PATH`, `PWD`, `SHELL` and `USER` and nothing else of the environment. Without it they see every variable, also one whose name holds `TOKEN`: the default excludes are off. Tried with `codex sandbox -- /usr/bin/env`, which calls no model |
+| `-C` | Names the folder that `:workspace_roots` stands for, the one Codex is started in, as the try before the review does |
 | `--skip-git-repo-check` | A plan can live outside a git repository, where Codex refuses to run without it. It does not trust the folder: a project's `.codex/config.toml` stayed unread and its MCP server did not start, with and without a repository (`Untrusted project-local configuration is disabled.` on stderr). Not tried: a project that the user's `config.toml` trusts |
 | `--model` | `--json` never names the model, so the adapter has to know it. The default was `gpt-6.3-astra` |
 | `--json` | Token usage by kind, and errors as events. Without it stderr has one total only |
@@ -187,7 +190,7 @@ claude -p --restricted --tools "Read,Grep,Glob" --strict-mcp-config
   --model <model>
 ```
 
-Folder: the repository. Prompt: stdin. Every flag of the design exists under
+Folder: an empty one, or the repository with `--repository`. Prompt: stdin. Every flag of the design exists under
 that name.
 
 | Part | Why |
@@ -344,6 +347,24 @@ Tried on 2026-12-27 with Codex 0.179.0 on Linux, where the sandbox is
   its default sandbox and read every file. In each of them the try decides:
   when it does not hold, Codex is not started. Record again when the
   version moves.
+
+### From an empty folder
+
+Tried on 2026-12-28 with the same two versions. Each command above ran once in
+a new empty folder of mode 0700 under the system's temporary folder, with the
+findings schema and the prompt "Reply with the word ok":
+
+| CLI | Result |
+|---|---|
+| `codex exec` with `-C <the folder>` | exit 0, a valid answer, stderr empty, 10,798 tokens in and 27 out |
+| `claude -p`, with its three file tools | exit 0, a valid answer, stderr empty, 2.8 s |
+
+Both left the folder empty. `codex sandbox` under the profile listed the empty
+folder and did not find a file beside it.
+
+Claude Code keeps `--tools "Read,Grep,Glob"` there: the tools find nothing in
+the folder, `--restricted` keeps them in it, and one command line serves both
+cases. A run without tools was not tried.
 
 ## Antigravity CLI 1.6.4
 

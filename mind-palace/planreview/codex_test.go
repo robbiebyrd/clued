@@ -13,7 +13,8 @@ import (
 func TestCodexGoodAnswer(t *testing.T) {
 	dir := fakeCLI(t, NameCodex, fakeConfig{Review: goodAnswer(t, NameCodex)})
 	r := codexReviewer{Settings{Models: map[string]string{NameCodex: "configured"}}}
-	answer, err := r.Review(t.Context(), request(t))
+	req := request(t)
+	answer, err := r.Review(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +28,11 @@ func TestCodexGoodAnswer(t *testing.T) {
 
 	call := lastCall(t, dir)
 	args := slices.Clone(call.Args)
+	if i := slices.Index(args, "-C"); i < 0 || args[i+1] != req.Dir {
+		t.Errorf("-C does not name the start folder: %q", args)
+	} else {
+		args[i+1] = "<folder>"
+	}
 	for _, flag := range []string{"--output-schema", "-o"} {
 		i := slices.Index(args, flag)
 		if i < 0 {
@@ -44,7 +50,7 @@ func TestCodexGoodAnswer(t *testing.T) {
 		"-c", `default_permissions="clued-review"`,
 		"-c", `permissions.clued-review.filesystem={":minimal"="read",":workspace_roots"="read"}`,
 		"-c", `permissions.clued-review.network={enabled=false}`,
-		"--skip-git-repo-check", "--model", "configured", "--json",
+		"-C", "<folder>", "--skip-git-repo-check", "--model", "configured", "--json",
 		"--output-schema", "<file>", "-o", "<file>",
 	}
 	if !slices.Equal(args, want) {
@@ -282,7 +288,7 @@ func TestCodexIsNotStartedWhenItsReadsAreNotConfined(t *testing.T) {
 	for _, sandbox := range []string{"open", "broken", "none"} {
 		dir := fakeCLI(t, NameCodex, fakeConfig{SignedIn: true, Sandbox: sandbox, Review: goodAnswer(t, NameCodex)})
 		_, err := codexReviewer{}.Review(t.Context(), request(t))
-		if err == nil || !strings.Contains(err.Error(), "repository") {
+		if !errors.Is(err, errNotConfined) {
 			t.Errorf("%s: err = %v", sandbox, err)
 		}
 		for _, c := range calls(t, dir) {
@@ -313,7 +319,7 @@ func TestCodexPermissions(t *testing.T) {
 func TestCodexNoticeSaysWhatItCanRead(t *testing.T) {
 	fakeCLI(t, NameCodex, fakeConfig{SignedIn: true})
 	notice := codexReviewer{}.Check(t.Context()).Notice
-	for _, want := range []string{"every file in it", "git ignores", "plan file", "OpenAI", "outside", "before each review"} {
+	for _, want := range []string{"every file in it", "git ignores", "plan file", "OpenAI", "outside", "before each review", "empty folder", "--repository"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("no %q in %q", want, notice)
 		}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -106,7 +107,9 @@ func (a Availability) why() string {
 type Request struct {
 	// Prompt is the whole masked text, the same for every reviewer.
 	Prompt string
-	// Dir is the repository's folder, for a reviewer that can read files.
+	// Dir is the folder that a reviewer which can read files starts in: the
+	// repository's when the user allowed it for this run, else an empty one
+	// that Run makes and removes. For an API reviewer it means nothing.
 	Dir string
 	// Model is the model the user asked for in this run; empty means the
 	// configured one or the adapter's default (Settings).
@@ -125,7 +128,9 @@ type Input struct {
 	Content string
 	// Focus is what the user wants looked at most; it may be empty.
 	Focus string
-	// Dir is the repository's folder (Request.Dir). It is not in the prompt.
+	// Dir is the repository's folder, set only when the user allowed CLI
+	// reviewers to read it in this run. Empty, they get the text alone. The
+	// prompt says which of the two it is, and never names the folder.
 	Dir string
 }
 
@@ -154,6 +159,8 @@ type Result struct {
 	Digest string `json:"digest"`
 	// Masked names the masking rules that fired; never nil.
 	Masked []string `json:"masked"`
+	// Repository says whether the CLI reviewers could read the repository.
+	Repository bool `json:"repository"`
 	// Reviews has one entry for each reviewer, in the order asked for.
 	Reviews []Review `json:"reviews"`
 }
@@ -214,7 +221,7 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	if opts.Expect != "" && opts.Expect != digest {
 		return Result{}, ErrChanged
 	}
-	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: digest, Masked: prompt.Masked, Reviews: make([]Review, len(reviewers))}
+	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: digest, Masked: prompt.Masked, Repository: in.Dir != "", Reviews: make([]Review, len(reviewers))}
 	var wg sync.WaitGroup
 	for i, r := range reviewers {
 		wg.Go(func() {
@@ -310,8 +317,17 @@ func check(ctx context.Context, r Reviewer) (a Availability, err error) {
 }
 
 // ask calls the reviewer once. A panic becomes an error, and a reviewer that
-// does not return after ctx is done is left behind.
+// does not return after ctx is done is left behind. A reviewer that could read
+// files starts in an empty folder of its own unless req names one.
 func ask(ctx context.Context, r Reviewer, req Request) (Answer, error) {
+	if req.Dir == "" && Kind(r.Name()) != KindAPI {
+		empty, err := os.MkdirTemp("", "clued-review-") // mode 0700
+		if err != nil {
+			return Answer{}, errors.New("no temporary folder could be made")
+		}
+		defer os.RemoveAll(empty)
+		req.Dir = empty
+	}
 	type reply struct {
 		answer Answer
 		err    error
