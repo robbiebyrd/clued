@@ -249,7 +249,7 @@ func (s *Service) eligible(ctx context.Context, sessionID string, withMaterial b
 			return m, fmt.Errorf("%w: the project %s is excluded from memory", ErrSkipped, projectPath)
 		}
 	}
-	acts, err := s.query().Activities(ctx, query.ActivitiesArgs{SessionID: sessionID, Limit: activityScan, WithoutPrivate: withMaterial})
+	acts, err := s.query().Activities(ctx, query.ActivitiesArgs{SessionID: sessionID, Limit: activityScan, WithoutPrivate: withMaterial, Redact: s.Redact})
 	if err != nil {
 		return m, err
 	}

@@ -137,13 +137,27 @@ func (rule Rule) maskNear(s, mask string) (string, bool) {
 func inWord(c byte) bool { return isAlnum(rune(c)) || c == '_' }
 func inRun(c byte) bool  { return inWord(c) || c == '-' || c == '.' || c == '\\' || c == '%' }
 
+// openKey is a private key whose end is cut off: the first line and what follows
+// of its text, the headers of an encrypted key included, across line breaks (also
+// written ones, with one backslash or more), the signs of a diff, of added and of
+// removed lines, and the numbers of lines. It needs 20
+// characters of a key and stops where its text does: many programs and guides
+// name the first line alone, and what is after that must stay.
+const (
+	keyBreak = `(?:\s|\\+[nrt]|[-+<>|]|\d{1,6}(?:→|\t|\\+t))*`
+	openKey  = `()-----BEGIN [A-Z ]*PRIVATE KEY-----(?:` + keyBreak + `(?:Proc-Type|DEK-Info): ?[A-Za-z0-9,-]+)*(?:` +
+		keyBreak + `[A-Za-z0-9+/=]{20,})+(?:` + keyBreak + `[A-Za-z0-9+/=]+)?`
+)
+
 // Builtin are the credential rules applied at capture: the privacy-redact
 // enricher's API-key, AWS-key and JWT patterns plus GitHub and Slack tokens,
-// PEM private keys and the login in an address (LoginRule), which comes last
+// PEM private keys (whole, then those without an end) and the login in an
+// address (LoginRule), which comes last
 // because a password can hold the mark of another rule. E-mail addresses are
 // not secrets and stay; a redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
 	{Name: "private-key", Re: regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), has: []string{"-----BEGIN "}},
+	{Name: "private-key", Re: regexp.MustCompile(openKey), has: []string{"-----BEGIN "}},
 	{Name: "api-key", Re: regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), has: []string{"sk-"}, near: true},
 	{Name: "aws-key", Re: regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), has: []string{"AKIA"}, near: true},
 	{Name: "jwt", Re: regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), has: []string{"eyJ"}, near: true},
@@ -213,7 +227,9 @@ func apply(rules []Rule, s string, p place) (string, []string) {
 		masked, matched := rule.mask(s)
 		if matched {
 			s = masked
-			fired = append(fired, rule.Name)
+			if !slices.Contains(fired, rule.Name) {
+				fired = append(fired, rule.Name)
+			}
 		}
 	}
 	return s, fired

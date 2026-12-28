@@ -7,6 +7,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 const defaultActivityLimit = 50
@@ -16,7 +17,8 @@ const defaultActivityLimit = 50
 // now ("24h"); empty means no lower bound. IncludeRejected keeps the tool
 // calls the harness refused to run, and their results. WithoutPrivate reads
 // each line without its private spans, for a caller that passes the activities
-// on to an engine or a store of its own; no parameter of a tool sets it.
+// on to an engine or a store of its own; no parameter of a tool sets it. The
+// secrets of the lines are then masked with Redact, nil for the built-in rules.
 type ActivitiesArgs struct {
 	SessionID       string   `json:"session_id,omitempty"`
 	GitOrigin       string   `json:"git_origin,omitempty"`
@@ -26,6 +28,8 @@ type ActivitiesArgs struct {
 	IncludeRejected bool     `json:"include_rejected,omitempty"`
 	Limit           int      `json:"limit,omitempty"`
 	WithoutPrivate  bool     `json:"-"`
+
+	Redact *redact.Redactor `json:"-"`
 }
 
 // ActivityState is the kind of the entries made from SessionStateChanged
@@ -144,7 +148,7 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 			return nil, err
 		}
 		if args.WithoutPrivate {
-			if lines, err = s.hidePrivate(ctx, lines); err != nil {
+			if lines, err = s.hidePrivate(ctx, lines, args.Redact); err != nil {
 				return nil, err
 			}
 		}
@@ -201,10 +205,10 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 const wholeLines = 100
 
 // hidePrivate gives the lines of Store.Activities without what a private span
-// holds (enrichers.HidePrivate). That is known from the whole line alone, so
+// holds and with the secrets masked by r (enrichers.HidePrivate). That is known from the whole line alone, so
 // each is read: from the end of the transcript, where the newest activities
 // are. A line that is no longer there is left out.
-func (s *Service) hidePrivate(ctx context.Context, lines []session.Doc) ([]session.Doc, error) {
+func (s *Service) hidePrivate(ctx context.Context, lines []session.Doc, r *redact.Redactor) ([]session.Doc, error) {
 	unread := map[string]map[int]session.Doc{} // by session and seq
 	for _, l := range lines {
 		id, _ := l.String("session_id")
@@ -225,7 +229,7 @@ func (s *Service) hidePrivate(ctx context.Context, lines []session.Doc) ([]sessi
 			for _, whole := range page {
 				seq := toInt(whole["seq"])
 				if a, ok := activities[seq]; ok {
-					enrichers.HidePrivate(a, whole)
+					enrichers.HidePrivate(a, whole, r)
 					delete(activities, seq)
 				}
 			}

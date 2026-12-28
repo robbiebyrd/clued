@@ -106,10 +106,18 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the stored text of the notes, the roll-ups and the
-  digests, whether or not `redactAtCapture` is on. Older versions did not mask
-  the digests: with `redactAtCapture` off, one that they wrote can hold a key.
-  It is masked when it goes into the prompt of a range. `session report` shows
-  the texts as they were captured.
+  digests, whether or not `redactAtCapture` is on. Memory keeps only the start of
+  a long text, so they mask each record whole, as
+  [capture](session-capture.md#configuration) does, before the text is taken from
+  it. A pattern of yours sees a text as the record holds it: one with a space in
+  it does not match across a line break, and in the arguments of a Codex call,
+  which are JSON in a string, a quote or a line break stands with its backslash.
+  `session report` and `get_activities` show the texts as they were captured.
+- Older versions masked a text after it was cut, and the digests not at all. With
+  `redactAtCapture` off, a note, roll-up or digest that they wrote can hold the
+  start of a secret that was cut, and a digest a whole one. What the rules know
+  of it is masked when it goes into the prompt of a roll-up or a range; remove or
+  renew such a record as above.
 - `CLUED_MEMORY=off` in the environment a session starts with keeps that
   session out of memory (the capture records `memory: off` on it).
 - `memory.exclude` (path globs, the `excludePaths` syntax) keeps whole
