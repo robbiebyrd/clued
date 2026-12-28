@@ -177,12 +177,16 @@ func New(extra []string) (r *Redactor, errs []error) {
 
 // String masks s, returning the masked text and the names of the rules that
 // fired (none when nothing matched; the text is then s itself).
-func (r *Redactor) String(s string) (string, []string) { return apply(r.rules, s) }
+func (r *Redactor) String(s string) (string, []string) {
+	return apply(r.rules, s, place{})
+}
 
-func apply(rules []Rule, s string) (string, []string) {
+// apply masks s, a string at p: its private spans, then what the rules find in
+// the rest.
+func apply(rules []Rule, s string, p place) (string, []string) {
 	var fired []string
-	if strings.Contains(s, openPrivate) {
-		s = maskPrivate(s)
+	if masked := p.maskPrivate(s); masked != s {
+		s = masked
 		fired = append(fired, PrivateRule)
 	}
 	for _, rule := range rules {
@@ -195,17 +199,14 @@ func apply(rules []Rule, s string) (string, []string) {
 	return s, fired
 }
 
-// maskPrivate replaces each private span of s with [PRIVATE], one mark for a
-// span and those inside it.
-func maskPrivate(s string) string { return replacePrivate(s, "[PRIVATE]") }
-
 // Value masks every string in a JSON-shaped value (maps, slices, strings)
 // and returns a copy with the masked strings, and the sorted names of the
-// rules that fired. The keys of a map are masked too (see keys). A value with
-// nothing to mask is returned as it is.
+// rules that fired. The keys of a map are masked too (see keys). A private span
+// can run on through the strings of a list (see place). A value with nothing to
+// mask is returned as it is.
 func (r *Redactor) Value(v any) (any, []string) {
 	fired := map[string]bool{}
-	out := r.walk(v, fired)
+	out := r.walk(v, place{}, fired)
 	if len(fired) == 0 {
 		return v, nil
 	}
@@ -217,36 +218,37 @@ func (r *Redactor) Value(v any) (any, []string) {
 	return out, names
 }
 
-func (r *Redactor) walk(v any, fired map[string]bool) any {
+func (r *Redactor) walk(v any, at place, fired map[string]bool) any {
 	switch x := v.(type) {
 	case string:
-		masked, names := r.String(x)
+		masked, names := apply(r.rules, x, at)
 		for _, n := range names {
 			fired[n] = true
 		}
 		return masked
 	case map[string]any:
-		return r.object(x, fired)
+		return r.object(x, at, fired)
 	case []any:
-		out := make([]any, len(x))
+		out, items := make([]any, len(x)), at.items()
 		for i, e := range x {
-			out[i] = r.walk(e, fired)
+			out[i] = r.walk(e, items, fired)
 		}
 		return out
 	case session.Doc:
-		return session.Doc(r.object(x, fired))
+		return session.Doc(r.object(x, at, fired))
 	}
 	return v
 }
 
-func (r *Redactor) object(x map[string]any, fired map[string]bool) map[string]any {
+func (r *Redactor) object(x map[string]any, at place, fired map[string]bool) map[string]any {
 	renamed := keys(x, fired)
 	out := make(map[string]any, len(x))
 	for k, e := range x {
+		name := k
 		if masked, ok := renamed[k]; ok {
-			k = masked
+			name = masked
 		}
-		out[k] = r.walk(e, fired)
+		out[name] = r.walk(e, at.field(k), fired)
 	}
 	return out
 }
@@ -260,7 +262,7 @@ func (r *Redactor) object(x map[string]any, fired map[string]bool) map[string]an
 func keys(x map[string]any, fired map[string]bool) map[string]string {
 	var renamed map[string]string
 	for k := range x {
-		masked, names := apply(Builtin, k)
+		masked, names := apply(Builtin, k, place{})
 		if len(names) == 0 {
 			continue
 		}
@@ -300,36 +302,46 @@ func Merge(a, b []string) []string {
 	return slices.Compact(out)
 }
 
-// openPrivate and closePrivate delimit a private span.
+// openPrivate and closePrivate delimit a private span, and privateMark stands
+// in the place of one.
 const (
 	openPrivate  = "<private>"
 	closePrivate = "</private>"
+	privateMark  = "[PRIVATE]"
 )
 
 // cutPrivate cuts s around its first private span, which runs from the first
 // opening tag to the closing tag that pairs with it, or to the end of s when
 // none does: spans nest. A closing tag that no opening tag precedes is text.
-// It reads s once, up to the end of the span: a search for the next tag of one
-// kind would read the rest of s again at every tag of the other kind.
 func cutPrivate(s string) (before, span, after string, found bool) {
 	before, rest, found := strings.Cut(s, openPrivate)
 	if !found {
 		return s, "", "", false
 	}
-	for i, depth := 0, 1; ; {
-		next := strings.IndexByte(rest[i:], '<')
+	span, after, _ = endPrivate(rest, 1)
+	return before, span, after, true
+}
+
+// endPrivate cuts s, which begins inside depth private spans, around the
+// closing tag that ends the outermost of them. Without one all of s is the
+// span, and open is how many are open at its end. It reads s once, up to the
+// end of the span: a search for the next tag of one kind would read the rest of
+// s again at every tag of the other kind.
+func endPrivate(s string, depth int) (span, after string, open int) {
+	for i := 0; ; {
+		next := strings.IndexByte(s[i:], '<')
 		if next < 0 {
-			return before, rest, "", true
+			return s, "", depth
 		}
 		i += next
 		switch {
-		case strings.HasPrefix(rest[i:], openPrivate):
+		case strings.HasPrefix(s[i:], openPrivate):
 			depth++
 			i += len(openPrivate)
-		case strings.HasPrefix(rest[i:], closePrivate):
+		case strings.HasPrefix(s[i:], closePrivate):
 			depth--
 			if depth == 0 {
-				return before, rest[:i], rest[i+len(closePrivate):], true
+				return s[:i], s[i+len(closePrivate):], 0
 			}
 			i += len(closePrivate)
 		default:
@@ -338,17 +350,27 @@ func cutPrivate(s string) (before, span, after string, found bool) {
 	}
 }
 
-// replacePrivate puts mark in the place of each private span of s.
-func replacePrivate(s, mark string) string {
+// replacePrivate puts mark in the place of each private span of s, which begins
+// inside depth of them, and tells how many are open at its end. With none open
+// and no opening tag in it, as almost always, s is returned as it is.
+func replacePrivate(s, mark string, depth int) (replaced string, open int) {
+	if depth == 0 && !strings.Contains(s, openPrivate) {
+		return s, 0
+	}
 	var b strings.Builder
 	for {
-		before, _, after, found := cutPrivate(s)
-		b.WriteString(before)
-		if !found {
-			return b.String()
+		if depth == 0 {
+			before, rest, found := strings.Cut(s, openPrivate)
+			b.WriteString(before)
+			if !found {
+				return b.String(), 0
+			}
+			s, depth = rest, 1
 		}
 		b.WriteString(mark)
-		s = after
+		if _, s, depth = endPrivate(s, depth); depth > 0 {
+			return b.String(), depth
+		}
 	}
 }
 
@@ -356,10 +378,8 @@ func replacePrivate(s, mark string) string {
 // String puts a mark. Memory runs it before anything reaches an engine or the
 // store.
 func StripPrivate(text string) string {
-	if !strings.Contains(text, openPrivate) {
-		return text
-	}
-	return replacePrivate(text, "")
+	text, _ = replacePrivate(text, "", 0)
+	return text
 }
 
 // PrivateTexts returns what each private span of text holds, without its own

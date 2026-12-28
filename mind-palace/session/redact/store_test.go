@@ -177,6 +177,54 @@ func TestNestedAndUnclosedPrivateSpansAreNotStored(t *testing.T) {
 	}
 }
 
+// A file's private lines are strings of their own in the patch of an edit, and
+// no form in which a line or an event is stored has one of them.
+func TestNoPrivateLineOfAnEditIsStored(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	inner := memsession.New()
+	store, err := redact.FromConfig(linestore.Wrap(inner), session.Config{RedactAtCapture: &on})
+	must(t, err)
+	const sid = "s1"
+	result := map[string]any{"filePath": "/repo/a.txt", "structuredPatch": []any{
+		map[string]any{"oldStart": 1.0, "oldLines": 4.0, "newStart": 1.0, "newLines": 4.0, "lines": []any{" shown1", " <private>", " hidden1", "-hidden2", "+hidden3"}},
+		map[string]any{"oldStart": 9.0, "oldLines": 4.0, "newStart": 9.0, "newLines": 4.0, "lines": []any{" hidden4", "-hidden5</private>", "+hidden6</private>", " shown2"}},
+	}}
+	line := map[string]any{"type": "user", "cwd": "/repo", "toolUseResult": result, "message": map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "done"}}}}
+	raw, err := json.Marshal(line)
+	must(t, err)
+	must(t, store.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: account, Cwd: "/repo"}))
+	must(t, store.InsertHookEvent(ctx, session.Doc{"session_id": sid, "account_id": account, "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": map[string]any{"file_path": "/repo/a.txt"}, "tool_response": result}))
+	must(t, store.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, AccountID: account, Seq: 1, Line: line, Original: string(raw)}}))
+	must(t, store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, AccountID: account, SubagentID: "a", Seq: 1, Line: line, Original: string(raw)}))
+	_, err = store.InsertOtelEvents(ctx, []session.OtelEvent{{SessionID: sid, AccountID: account, Attributes: session.Doc{"result": result}}})
+	must(t, err)
+
+	full, err := store.FullSession(ctx, account, sid)
+	must(t, err)
+	lines, err := store.TranscriptLines(ctx, session.LineQuery{AccountID: account, SessionID: sid})
+	must(t, err)
+	subs, err := store.SubagentLines(ctx, account, sid, "a")
+	must(t, err)
+	original, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: sid})
+	must(t, err)
+	subOriginal, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: sid, SubagentID: "a"})
+	must(t, err)
+	for name, stored := range map[string]any{"session": full, "hook event": full["hook_events"], "transcript line": lines, "subagent line": subs, "original": original, "original of a subagent": subOriginal} {
+		raw, err := json.Marshal(session.JSONTimes(stored))
+		must(t, err)
+		if strings.Contains(string(raw), "hidden") {
+			t.Errorf("%s: a private line is stored: %s", name, raw)
+		}
+		for _, want := range []string{"shown1", "shown2", "+[PRIVATE]", "-[PRIVATE]"} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s: no %q in %s", name, want, raw)
+			}
+		}
+	}
+}
+
 func TestWithoutRedactAtCaptureTheStoreHoldsTheOriginals(t *testing.T) {
 	store, err := redact.FromConfig(memsession.New(), session.Config{})
 	must(t, err)
