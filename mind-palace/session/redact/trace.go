@@ -36,14 +36,38 @@ func (r *Redactor) Hidden(t Text) []Hidden {
 // trace is t as Value masks it, and the edits of t.Public that make it.
 func (r *Redactor) trace(t Text) (masked string, done []edit) {
 	masked, done = replace(t.Public, t.spans), t.spans
-	for _, rule := range r.rules {
-		if rule.masked != nil {
-			rule.masked(masked, func(next []edit) { masked, done = compose(masked, done, next) })
-		} else if next := rule.edits(masked); len(next) > 0 {
-			masked, done = compose(masked, done, next)
+	if t.nested {
+		if edits, _, ok := nestedEdits(r.rules, masked); ok {
+			return compose(masked, done, edits)
 		}
 	}
+	masked, done, _ = follow(r.rules, masked, done)
 	return masked, done
+}
+
+// follow runs the rules on now, which the edits done made of a first text. It
+// returns the result, the edits that make it of that text, and the names of the
+// rules that fired.
+func follow(rules []Rule, now string, done []edit) (masked string, all []edit, fired []string) {
+	masked, all = now, done
+	for _, rule := range rules {
+		found := false
+		add := func(next []edit) {
+			if len(next) > 0 {
+				masked, all = compose(masked, all, next)
+				found = true
+			}
+		}
+		if rule.masked != nil {
+			rule.masked(masked, add)
+		} else {
+			add(rule.edits(masked))
+		}
+		if found {
+			fired = append(fired, rule.Name)
+		}
+	}
+	return masked, all, fired
 }
 
 // edits are the replacements that mask makes in s, for a rule with Re.
@@ -52,18 +76,28 @@ func (rule Rule) edits(s string) []edit {
 		return nil
 	}
 	var out []edit
-	for _, m := range rule.Re.FindAllStringSubmatchIndex(s, -1) {
-		from := m[0]
-		if rule.has != nil && m[3] >= 0 { // group 1 stays
-			from = m[3]
+	find := func(start, end int) {
+		for _, m := range rule.Re.FindAllStringSubmatchIndex(s[start:end], -1) {
+			from := m[0]
+			if rule.has != nil && m[3] >= 0 { // group 1 stays
+				from = m[3]
+			}
+			out = append(out, edit{start + from, start + m[1], "[REDACTED:" + rule.Name + "]"})
 		}
-		out = append(out, edit{from, m[1], "[REDACTED:" + rule.Name + "]"})
+	}
+	if rule.near {
+		rule.nearRuns(s, find)
+	} else {
+		find(0, len(s))
 	}
 	return out
 }
 
 // replace makes the edits, which are in order and apart, in s.
 func replace(s string, edits []edit) string {
+	if len(edits) == 0 {
+		return s
+	}
 	var b strings.Builder
 	at := 0
 	for _, e := range edits {

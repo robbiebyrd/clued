@@ -320,6 +320,8 @@ func TestLongTextsAreMaskedInLinearTime(t *testing.T) {
 		"many scripts":              "[" + many(func(int) string { return `{"name":"exec","input":"<private>"},` }) + "0]",
 		"unclosed spans":            `{"a":"` + many(func(int) string { return `<private>a\n` }) + `"}`,
 		"escapes":                   `{"a":"` + many(func(int) string { return `\\n\"` }) + madeUpToken + `"}`,
+		"escapes in arguments":      `{"arguments":"{\"a\":\"` + many(func(int) string { return `\\n\\\"` }) + madeUpToken + `\"}"}`,
+		"matches in arguments":      `{"arguments":"{\"a\":\"` + strings.Repeat(`\\n`+madeUpToken+` `, n/4) + `\"}"}`,
 		"spaces after strings":      "[" + many(func(int) string { return `"a"      ,` }) + "0]",
 		"objects that do not end":   many(func(int) string { return `{"a":` }),
 		"objects that do not begin": many(func(int) string { return `}` }),

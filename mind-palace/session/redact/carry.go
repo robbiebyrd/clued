@@ -43,6 +43,9 @@ const (
 	patchInput // what apply_patch is called with, in the event of a hook
 	patchText  // the patch in it, or in the call of a rollout
 	script     // what exec is called with, in the call of a rollout
+	nested     // what another tool is called with, or gave back, which can be JSON (holdsJSON)
+	nestedItem // an item of such a list
+	nestedText // the text of such an item
 )
 
 // items is the place of each item of a list that stands at p.
@@ -52,6 +55,8 @@ func (p place) items() place {
 		return place{hunk, &spans{}}
 	case lines:
 		return place{line, p.open}
+	case nested:
+		return place{nestedItem, &spans{}}
 	}
 	return place{item, &spans{}}
 }
@@ -105,6 +110,10 @@ func (p place) field(key, tool string) place {
 		return place{lines, p.open}
 	case p.role == item && key == "text":
 		return place{text, p.open}
+	case p.role == nestedItem && key == "text":
+		return place{nestedText, p.open}
+	case key == "arguments", key == "input", key == "output":
+		return place{role: nested}
 	}
 	return place{}
 }
@@ -354,10 +363,10 @@ func (p Place) Field(x map[string]any, key string) Place { return Place{p.at.fie
 // Text is the string s at p.
 func (p Place) Text(s string) Text {
 	if p.at.public(s) {
-		return Text{Public: s}
+		return Text{Public: s, nested: p.at.holdsJSON()}
 	}
 	kept := p.at.keep(s)
-	t := Text{Public: strings.Join(kept, "")}
+	t := Text{Public: strings.Join(kept, ""), nested: p.at.holdsJSON()}
 	at := 0
 	for _, part := range kept[:len(kept)-1] {
 		at += len(part)
@@ -370,4 +379,5 @@ func (p Place) Text(s string) Text {
 type Text struct {
 	Public string
 	spans  []edit // the marks of the spans in it
+	nested bool   // it can be a JSON object (nestedEdits)
 }

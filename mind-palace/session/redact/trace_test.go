@@ -69,7 +69,8 @@ func TestHiddenIsWhatValueMasks(t *testing.T) {
 		lists := map[string]any{"a": list, "structuredPatch": []any{map[string]any{"lines": []any{"-" + list[0].(string), "+" + list[1].(string), " x"}}},
 			"unified_diff": "@@ -1 +1 @@\n-" + list[0].(string) + "\n+" + list[1].(string) + "\n x\n",
 			"name":         "apply_patch", "input": "*** Begin Patch\n*** Update File: a\n@@\n-" + list[0].(string) + "\n+" + list[1].(string) + "\n x\n*** End Patch",
-			"b": map[string]any{"name": "exec", "input": b.String()}}
+			"b":         map[string]any{"name": "exec", "input": b.String()},
+			"arguments": `{"a":"` + strings.NewReplacer("\n", `\n`, "-", `\"`).Replace(b.String()) + `"}`}
 		want, _ := r.Value(lists)
 		var walk func(v, want any, at Place)
 		walk = func(v, want any, at Place) {
