@@ -553,3 +553,46 @@ func TestEventRelayLeavesCleanPushedContentToGitHub(t *testing.T) {
 		t.Errorf("Bash push: %d blob uploads, want still 1", b)
 	}
 }
+
+// The tests above pass on a slow machine for the longer budgets of the binary
+// they run, and still see a sync that fails: git status is slower here than a
+// release waits for it, or it fails.
+func TestEventRelayCodeSyncWithASlowOrFailingGitStatus(t *testing.T) {
+	requireJq(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	for name, c := range map[string]struct {
+		binary  func(*testing.T) string
+		status  string // what the shell does before the real git status
+		wantLog string // "" is a stored file and no log
+	}{
+		"slow":                       {binaryDir, "sleep 4", ""},
+		"slow, budgets of a release": {releasedBinaryDir, "exec sleep 30", "code sync: git status: context deadline exceeded"},
+		"failing":                    {binaryDir, "echo broken index >&2; exit 128", "code sync: git status: exit status 128: broken index"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newCodeServer(t)
+			home := codeHome(t, srv, true)
+			r := newCodeRepo(t, map[string]string{"main.go": "package main\n"})
+			bin := t.TempDir()
+			// Only the code sync asks for all untracked files.
+			writeExecutable(t, bin, "git", `#!/bin/sh
+case "$*" in *" status "*--untracked-files=all*) `+c.status+` ;; esac
+exec "`+realGit+`" "$@"
+`)
+			env := remoteEnv(t, home, closedPort(t), "CLUED_WAL_PATH="+filepath.Join(t.TempDir(), "events.wal"),
+				"PATH="+bin+":"+c.binary(t)+":/usr/bin:/bin")
+			relayEvent(t, r, env, map[string]any{"hook_event_name": "SessionStart", "source": "startup"})
+			if c.wantLog == "" {
+				noRelayLog(t, home)
+				wantTree(t, "SessionStart", treeOf(t, srv.store(r.project()), r.worktree(), "main"), map[string]string{"main.go": "package main\n"})
+				return
+			}
+			if log, err := os.ReadFile(dataPath(home, "hook.log")); err != nil || !strings.Contains(string(log), c.wantLog) {
+				t.Errorf("hook.log = %q, %v; want %q", log, err, c.wantLog)
+			}
+		})
+	}
+}

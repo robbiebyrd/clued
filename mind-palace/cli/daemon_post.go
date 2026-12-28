@@ -12,10 +12,11 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // daemonPostTimeout bounds one post to the daemon.
-const daemonPostTimeout = 2 * time.Second
+const daemonPostTimeout = 2 * time.Second * timescale.Factor
 
 // postToDaemon delivers one event document to the local daemon's /event
 // over its Unix socket (its TCP port on Windows only), falling back to the

@@ -19,6 +19,8 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // FileName is the socket's name in the config folder.
@@ -185,7 +187,7 @@ func CheckSocket(path string) error {
 }
 
 // healthTimeout bounds a health probe.
-const healthTimeout = time.Second
+const healthTimeout = time.Second * timescale.Factor
 
 // Healthy reports whether the daemon answers GET /health at the endpoint
 // within one second, over the same transport capture data takes (the

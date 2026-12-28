@@ -54,7 +54,12 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   release not marked Latest. Never bump its version or push those tags by
   hand; the plugin release ignores `vscode-extension/`.
 - Hook or shim changes are tested by `go test ./plugin/`; those tests run the
-  real bash scripts and skip when `jq` is not installed.
+  real bash scripts and skip when `jq` is not installed. The binary they run
+  (`binaryDir`) is built with the tag `clued_test_timescale`, which makes the
+  time budgets of a hook run 20 times longer, so that no result depends on
+  the speed of the machine. A test of a budget itself takes
+  `releasedBinaryDir`. A new budget of a hook run is multiplied by
+  `timescale.Factor`.
 - Other store plugins (Postgres, MySQL, ClickHouse, Mongo, Firestore) run
   their conformance suite only when their `MIND_PALACE_TEST_*` variable
   (`POSTGRES_DSN`, `MYSQL_DSN`, `CLICKHOUSE_DSN`, `MONGODB_URI`,

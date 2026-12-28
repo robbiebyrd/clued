@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // The remote-mode tests run the real hooks against a clued server started
@@ -31,53 +32,76 @@ const (
 	remoteAccount = "acct-plugin"
 )
 
-// builtBinary is the mind-palace binary built once per test run.
-var builtBinary struct {
+// builtBinary is a mind-palace binary built at most once per test run.
+type builtBinary struct {
+	tags    string
 	once    sync.Once
 	dir     string
 	skip    string
 	failure string
 }
 
+var (
+	patientBinary  = builtBinary{tags: timescale.Tag}
+	releasedBinary builtBinary
+)
+
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if builtBinary.dir != "" {
-		os.RemoveAll(builtBinary.dir)
+	for _, b := range []*builtBinary{&patientBinary, &releasedBinary} {
+		if b.dir != "" {
+			os.RemoveAll(b.dir)
+		}
 	}
 	os.Exit(code)
 }
 
 // binaryDir returns a directory holding `mind-palace` built from this
 // module, building it on first use. It skips the test when go is missing.
+//
+// The time budgets of its hook runs are timescale.Factor times those of a
+// release, so that a slow machine fails no test. A test of what happens when a
+// budget is spent takes releasedBinaryDir.
 func binaryDir(t *testing.T) string {
 	t.Helper()
-	builtBinary.once.Do(func() {
+	return patientBinary.build(t)
+}
+
+// releasedBinaryDir is binaryDir with the budgets of a release.
+func releasedBinaryDir(t *testing.T) string {
+	t.Helper()
+	return releasedBinary.build(t)
+}
+
+func (b *builtBinary) build(t *testing.T) string {
+	t.Helper()
+	b.once.Do(func() {
 		goBin, err := exec.LookPath("go")
 		if err != nil {
-			builtBinary.skip = "go not installed"
+			b.skip = "go not installed"
 			return
 		}
 		dir, err := os.MkdirTemp("", "clued-plugin-bin-")
 		if err != nil {
-			builtBinary.failure = err.Error()
+			b.failure = err.Error()
 			return
 		}
-		cmd := exec.Command(goBin, "build", "-o", filepath.Join(dir, "mind-palace"), "./cmd/mind-palace")
+		cmd := exec.Command(goBin, "build", "-tags", b.tags, "-o", filepath.Join(dir, "mind-palace"), "./cmd/mind-palace")
 		cmd.Dir = filepath.Join(repoRoot(t), "mind-palace")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			os.RemoveAll(dir)
-			builtBinary.failure = fmt.Sprintf("go build ./cmd/mind-palace: %v\n%s", err, out)
+			b.failure = fmt.Sprintf("go build ./cmd/mind-palace: %v\n%s", err, out)
 			return
 		}
-		builtBinary.dir = dir
+		b.dir = dir
 	})
-	if builtBinary.skip != "" {
-		t.Skip(builtBinary.skip)
+	if b.skip != "" {
+		t.Skip(b.skip)
 	}
-	if builtBinary.failure != "" {
-		t.Fatal(builtBinary.failure)
+	if b.failure != "" {
+		t.Fatal(b.failure)
 	}
-	return builtBinary.dir
+	return b.dir
 }
 
 // stubTokens resolves one bearer token to a principal with the given projects.
@@ -606,7 +630,7 @@ esac
 	t.Run("git does not answer in time", func(t *testing.T) {
 		bin := t.TempDir()
 		writeExecutable(t, bin, "git", "#!/bin/sh\nexec sleep 30\n")
-		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":"+binaryDir(t)+":/usr/bin:/bin")
+		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":"+releasedBinaryDir(t)+":/usr/bin:/bin")
 		if r := runScriptIn(t, repo, hook(t, "check-setup"), "", env); r.stdout != "" || r.code != 0 {
 			t.Errorf("got %+v, want silence", r)
 		}

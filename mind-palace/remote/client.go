@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // Version is reported in the User-Agent header as clued/<Version>. Builds
@@ -31,7 +32,7 @@ import (
 var Version = "dev"
 
 // DefaultTimeout bounds one Do call unless Client.Timeout is changed.
-const DefaultTimeout = 10 * time.Second
+const DefaultTimeout = 10 * time.Second * timescale.Factor
 
 // Sentinels for the outcomes callers branch on. Errors returned by Do wrap
 // them, so test with errors.Is (or IsNotFound).

@@ -17,6 +17,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/pathmatch"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // Peer guard defaults.
@@ -24,10 +25,10 @@ const (
 	// PeerGuardBudget is the time the whole lookup may take in local mode:
 	// past it the guard answers from a snapshot at most PeerSnapshotStaleMax
 	// old, or says nothing, and leaves the snapshot as it was.
-	PeerGuardBudget = 400 * time.Millisecond
+	PeerGuardBudget = 400 * time.Millisecond * timescale.Factor
 	// PeerGuardRemoteBudget is the budget when the store is a clued server,
 	// a round trip or two over the internet.
-	PeerGuardRemoteBudget = 800 * time.Millisecond
+	PeerGuardRemoteBudget = 800 * time.Millisecond * timescale.Factor
 	// PeerSnapshotStaleMax is how old a snapshot may be for the guard to
 	// warn from it when a fresh lookup missed its budget or failed.
 	PeerSnapshotStaleMax = 2 * time.Minute

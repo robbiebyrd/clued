@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // The budget of one run (plan 0010, "Budget"): code sync gets what is left
@@ -31,7 +32,7 @@ import (
 // DefaultMaxBytes of changed content; the rest stays pending for the next
 // run.
 const (
-	DefaultBudget         = 3 * time.Second
+	DefaultBudget         = 3 * time.Second * timescale.Factor
 	DefaultMaxBytes int64 = 8 << 20
 )
 

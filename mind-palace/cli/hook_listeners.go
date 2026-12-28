@@ -16,6 +16,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
 	"github.com/robbiebyrd/clued/mind-palace/store"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // The timeouts of the synchronous listeners. For one Codex event they add up
@@ -99,6 +100,7 @@ func (a *App) hookRegistry() *agenthook.Registry {
 			Observe: a.listenCodexLongTry,
 		},
 	} {
+		l.Timeout *= timescale.Factor
 		if err := r.Add(l); err != nil {
 			panic(err) // the list above is fixed: a mistake in it shows in every test
 		}

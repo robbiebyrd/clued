@@ -26,10 +26,11 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // DefaultTimeout bounds one git call when the Probe has no Runner.
-const DefaultTimeout = 2 * time.Second
+const DefaultTimeout = 2 * time.Second * timescale.Factor
 
 // Probe runs git against one repository.
 type Probe struct {

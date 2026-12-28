@@ -158,7 +158,7 @@ func TestEventRelayBackgroundBenchmark(t *testing.T) {
 	}
 	newBin := os.Getenv("CLUED_BENCH_NEW_BIN")
 	if newBin == "" {
-		newBin = filepath.Join(binaryDir(t), "mind-palace")
+		newBin = filepath.Join(releasedBinaryDir(t), "mind-palace")
 	}
 	binDir := t.TempDir()
 	if err := os.Symlink(newBin, filepath.Join(binDir, "mind-palace")); err != nil {

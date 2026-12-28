@@ -10,16 +10,17 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // primeBudget is the time the prime report may take to collect; a variable
 // so a test can make a slow template late.
-var primeBudget = 3 * time.Second
+var primeBudget = 3 * time.Second * timescale.Factor
 
 // primeTokenWait is the time the report may wait for a token before the
 // budget starts, when the clued server is reached with an environment key
 // and no token is cached.
-const primeTokenWait = 2 * time.Second
+const primeTokenWait = 2 * time.Second * timescale.Factor
 
 // primeFill, when set by a test, replaces the prime report with text of the
 // length the budget allows.
