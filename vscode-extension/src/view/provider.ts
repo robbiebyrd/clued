@@ -22,6 +22,8 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
   private planTitles = new Map<string, string>();
   private error: string | undefined;
   private session: string | undefined;
+  /** What setData last showed, as text, to tell a load that changes nothing. */
+  private data: string | undefined;
 
   constructor(
     readonly kind: Kind,
@@ -45,12 +47,16 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     return shownDocs(this.docs, this.state);
   }
 
+  /** Shows a load's documents. A load that brings what is shown already redraws nothing. */
   setData(docs: Doc[], cfg: KindConfig, planTitles: Map<string, string>): void {
+    const data = JSON.stringify([docs, cfg, [...planTitles]]);
+    const same = this.error === undefined && data === this.data;
     this.docs = docs;
     this.cfg = cfg;
     this.planTitles = planTitles;
     this.error = undefined;
-    this.emitter.fire();
+    this.data = data;
+    if (!same) this.emitter.fire();
   }
 
   setError(message: string): void {
@@ -62,6 +68,7 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     this.docs = [];
     this.cfg = undefined;
     this.error = undefined;
+    this.data = undefined;
     this.emitter.fire();
   }
 

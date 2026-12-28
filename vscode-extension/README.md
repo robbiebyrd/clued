@@ -168,11 +168,17 @@ the first of these that exists:
 On Windows the binary is `mind-palace.exe`. When none is found the sections
 say so and ask for `clued.binaryPath`.
 
-The sections refresh by themselves when a `.md` file under the plans or
-stories directory, or `mind-palace.config.yaml` or `.json`, is created,
-changed or deleted. In
-[remote mode](../README.md#remote-mode) changes other people make on the
-server show up after you press Refresh.
+The Plans and Stories sections refresh by themselves when a `.md` file under
+the plans or stories directory, or `mind-palace.config.yaml` or `.json`, is
+created, changed or deleted. The directories are the ones `mind-palace
+config` reports, inside the workspace folder or not.
+
+While one of the two sections is visible they also read the documents again
+every minute, and once when a section comes into view. So a change that no
+file tells of shows within a minute (in
+[remote mode](../README.md#remote-mode), one that another person makes on
+the server of a shared project), and a load that failed is tried again. This
+read shows no progress bar and redraws nothing when nothing changed.
 
 The first run of the shim may download the release, so a load can take a
 while. The timeout is two minutes.
@@ -267,10 +273,10 @@ completed by the next one. The plugin's own release
 |---|---|
 | `src/model/` | Parsing the CLI's JSON, sorting, grouping, the text of each row and of each session (`sessions.ts`); no VSCode imports |
 | `src/cli/` | Finding the binary, running it without a shell, and the `DataSource` over its commands |
-| `src/view/` | Per-section state, the debounced refresh, file paths and the tree providers (`provider.ts` for plans and stories, `sessions.ts` for sessions) |
+| `src/view/` | Per-section state, the debounced refresh, file paths, what to watch (`watch.ts`) and the tree providers (`provider.ts` for plans and stories, `sessions.ts` for sessions) |
 | `src/preview/` | The preview: the header model and link rules (`header.ts`, `links.ts`), the checkbox scan (`checkboxes.ts`), the front matter strip (`source.ts`), the page HTML (`page.ts`) and the webview panel (`panel.ts`) |
 | `media/preview.css`, `media/preview.js` | The page's stylesheet, from theme variables only, and its one script, which posts clicks to the extension |
 | `src/commands/advanceStatus.ts` | The Advance Status flow |
-| `src/extension.ts` | Activation, commands and file watchers |
+| `src/extension.ts` | Activation, commands, file watchers and the two timers (sessions, documents) |
 | `release.config.mjs`, `release/vsce.mjs` | The semantic-release configuration and its local plugin that packages, publishes and creates the GitHub release (see Releases) |
 | `test/` | vitest suites; `extension.test.ts` activates the extension against `vscode-stub.ts` and a fake binary |

@@ -25,9 +25,9 @@ writeFileSync(
   `#!/usr/bin/env bash
 echo "$*" >> '${log}'
 case "$1 $2" in
-  "config --compact") cat '${fixtures}/config.json' ;;
-  "plan list") cat '${fixtures}/plan-list.json' ;;
-  "story list") cat '${fixtures}/story-list.json' ;;
+  "config --compact") cat '${root}/config.json' ;;
+  "plan list") [ -f '${root}/slowlist' ] && sleep 1; cat '${fixtures}/plan-list.json' ;;
+  "story list") if [ -f '${root}/story-list.json' ]; then cat '${root}/story-list.json'; else cat '${fixtures}/story-list.json'; fi ;;
   "story transitions") echo '{"ok":true,"result":{"transitions":["archived","in_progress"]}}' ;;
   "plan transitions") echo '{"ok":true,"result":{"transitions":["archived","in_progress"]}}' ;;
   "plan set-status") echo '{"ok":true,"result":{}}' ;;
@@ -52,6 +52,20 @@ esac
 );
 chmodSync(bin, 0o755);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const plansDir = join(root, 'docs', 'plans');
+const storiesDir = join(root, 'docs', 'stories');
+/**
+ * What the fake mind-palace answers to `config`: the fixture with these
+ * directories. Since v1.2.48 the real one prints them as absolute paths, so
+ * that is what every test gets unless it writes others.
+ */
+function writeConfig(plans = plansDir, stories = storiesDir) {
+  const envelope = JSON.parse(readFileSync(join(fixtures, 'config.json'), 'utf8'));
+  envelope.result.config.plans.dir = plans;
+  envelope.result.config.stories.dir = stories;
+  writeFileSync(join(root, 'config.json'), JSON.stringify(envelope));
+}
 
 function memento() {
   const data = new Map<string, unknown>();
@@ -88,6 +102,7 @@ describe('extension', () => {
     stub.reset();
     stub.folders = [{ name: 'repo', uri: { fsPath: root, scheme: 'file' } }];
     stub.settings = { binaryPath: bin };
+    writeConfig();
     writeFileSync(log, '');
   });
 
@@ -412,6 +427,107 @@ describe('extension', () => {
       expect(labels('clued.stories')).toEqual(['Pending', 'Complete']);
       expect(stub.views.get('clued.stories')!.message).toBeUndefined();
       ctx.subscriptions.forEach((s) => s.dispose());
+    });
+  });
+
+  describe('file changes', () => {
+    const wait = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+    /** Whether both sections were read again since the log was last emptied. */
+    const readAgain = () => calls().includes('plan list --compact') && calls().includes('story list --compact');
+    const planFile = join(plansDir, '0014-tqk-impl-context-templates.md');
+
+    it('a story file that is created, changed or deleted reads both sections again', async () => {
+      const ctx = await start();
+      for (const event of ['create', 'change', 'delete'] as const) {
+        writeFileSync(log, '');
+        stub.fileEvent(event, storyFile);
+        await wait();
+        expect(readAgain(), event).toBe(true);
+      }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a plan file reads both sections again, also one under archive/', async () => {
+      const ctx = await start();
+      for (const file of [planFile, join(plansDir, 'archive', '0001-old-impl-x.md')]) {
+        writeFileSync(log, '');
+        stub.fileEvent('change', file);
+        await wait();
+        expect(readAgain(), file).toBe(true);
+      }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('the relative directories of a binary older than v1.2.48 are watched the same way', async () => {
+      writeConfig('docs/plans', 'docs/stories');
+      const ctx = await start();
+      for (const file of [planFile, storyFile]) {
+        writeFileSync(log, '');
+        stub.fileEvent('change', file);
+        await wait();
+        expect(readAgain(), file).toBe(true);
+      }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a directory outside the workspace folder is watched by its own path', async () => {
+      const outside = mkdtempSync(join(tmpdir(), 'clued-ext-out-'));
+      try {
+        writeConfig(plansDir, join(outside, 'stories'));
+        const ctx = await start();
+        writeFileSync(log, '');
+        stub.fileEvent('create', join(outside, 'stories', '0500-new-feat-x.md'));
+        await wait();
+        expect(readAgain()).toBe(true);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('a change of mind-palace.config.yaml or .json reads both sections again', async () => {
+      const ctx = await start();
+      for (const name of ['mind-palace.config.yaml', 'mind-palace.config.json']) {
+        writeFileSync(log, '');
+        stub.fileEvent('change', join(root, name));
+        await wait();
+        expect(readAgain(), name).toBe(true);
+      }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a file that is not Markdown, or outside both directories, reads nothing', async () => {
+      const ctx = await start();
+      writeFileSync(log, '');
+      stub.fileEvent('change', join(storiesDir, 'notes.txt'));
+      stub.fileEvent('change', join(root, 'README.md'));
+      stub.fileEvent('change', join(root, 'src', 'docs', 'stories', 'x.md'));
+      await wait();
+      expect(calls()).toBe('');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('directories that change with the configuration are watched in place of the old ones', async () => {
+      const ctx = await start();
+      const moved = join(root, 'work', 'stories');
+      writeConfig(plansDir, moved);
+      stub.fileEvent('change', join(root, 'mind-palace.config.yaml'));
+      await wait();
+      writeFileSync(log, '');
+      stub.fileEvent('change', storyFile);
+      await wait();
+      expect(calls()).toBe('');
+      stub.fileEvent('change', join(moved, '0500-new-feat-x.md'));
+      await wait();
+      expect(readAgain()).toBe(true);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('no watcher outlives the extension', async () => {
+      const ctx = await start();
+      expect(stub.watchers.length).toBeGreaterThan(0);
+      ctx.subscriptions.forEach((s) => s.dispose());
+      expect(stub.watchers.filter((w) => !w.disposed)).toEqual([]);
     });
   });
 
@@ -873,8 +989,155 @@ describe('extension', () => {
     });
   });
 
+  describe('the timer of Plans and Stories', () => {
+    const wait = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+    const count = (command: string) => (calls().match(new RegExp(command, 'g')) ?? []).length;
+    const refresh = () => stub.commands.get('clued.stories.refresh')!();
+    /** Runs a test with setInterval faked, so that a minute passes when the test says so. */
+    const faked = async (test: () => Promise<void>) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await test();
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    const minute = async () => {
+      vi.advanceTimersByTime(60_000);
+      await wait();
+    };
+
+    it('reads the documents again every 60 s while Plans or Stories is visible, and not while both are hidden', () =>
+      faked(async () => {
+        const ctx = await start();
+        expect([count('plan list'), count('story list')]).toEqual([1, 1]);
+        await minute();
+        expect([count('plan list'), count('story list')]).toEqual([2, 2]);
+        stub.setVisible('clued.plans', false);
+        await minute();
+        expect(count('story list')).toBe(3);
+        stub.setVisible('clued.stories', false);
+        await minute();
+        await minute();
+        expect(count('story list')).toBe(3);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it('a section that becomes visible reads the documents again at once', async () => {
+      const ctx = await start();
+      stub.setVisible('clued.plans', false);
+      stub.setVisible('clued.stories', false);
+      writeFileSync(log, '');
+      stub.setVisible('clued.stories', true);
+      await wait();
+      expect(count('story list')).toBe(1);
+      // The other section showing as well is no news.
+      stub.setVisible('clued.plans', true);
+      await wait();
+      expect(count('story list')).toBe(1);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it("the timer's read shows no progress and lists no sessions; a press on Refresh does both", () =>
+      faked(async () => {
+        const ctx = await start();
+        // Its own timer stops, so any session find would be the documents' timer's.
+        stub.setVisible('clued.sessions', false);
+        stub.progress = [];
+        writeFileSync(log, '');
+        await minute();
+        expect(count('story list')).toBe(1);
+        expect(count('session find')).toBe(0);
+        expect(stub.progress).toEqual([]);
+        await refresh();
+        await wait();
+        expect(stub.progress).toEqual([{ location: { viewId: 'clued.plans' } }, { location: { viewId: 'clued.stories' } }]);
+        expect(count('session find')).toBe(1);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it('the timer starts no read while one is running', () =>
+      faked(async () => {
+        const ctx = await start();
+        writeFileSync(join(root, 'slowlist'), '');
+        try {
+          writeFileSync(log, '');
+          await refresh();
+          // plan list sleeps a second, so the read is still running when the minute is up.
+          await wait(500);
+          vi.advanceTimersByTime(60_000);
+          await wait(1800);
+          expect(count('plan list')).toBe(1);
+        } finally {
+          rmSync(join(root, 'slowlist'), { force: true });
+        }
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it("a press on Refresh during the timer's wait is one read, with progress", () =>
+      faked(async () => {
+        const ctx = await start();
+        stub.progress = [];
+        writeFileSync(log, '');
+        vi.advanceTimersByTime(60_000);
+        await refresh();
+        await wait();
+        expect(count('story list')).toBe(1);
+        expect(stub.progress).toHaveLength(2);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it('a read that finds nothing new redraws nothing, and a changed document redraws its section', () =>
+      faked(async () => {
+        const ctx = await start();
+        const fires = { 'clued.plans': 0, 'clued.stories': 0 };
+        for (const v of ['clued.plans', 'clued.stories'] as const) {
+          stub.views.get(v)!.provider.onDidChangeTreeData(() => (fires[v] += 1));
+        }
+        await minute();
+        expect(fires).toEqual({ 'clued.plans': 0, 'clued.stories': 0 });
+        const list = JSON.parse(readFileSync(join(fixtures, 'story-list.json'), 'utf8'));
+        list.result.find((d: { frontMatter: { id: string } }) => d.frontMatter.id === '0129-dl2').frontMatter.status = 'in_progress';
+        writeFileSync(join(root, 'story-list.json'), JSON.stringify(list));
+        try {
+          await minute();
+          expect(row('clued.stories', '0129-dl2').doc.status).toBe('in_progress');
+          expect(fires).toEqual({ 'clued.plans': 0, 'clued.stories': 1 });
+        } finally {
+          rmSync(join(root, 'story-list.json'), { force: true });
+        }
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it('a first load that failed is tried again, and the sections recover without Refresh', () =>
+      faked(async () => {
+        writeFileSync(join(root, 'config.json'), 'not json');
+        const ctx = await start();
+        const stories = stub.views.get('clued.stories')!.provider;
+        expect(stories.getChildren()[0].type).toBe('error');
+        // Nothing watches yet, so only the timer can try again.
+        expect(stub.watchers).toEqual([]);
+        writeConfig();
+        await minute();
+        expect(row('clued.stories', '0130-9ob').doc.id).toBe('0130-9ob');
+        ctx.subscriptions.forEach((s) => s.dispose());
+      }));
+
+    it('the timer stops with the extension', () =>
+      faked(async () => {
+        const ctx = await start();
+        expect(vi.getTimerCount()).toBe(2);
+        ctx.subscriptions.forEach((s) => s.dispose());
+        // Neither the sessions' interval nor the documents' is left running.
+        expect(vi.getTimerCount()).toBe(0);
+        writeFileSync(log, '');
+        await minute();
+        expect(calls()).toBe('');
+      }));
+  });
+
   describe('sessions', () => {
-    const S1 = '352f2a42-91c8-4af2-a448-4a4af0bcfac6';
+    const S1 ='352f2a42-91c8-4af2-a448-4a4af0bcfac6';
     const S2 = '4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f';
     const wait = (ms = 600) => new Promise((r) => setTimeout(r, ms));
     /** Every document id a view shows, across its groups. */

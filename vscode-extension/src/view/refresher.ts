@@ -3,27 +3,39 @@
  * collapse into one run, and requests during a run give exactly one more run
  * after it. A failing task does not stop later runs (the task reports its own
  * errors).
+ *
+ * A request may be a background one, which nobody is waiting for (a timer's).
+ * The task is told whether its run is a background run: it is one only when
+ * every request it answers was.
  */
 export class Refresher {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private again = false;
   private disposed = false;
+  /** Whether every request since the last run started was a background one. */
+  private background = true;
   private waiters: (() => void)[] = [];
 
   constructor(
-    private readonly task: () => Promise<void>,
+    private readonly task: (background: boolean) => Promise<void>,
     private readonly debounceMs = 300,
   ) {}
 
-  request(): void {
+  request(background = false): void {
     if (this.disposed) return;
+    this.background &&= background;
     if (this.running) {
       this.again = true;
       return;
     }
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.runOnce(), this.debounceMs);
+  }
+
+  /** Whether a run is scheduled or running. */
+  get busy(): boolean {
+    return !this.isIdle();
   }
 
   /** Resolves when no run is scheduled or running. */
@@ -47,8 +59,11 @@ export class Refresher {
   private async runOnce(): Promise<void> {
     this.timer = undefined;
     this.running = true;
+    const background = this.background;
+    // From here on a request belongs to the run after this one.
+    this.background = true;
     try {
-      await this.task();
+      await this.task(background);
     } catch {
       // The task reports its own failures; a later request must still run.
     } finally {
@@ -56,7 +71,8 @@ export class Refresher {
     }
     if (this.again && !this.disposed) {
       this.again = false;
-      this.request();
+      // Not a request of its own: what the requests during the run asked for stands.
+      this.request(true);
     }
     this.notifyIdle();
   }

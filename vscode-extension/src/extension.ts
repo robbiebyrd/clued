@@ -17,6 +17,7 @@ import { DocTreeProvider, type Node } from './view/provider';
 import { Refresher } from './view/refresher';
 import { SessionTreeProvider, type SessionNode } from './view/sessions';
 import { groupFields, loadSession, loadState, saveSession, saveState } from './view/state';
+import { watchTargets } from './view/watch';
 
 const VIEW: Record<Kind, string> = { plan: 'plans', story: 'stories' };
 const NAME: Record<Kind, string> = { plan: 'Plans', story: 'Stories' };
@@ -43,6 +44,8 @@ function hidePart(field: 'status' | 'type', title: string, choices: HideChoice[]
 }
 /** How often the Sessions view lists the sessions again while it is visible (live states change). */
 export const SESSIONS_REFRESH_MS = 60_000;
+/** How often the documents are read again while Plans or Stories is visible, for what no file event tells of. */
+export const DOCS_REFRESH_MS = 60_000;
 
 const GROUP_LABELS: Record<GroupField, string> = {
   none: 'None',
@@ -88,7 +91,8 @@ export class Controller implements vscode.Disposable {
   /** Run after every successful load, so an open preview shows the change too. */
   onLoaded: (() => Promise<void>) | undefined;
   private watchers: vscode.Disposable[] = [];
-  private watchedDirs = '';
+  /** The watch targets the watchers were made for, to tell when they change. */
+  private watched = '';
   /** The folder's git origin and repository top, looked up once per reset. */
   private repo: RepoOrigin | undefined;
   /** The sessions of the last successful list; undefined until one succeeds, or after a failure. */
@@ -98,6 +102,9 @@ export class Controller implements vscode.Disposable {
   /** Whether the trees hold the documents of a successful load. */
   private treesLoaded = false;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private docsTimer: ReturnType<typeof setInterval> | undefined;
+  /** Whether Plans or Stories was visible when the timers were last set. */
+  private docsShown = false;
   private readonly subscriptions: vscode.Disposable[] = [];
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -114,13 +121,21 @@ export class Controller implements vscode.Disposable {
     this.sessions = new SessionTreeProvider();
     this.sessionsView = vscode.window.createTreeView('clued.sessions', { treeDataProvider: this.sessions });
     this.selected = loadSession(context.workspaceState);
-    this.subscriptions.push(this.sessionsView.onDidChangeVisibility(() => this.schedule()));
-    this.refresher = new Refresher(() => this.loadWithProgress());
+    this.subscriptions.push(
+      this.sessionsView.onDidChangeVisibility(() => this.schedule()),
+      ...KINDS.map((k) => this.views[k].onDidChangeVisibility(() => this.schedule())),
+    );
+    // A background run is the timer's: nobody waits for it, so it shows no progress, and the sessions keep their own timer.
+    this.refresher = new Refresher((background) => (background ? this.load(false) : this.loadWithProgress()));
     this.reset();
     this.schedule();
   }
 
-  /** Lists the sessions again every minute while the Sessions view is visible. */
+  /**
+   * Starts and stops the two timers with what is visible: the sessions are
+   * listed again every minute while the Sessions view is, and the documents
+   * are read again every minute while Plans or Stories is.
+   */
   private schedule(): void {
     if (this.sessionsView.visible && !this.timer) {
       this.timer = setInterval(() => void this.refreshSessions(), SESSIONS_REFRESH_MS);
@@ -128,6 +143,26 @@ export class Controller implements vscode.Disposable {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    const shown = KINDS.some((k) => this.views[k].visible);
+    if (shown && !this.docsTimer) {
+      this.docsTimer = setInterval(() => this.poll(), DOCS_REFRESH_MS);
+    } else if (!shown && this.docsTimer) {
+      clearInterval(this.docsTimer);
+      this.docsTimer = undefined;
+    }
+    // What changed while nobody looked shows as soon as somebody does.
+    if (shown && !this.docsShown) this.poll();
+    this.docsShown = shown;
+  }
+
+  /**
+   * Reads the documents again in the background: what no file event tells
+   * of (a change on the server, an event the system lost, a load that
+   * failed). Not while a load is on its way already.
+   */
+  private poll(): void {
+    if (!this.ds || this.refresher.busy) return;
+    this.refresher.request(true);
   }
 
   /** Picks the folder and the binary again, then reloads. */
@@ -170,7 +205,8 @@ export class Controller implements vscode.Disposable {
     return load;
   }
 
-  private async load(): Promise<void> {
+  /** Reads the configuration and the documents into the trees; without `withSessions` the sessions stay as last listed. */
+  private async load(withSessions = true): Promise<void> {
     if (!this.root) {
       for (const k of KINDS) {
         this.views[k].message = undefined;
@@ -190,8 +226,8 @@ export class Controller implements vscode.Disposable {
     // Listed alongside the documents; it never rejects, and its failure only shows in the Sessions view.
     // The trees wait for it only when a session is chosen (they need its filter); otherwise a slow or
     // failing session store must not hold them up.
-    const sessions = this.fetchSessions();
-    const waitForSessions = this.selected !== undefined;
+    const sessions = withSessions ? this.fetchSessions() : Promise.resolve();
+    const waitForSessions = withSessions && this.selected !== undefined;
     const later = () => {
       if (!waitForSessions) void sessions.then(() => this.applySessions());
     };
@@ -306,21 +342,19 @@ export class Controller implements vscode.Disposable {
     this.applySessions();
   }
 
-  /** Watches both kinds' directories and the config files; set up again when the directories change. */
+  /** Watches both kinds' directories and the config files; set up again when what to watch changes. */
   private watch(config: Config): void {
     const root = this.root;
     if (!root) return;
-    const dirs = `${config.plan.dir}\n${config.story.dir}`;
-    if (dirs === this.watchedDirs) return;
+    const targets = watchTargets(root.uri.fsPath, config);
+    const key = JSON.stringify(targets);
+    if (key === this.watched) return;
     this.unwatch();
-    this.watchedDirs = dirs;
-    const patterns = [
-      `${config.plan.dir}/**/*.md`,
-      `${config.story.dir}/**/*.md`,
-      'mind-palace.config.{yaml,json}',
-    ];
-    for (const pattern of patterns) {
-      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, pattern));
+    this.watched = key;
+    for (const t of targets) {
+      // The folder itself where it is the base, so the watcher VSCode already has on it serves the pattern.
+      const base = t.base === root.uri.fsPath ? root : vscode.Uri.file(t.base);
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, t.pattern));
       const poke = () => this.refresher.request();
       this.watchers.push(w, w.onDidCreate(poke), w.onDidChange(poke), w.onDidDelete(poke));
     }
@@ -329,7 +363,7 @@ export class Controller implements vscode.Disposable {
   private unwatch(): void {
     for (const w of this.watchers) w.dispose();
     this.watchers = [];
-    this.watchedDirs = '';
+    this.watched = '';
   }
 
   async update(kind: Kind, change: Partial<ViewState>): Promise<void> {
@@ -344,6 +378,8 @@ export class Controller implements vscode.Disposable {
     this.refresher.dispose();
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    if (this.docsTimer) clearInterval(this.docsTimer);
+    this.docsTimer = undefined;
     for (const s of this.subscriptions) s.dispose();
     this.sessionsView.dispose();
     this.sessions.dispose();
