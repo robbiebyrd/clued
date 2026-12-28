@@ -723,6 +723,9 @@ func TestNoEventOfAnExcludedCodexSessionIsStored(t *testing.T) {
 			ev := codexHook("PostToolUse", id, path)
 			ev["cwd"], ev["tool_name"], ev["tool_input"], ev["tool_response"] = cwd, "Bash", input, "printed"
 			f.sendDoc(t, ev)
+			// The live state of an event is stored after its answer. It counts with
+			// this event, not with the next one.
+			f.settle()
 			return len(hookEvents(t, inner)) > before
 		}
 		open := map[string]any{"command": "ls"}
