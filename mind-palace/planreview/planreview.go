@@ -25,6 +25,8 @@ const (
 	// stopGrace is how long Run waits, after the timeout, for a reviewer to
 	// end what it started, such as a child process. Then it goes on without it.
 	stopGrace = 10 * time.Second
+	// cancelled is the reason of a review that the end of the command cut short.
+	cancelled = "the review was cancelled"
 	// maxReason caps the reason of a Review, in bytes.
 	maxReason = 1000
 )
@@ -169,6 +171,9 @@ type Options struct {
 	// Cost returns what the tokens of a review cost in US dollars, and false
 	// for a model whose price it does not know. It may be nil.
 	Cost func(model string, usage Usage) (usd float64, ok bool)
+	// RunDir is the folder where Run keeps the reviews that are in, for
+	// ReadRun, until Result.Discard; empty means that it keeps none.
+	RunDir string
 }
 
 // Result is the `result` object that `plan review` prints.
@@ -186,6 +191,10 @@ type Result struct {
 	Unconfined bool `json:"unconfined"`
 	// Reviews has one entry for each reviewer, in the order asked for.
 	Reviews []Review `json:"reviews"`
+	// Warning says that the reviews could not be kept in Options.RunDir.
+	Warning string `json:"warning,omitempty"`
+
+	file *runFile
 }
 
 // Succeeded reports whether at least one reviewer gave a review.
@@ -246,23 +255,28 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 		return Result{}, ErrChanged
 	}
 	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: bound.Digest, Masked: bound.Masked, Repository: bound.Repository, Unconfined: bound.Unconfined, Reviews: make([]Review, len(reviewers))}
-	var wg sync.WaitGroup
+	res.file = startRunFile(opts.RunDir, res, reviewers, opts.Timeout)
+	var (
+		wg      sync.WaitGroup
+		pricing sync.Mutex // Cost need not be safe for concurrent use
+	)
 	for i, r := range reviewers {
 		wg.Go(func() {
-			res.Reviews[i] = review(ctx, r, reqs[i], TimeLimit(r.Name(), opts.Timeout))
+			out := review(ctx, r, reqs[i], TimeLimit(r.Name(), opts.Timeout))
+			out.mask(bound.Prompt)
+			if opts.Cost != nil && out.Usage != (Usage{}) {
+				pricing.Lock()
+				if usd, ok := opts.Cost(out.Model, out.Usage); ok {
+					out.CostUSD = usd
+				}
+				pricing.Unlock()
+			}
+			res.Reviews[i] = out
+			res.file.set(i, out)
 		})
 	}
 	wg.Wait()
-	for i := range res.Reviews {
-		r := &res.Reviews[i]
-		r.mask(bound.Prompt)
-		// One after the other: Cost need not be safe for concurrent use.
-		if opts.Cost != nil && r.Usage != (Usage{}) {
-			if usd, ok := opts.Cost(r.Model, r.Usage); ok {
-				r.CostUSD = usd
-			}
-		}
-	}
+	res.Warning = res.file.warning()
 	return res, nil
 }
 
@@ -296,6 +310,10 @@ func (r *Review) mask(p Prompt) {
 // review asks one reviewer, and once more after an invalid answer.
 func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration) Review {
 	available, err := check(ctx, r)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// A check that was cut short says something wrong of the login.
+		return Review{Reviewer: r.Name(), Model: req.Model, Status: StatusFailed, Reason: cancelled}
+	}
 	if err != nil || !available.Ready() && !(req.Unconfined && available.State == StateNotConfined) {
 		out := Review{Reviewer: r.Name(), Model: req.Model, Status: StatusFailed, Reason: available.why()}
 		if err != nil {
@@ -404,7 +422,7 @@ func outcome(ctx context.Context, err error, promptBytes int, timeout time.Durat
 	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrRateLimited):
 		return StatusFailed, reasonText(err)
 	case errors.Is(ctx.Err(), context.Canceled):
-		return StatusFailed, "the review was cancelled"
+		return StatusFailed, cancelled
 	case ctx.Err() != nil:
 		return StatusTimeout, fmt.Sprintf("no answer within %s", timeout)
 	case errors.Is(err, ErrInvalidAnswer):

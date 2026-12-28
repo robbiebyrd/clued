@@ -216,6 +216,12 @@ receives and can read is in
   reviewer (15 minutes for `gemini` and 5 for the others by default), since all
   run at the same time. When it can not wait that long, run the command in the
   background or pass a shorter `--timeout`.
+- **When your shell ended the command, read what is in**: `plan review <id>
+  --results <digest>`, with the digest you passed in `--expect`. It sends
+  nothing. `unfinished` names the reviewers that are `running` or `stopped`;
+  with `"ended": true` that read removed the results, so it works once. Do it
+  before the same run again, which replaces them. To ask only the missing
+  reviewers, do a dry run with those and ask for a new yes.
 
 ## Memory
 

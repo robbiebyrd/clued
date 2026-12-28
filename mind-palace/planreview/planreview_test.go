@@ -333,6 +333,7 @@ func TestCostOfAReview(t *testing.T) {
 	if raw, _ := json.Marshal(res.Reviews[1]); strings.Contains(string(raw), "cost_usd") {
 		t.Errorf("a review without a known price has a cost: %s", raw)
 	}
+	slices.Sort(asked) // the reviews end in any order
 	if !slices.Equal(asked, []string{"m-1", "unknown"}) {
 		t.Errorf("the cost was asked for %v, want only the reviews with tokens", asked)
 	}

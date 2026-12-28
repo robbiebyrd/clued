@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -81,6 +80,7 @@ func (kc *kindCommands) planReviewCmd() *cobra.Command {
 		expect  string
 		inRepo  bool
 		open    bool
+		results string
 	)
 	c := &cobra.Command{
 		Use:   "review " + kc.arg() + " --reviewer name[:model]",
@@ -109,10 +109,19 @@ then read every file of yours, and its review has a "warning".
 Exit code 0 when at least one reviewer gave a review, 1 when none did; the
 result on stdout then has "ok": false and says why for each.
 
+Each review is kept in a file of clued's data folder as it finishes, until the
+result is printed. When the command was ended before that, --results with the
+digest of the dry run prints the reviews that are in and names the reviewers
+that are still running or were stopped. It removes the file of a run that has
+ended; a file that nobody reads goes after a day.
+
 This is not ` + "`mind-palace review`" + `, which lists finished plans and stories whose
 status is still open.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("results") {
+				return kc.planReviewResults(cmd, args[0], results)
+			}
 			if cmd.Flags().Changed("timeout") && timeout <= 0 {
 				return kc.badRequest("--timeout must be more than zero")
 			}
@@ -125,7 +134,7 @@ status is still open.`,
 				}
 			}
 			// Interrupted, the reviewers' processes are ended first.
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(cmd.Context(), endSignals()...)
 			defer stop()
 			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, inRepo, open, expect)
 		},
@@ -138,6 +147,7 @@ status is still open.`,
 	f.BoolVar(&open, "unconfined", false, "start Codex in this run also where its commands could read every file of yours")
 	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt, who would get it and the digest for --expect")
 	f.StringVar(&expect, "expect", "", "the digest of a dry run with the same flags, required to send; send nothing when the text, the reviewers or the access changed")
+	f.StringVar(&results, "results", "", "contact nobody; print what the run with this digest has so far")
 	return c
 }
 
@@ -185,6 +195,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 		RedactPatterns: cfg.RedactPatterns,
 		Expect:         expect,
 		Cost:           reviewCost(cfg.ModelPrices),
+		RunDir:         kc.reviewRunDir(),
 	}
 
 	if dry {
@@ -202,13 +213,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	if err != nil {
 		return kc.badRequest(err.Error())
 	}
-	if err := kc.printReview(res.Succeeded(), res); err != nil {
-		return err
-	}
-	if !res.Succeeded() {
-		return kc.fail(&service.Error{Kind: kindNoReview, Message: "no reviewer gave a review; the result on stdout has the reason of each"})
-	}
-	return nil
+	return kc.printRun(ctx, res, res)
 }
 
 // reviewCost prices a review at this machine's price table. The price of a

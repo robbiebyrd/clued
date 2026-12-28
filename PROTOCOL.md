@@ -387,7 +387,7 @@ run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
 `hook.log` (and the `relay.log` an older clued wrote), the context cache (`context/`), the peer guard's state
-(`peers/`), Claude Code's telemetry
+(`peers/`), the reviews of runs of `plan review` that nobody read (`plan-reviews/`), Claude Code's telemetry
 settings that point at the daemon (`otlp-settings --off`) and the OTLP
 receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
 OTLP receiver's certificate and CA`), the
@@ -4723,6 +4723,7 @@ Plans only, for a review by other AI models:
 
 ```
 plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--unconfined] (--dry-run | --expect <digest>)
+plan review <plan> --results <digest>
 plan reviewers
 plan review-key set|remove openai|anthropic|gemini
 ```
@@ -4866,6 +4867,50 @@ are:
 ```json
  "recipients": [{"reviewer": "claude", "company": "Anthropic", "provider": "Amazon Bedrock", "gateway": "gateway.example.com", "model": "…"}], "repository": true, "repository_path": "/path/to/repository", "unconfined": false}}
 ```
+
+Each review is kept as it finishes, masked, in
+`<config dir>/plan-reviews/<the 64 hex digits of the digest>.json` (0600,
+folder 0700; Windows does not enforce modes), so that a command that is ended
+from outside loses none that was in. The key of a run is the digest of its dry
+run, the one in `--expect`. The file holds what the result prints, the start
+and each reviewer's time limit, never the prompt, the plan's text, the focus,
+a key, or what only the dry run shows (`repository_path`, `provider`,
+`gateway`):
+
+```json
+{"plan": "0043-abc", "updated": "…", "digest": "sha256:<64 hex digits>", "masked": [], "repository": false, "unconfined": false, "started": "<RFC 3339>",
+ "reviewers": [{"reviewer": "gemini", "model": "…", "timeout_ms": 900000}, {"reviewer": "codex", "model": "…", "timeout_ms": 300000, "review": {"<an entry of `reviews`>": "…"}}]}
+```
+
+It is replaced as a whole, under the lock of `plan-reviews/.lock`. A new run
+with the same digest starts it afresh. The command removes it once it has
+printed its result; every run and every `--results` also removes the files of
+the folder that are older than 24 hours. A file that can not be written stops
+no review: the result then has a `warning` of its own, beside `reviews`.
+On SIGINT, SIGTERM and SIGHUP (not when that is ignored, as under `nohup`)
+the reviewers are ended, those without an answer are `failed` with the reason
+`the review was cancelled`, the result is printed and the file stays. After
+SIGKILL it has the reviews that were in.
+
+`--results <digest>` prints what that file has. It is no send: it contacts
+nobody, reads neither the plan nor the config file, and takes no other flag of
+the command, so neither `--expect` nor `--reviewer`:
+
+```json
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "digest": "sha256:<64 hex digits>", "masked": [], "repository": false, "unconfined": false, "reviews": ["<the entries that are in, as above>"],
+ "ended": false, "unfinished": [{"reviewer": "gemini", "model": "…", "status": "running|stopped"}]}}
+```
+
+`unfinished` has the reviewers without a result: `running`, or `stopped` when
+the time limit has passed by more than a minute, so that the run was ended and
+none will come. `ended` is true when none is `running`; the file is then
+removed after it was printed, so it can be read once. A reviewer of a command
+that got SIGKILL is `running` until then. The exit code is 0 while the run goes
+on, and otherwise that of the run: 0 with a review that is `ok`, else 1 with
+`"ok": false` and `NoReview`. The errors are `BadRequest` (exit 2) for a value
+that is no digest, which never becomes part of a path, or another flag beside
+it, `NotFound` (exit 4) when nothing is kept under the digest or it is of
+another plan, and `StorageError` (exit 10) when the file can not be read.
 
 `plan reviewers` sends nothing of any plan and exits 0. It contacts nobody,
 but for `antigravity` in one case (below):

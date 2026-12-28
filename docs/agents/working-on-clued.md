@@ -265,7 +265,7 @@ An event type (`mind-palace/events/`), all in one commit:
 
 A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or background, priority, timeout), with its rules in `hookguard/`; then `go generate ./cli` (`mind-palace hook generate --agent claude-code`) rewrites `hooks/hooks.json`. The synchronous listeners of one Codex event must fit Codex's [entry timeout](#the-codex-adapter).
 
-A reviewer for `plan review` (`mind-palace/planreview/`), all in one commit:
+A reviewer for `plan review` (`mind-palace/planreview/`), all in one commit (`runfile.go`, which keeps the reviews of a run for `--results`, needs no change for it):
 
 1. For a CLI, try it out first, without a terminal, and record in `planreview/testdata/README.md` its version, flags, output, exit codes, how a login shows offline and which files it can read, with redacted fixtures beside it. What was not seen is marked as not observed.
 2. `planreview/<name>.go` implements `Reviewer`, with `<name>_test.go` beside it: a fake executable on `PATH` for a CLI, `httptest` for an API. `Model` returns the model that `Review` uses when none is named; the digest of a dry run binds it. A reviewer whose text can go to somebody else than its company implements `redirectable` (`destination.go`), and `Review` sends nothing when it finds another provider than `Request.Provider`. No test contacts a provider or runs an installed CLI.
