@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -388,14 +390,14 @@ func TestNoOtherTextIsReadAsACodexPatch(t *testing.T) {
 	for name, form := range map[string]string{
 		"a shell command":         `{"tool_name":"Bash","tool_input":{"command":PATCH}}`,
 		"a heredoc":               `{"tool_name":"shell","tool_input":{"command":["bash","-lc",PATCH]}}`,
-		"a script":                `{"type":"custom_tool_call","name":"exec","input":PATCH}`,
+		"another tool":            `{"type":"custom_tool_call","name":"other","input":PATCH}`,
 		"no name":                 `{"input":PATCH,"tool_input":{"command":PATCH}}`,
 		"another field":           `{"name":"apply_patch","output":PATCH,"tool_name":"apply_patch","tool_response":PATCH}`,
 		"another field, input":    `{"tool_name":"apply_patch","tool_input":{"description":PATCH},"command":PATCH}`,
 		"the name of the other":   `{"tool_name":"apply_patch","input":PATCH}`,
 		"the name further out":    `{"name":"apply_patch","a":{"input":PATCH}}`,
 		"the name further in":     `{"name":["apply_patch"],"a":{"name":"apply_patch"},"input":PATCH}`,
-		"a name written over":     `{"name":"apply_patch","input":PATCH,"name":"exec"}`,
+		"a name written over":     `{"name":"apply_patch","input":PATCH,"name":"other"}`,
 		"a name that is no text":  `{"name":"apply_patch","input":PATCH,"name":{"name":"x"}}`,
 		"a list":                  `{"name":"apply_patch","input":[PATCH],"tool_name":"apply_patch","tool_input":[{"command":PATCH}]}`,
 		"a name of the next item": `[{"name":"apply_patch"},{"input":PATCH}]`,
@@ -405,6 +407,111 @@ func TestNoOtherTextIsReadAsACodexPatch(t *testing.T) {
 		if want := strings.ReplaceAll(form, "PATCH", quote(want)); !reflect.DeepEqual(decoded(t, got), decoded(t, want)) {
 			t.Errorf("%s: masked = %s\nwant %s", name, got, want)
 		}
+	}
+}
+
+// scriptForms are the call of Codex's tool exec in a rollout, the one place
+// where a script is recorded: no hook has an event for it. PATCH stands for it.
+var scriptForms = map[string]string{
+	"rollout":             `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c1","name":"exec","input":PATCH}}`,
+	"rollout, name last":  `{"payload":{"input":PATCH,"name":"exec"}}`,
+	"a name written over": `{"payload":{"name":"apply_patch","input":PATCH,"name":"exec"}}`,
+}
+
+// In a script a private span never ends: which of its closing tags is in a
+// removed line of a patch is not known.
+func TestPrivateSpanInACodexScript(t *testing.T) {
+	r, _ := New([]string{`corp-[0-9]+`})
+	for name, c := range map[string]struct{ script, want string }{
+		"a removed closing tag, a constant": {
+			`const patch = "*** Begin Patch\n*** Update File: a\n@@\n <private>\n-s1</private>\n+s2\n+s3\n*** End Patch"; text(await tools.apply_patch(patch)); text("s4");`,
+			`const patch = "*** Begin Patch\n*** Update File: a\n@@\n [PRIVATE]`,
+		},
+		"a removed closing tag, in the call": {
+			`text(await tools.apply_patch("*** Begin Patch\n*** Update File: a\n@@\n <private>\n-s1</private>\n+s2\n*** End Patch"));`,
+			`text(await tools.apply_patch("*** Begin Patch\n*** Update File: a\n@@\n [PRIVATE]`,
+		},
+		"real line breaks":              {"a\n<private>\n-s1</private>\n+s2\n", "a\n[PRIVATE]"},
+		"spans that are closed":         {"a <private>s1</private> s2 <private>s3</private> s4", "a [PRIVATE]"},
+		"spans in a span":               {"a <private>s1<private>s2</private></private> s3", "a [PRIVATE]"},
+		"an opening tag alone":          {"a <private>", "a [PRIVATE]"},
+		"an opening tag first":          {"<private>s1</private>", "[PRIVATE]"},
+		"the other rules before it":     {"corp-1 </private> corp-2 <private>corp-3</private> s1", "[REDACTED:pattern-1] </private> [REDACTED:pattern-1] [PRIVATE]"},
+		"the other rules without a tag": {"corp-1 </private> b", "[REDACTED:pattern-1] </private> b"},
+		"nothing to mask":               {"await tools.apply_patch(patch)", "await tools.apply_patch(patch)"},
+		"no text":                       {"", ""},
+	} {
+		for form, record := range scriptForms {
+			text, want := inForm(t, record, c.script), inForm(t, record, c.want)
+			got := sameAsValue(t, r, text)
+			if !reflect.DeepEqual(decoded(t, got), decoded(t, want)) {
+				t.Errorf("%s, %s: masked = %s\nwant %s", name, form, got, want)
+			}
+			if again := sameAsValue(t, r, got); again != got {
+				t.Errorf("%s, %s: masked again = %s", name, form, again)
+			}
+		}
+	}
+}
+
+// Only the string beside the name is read as a script, and no span runs on
+// into it or out of it.
+func TestNoOtherTextIsReadAsACodexScript(t *testing.T) {
+	r, _ := New(nil)
+	const in = `"a <private>s</private> b"`
+	for text, want := range map[string]string{
+		`{"tool_name":"exec","tool_input":{"command":IN}}`:          `{"tool_name":"exec","tool_input":{"command":"a [PRIVATE] b"}}`,
+		`{"tool_name":"exec","input":IN,"tool_input":IN}`:           `{"tool_name":"exec","input":"a [PRIVATE] b","tool_input":"a [PRIVATE] b"}`,
+		`{"name":"exec","input":{"command":IN}}`:                    `{"name":"exec","input":{"command":"a [PRIVATE] b"}}`,
+		`{"name":"exec","input":[IN],"output":IN,"arguments":IN}`:   `{"name":"exec","input":["a [PRIVATE] b"],"output":"a [PRIVATE] b","arguments":"a [PRIVATE] b"}`,
+		`{"name":"exec","a":{"input":IN}}`:                          `{"name":"exec","a":{"input":"a [PRIVATE] b"}}`,
+		`{"name":"exec","input":IN,"name":["exec"]}`:                `{"name":"exec","input":"a [PRIVATE] b","name":["exec"]}`,
+		`[{"name":"exec","input":"a <private>"},"b",{"text":"c"}]`:  `[{"name":"exec","input":"a [PRIVATE]"},"b",{"text":"c"}]`,
+		`["<private>",{"name":"exec","input":"a"},"s</private> b"]`: `["[PRIVATE]",{"name":"exec","input":"a"},"[PRIVATE] b"]`,
+	} {
+		if got := sameAsValue(t, r, strings.ReplaceAll(text, "IN", in)); got != want {
+			t.Errorf("%s: masked = %s\nwant %s", text, got, want)
+		}
+	}
+}
+
+// Each script that a recorded rollout holds is known as one, in the file of a
+// subagent too.
+func TestEveryRecordedCodexScriptIsMaskedToItsEnd(t *testing.T) {
+	r, _ := New(nil)
+	files, err := filepath.Glob("../agents/codex/testdata/rollouts/*/*.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts, ofSubagents := 0, 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subagent := false
+		for line := range strings.Lines(string(raw)) {
+			subagent = subagent || strings.Contains(line, `"type":"session_meta"`) && strings.Contains(line, `"thread_source":"subagent"`)
+			payload, _ := decoded(t, line).(map[string]any)["payload"].(map[string]any)
+			script, _ := payload["input"].(string)
+			if payload["name"] != "exec" || script == "" {
+				continue
+			}
+			scripts++
+			if subagent {
+				ofSubagents++
+			}
+			half := strings.IndexByte(script, '(') + 1
+			quote := func(s string) string { return strings.TrimSuffix(strings.TrimPrefix(quoted(s), `"`), `"`) }
+			private := strings.Replace(line, quote(script), quote(script[:half]+"<private>a</private>"+script[half:]), 1)
+			got := decoded(t, sameAsValue(t, r, private)).(map[string]any)["payload"].(map[string]any)["input"]
+			if want := script[:half] + privateMark; got != want {
+				t.Errorf("%s: got %q, want %q", file, got, want)
+			}
+		}
+	}
+	if scripts < 40 || ofSubagents == 0 {
+		t.Errorf("only %d scripts, %d of them of subagents", scripts, ofSubagents)
 	}
 }
 

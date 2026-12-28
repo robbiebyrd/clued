@@ -422,12 +422,18 @@ and in the hook events. It is read in the same way: removed and added lines
 apart, and a span ends with the part of its file. The `***` lines stay, and
 only a span inside the name of a file is masked there.
 
+In its default mode Codex does not call `apply_patch` itself: the model writes a
+script for the tool `exec`, and the script calls it. In such a script a private
+span never ends. Everything from the first `<private>` to the end of the script
+is stored as one `[PRIVATE]`, also what follows a closing tag, so the rest of
+that script is not stored: neither the rest of the patch nor the commands after
+it. What stands before the tag stays. The hook events and the diff of the same
+edit are masked as above and keep the lines that are not private.
+
 A patch or a diff in any other text is read as one plain text: a closing tag on
 a removed line also ends the span for the lines added after it, and these are
 stored in clear there. That is so for a patch inside a shell command
-(`apply_patch <<'EOF'`), for one inside a script that the model writes for
-Codex's tool `exec`, from which it can call `apply_patch` too (the hook events
-of such a call are masked as above), and for the output of `git diff`.
+(`apply_patch <<'EOF'`) and for the output of `git diff`.
 
 [Links](#linked-artifacts) are detected in the text without its private spans,
 also where a span runs on as above, and also with `redactAtCapture` off.

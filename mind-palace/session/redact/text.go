@@ -39,13 +39,13 @@ func (r *Redactor) lineText(text string, line any) (masked string, ok bool) {
 // has it: a key as it is named among the keys of its object. What it makes of
 // a text that is not JSON is not JSON either, or ok is false.
 func (r *Redactor) maskStrings(text string) (masked string, ok bool) {
-	renamed, patches, ok := readKeys(text)
+	renamed, tools, ok := readKeys(text)
 	if !ok {
 		return "", false
 	}
 	var out strings.Builder
 	written := 0
-	ok = eachString(text, patches, func(t jsonString) {
+	ok = eachString(text, tools, func(t jsonString) {
 		m := t.s
 		if !t.isKey {
 			m, _ = apply(r.rules, t.s, t.at)
@@ -74,27 +74,27 @@ type field struct {
 // readKeys gives what masking a string of a JSON text needs to know of the
 // fields that can follow it, so the text is read before anything of it is
 // written. renamed has the new names of the keys that Value renames, for each
-// object that has one: a name depends on all keys of its object. patches has
-// the fields whose last value is patchTool.
-func readKeys(text string) (renamed map[int]map[string]string, patches map[field]bool, ok bool) {
+// object that has one: a name depends on all keys of its object. tools has the
+// fields whose last value is patchTool or scriptTool, with that value.
+func readKeys(text string) (renamed map[int]map[string]string, tools map[field]string, ok bool) {
 	objects := map[int]map[string]any{}
-	patches = map[field]bool{}
+	tools = map[field]string{}
 	ok = eachString(text, nil, func(t jsonString) {
 		if !t.isKey {
-			if t.s == patchTool && t.key != "" {
-				patches[field{t.object, t.key}] = true
+			if (t.s == patchTool || t.s == scriptTool) && t.key != "" {
+				tools[field{t.object, t.key}] = t.s
 			}
 			return
 		}
-		if len(patches) > 0 { // written over
-			delete(patches, field{t.object, t.s})
+		if len(tools) > 0 { // written over
+			delete(tools, field{t.object, t.s})
 		}
 		if _, fired := apply(Builtin, t.s, place{}); len(fired) > 0 {
 			objects[t.object] = map[string]any{}
 		}
 	})
 	if !ok || len(objects) == 0 {
-		return nil, patches, ok
+		return nil, tools, ok
 	}
 	eachString(text, nil, func(t jsonString) {
 		if x, has := objects[t.object]; has && t.isKey {
@@ -105,7 +105,7 @@ func readKeys(text string) (renamed map[int]map[string]string, patches map[field
 	for n, x := range objects {
 		renamed[n] = keys(x, map[string]bool{})
 	}
-	return renamed, patches, true
+	return renamed, tools, true
 }
 
 // jsonString is a string of a JSON text: s is what text[from:to] stands for,
@@ -129,20 +129,23 @@ type level struct {
 }
 
 // next is the place of the next value in l.
-func (l level) next(patches map[field]bool) place {
+func (l level) next(tools map[field]string) place {
 	if l.list {
 		return l.at
 	}
-	tool := toolOf(l.key)
-	return l.at.field(l.key, tool != "" && patches[field{l.object, tool}])
+	tool := ""
+	if name := nameOf(l.key); name != "" {
+		tool = tools[field{l.object, name}]
+	}
+	return l.at.field(l.key, tool)
 }
 
 // eachString calls visit with the strings of a JSON text, in order. Outside a
 // string a quote begins one, a brace or bracket begins or ends an object or
 // list, and only a key has a colon after it, so the text needs no parser that
 // could lose its place. ok is false for a text that this shows not to be JSON.
-// The places are right only with the patches of readKeys.
-func eachString(text string, patches map[field]bool, visit func(jsonString)) (ok bool) {
+// The places are right only with the tools of readKeys.
+func eachString(text string, tools map[field]string, visit func(jsonString)) (ok bool) {
 	open := []level{{list: true}} // what is around i, first the text itself
 	objects := 0
 	for i := 0; i < len(text); i++ {
@@ -150,9 +153,9 @@ func eachString(text string, patches map[field]bool, visit func(jsonString)) (ok
 		switch c := text[i]; c {
 		case '{':
 			objects++
-			open = append(open, level{object: objects, at: in.next(patches)})
+			open = append(open, level{object: objects, at: in.next(tools)})
 		case '[':
-			open = append(open, level{object: in.object, list: true, at: in.next(patches).items()})
+			open = append(open, level{object: in.object, list: true, at: in.next(tools).items()})
 		case '}', ']':
 			if len(open) == 1 || in.list != (c == ']') {
 				return false
@@ -170,7 +173,7 @@ func eachString(text string, patches map[field]bool, visit func(jsonString)) (ok
 			if t.isKey {
 				in.key = t.s
 			} else {
-				t.at, t.key = in.next(patches), in.key
+				t.at, t.key = in.next(tools), in.key
 			}
 			visit(t)
 			i = t.to - 1

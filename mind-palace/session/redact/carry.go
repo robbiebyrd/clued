@@ -14,7 +14,7 @@ type spans struct{ before, after int }
 // span that an earlier string opened runs on in it. Value and lineText ask it
 // for every string, so that a line and its original text are masked alike. It
 // is known from what is around the value, and of the fields beside it only from
-// the name of a tool (toolOf): in a text, those that follow are not read yet.
+// the name of a tool (nameOf): in a text, those that follow are not read yet.
 //
 // A span is carried from item to item of a list, never from field to field of
 // an object: fields have no order, and one can be an id or a type. The strings
@@ -22,7 +22,8 @@ type spans struct{ before, after int }
 // are objects (the content blocks of a message or a tool's result), and, in a
 // structuredPatch, the lines of all its hunks. A unified_diff is such lines in
 // one string, and the input of Codex's tool apply_patch is a patch with those of
-// several files; nothing runs on into either or out of it.
+// several files. The input of its tool exec is a script, in which a span never
+// ends. Nothing runs on into one of these or out of it.
 type place struct {
 	role role
 	open *spans // of the list, nil where nothing is carried
@@ -41,6 +42,7 @@ const (
 	diff       // a unified_diff, the lines of all hunks of one file in one string
 	patchInput // what apply_patch is called with, in the event of a hook
 	patchText  // the patch in it, or in the call of a rollout
+	script     // what exec is called with, in the call of a rollout
 )
 
 // items is the place of each item of a list that stands at p.
@@ -54,13 +56,18 @@ func (p place) items() place {
 	return place{item, &spans{}}
 }
 
-// patchTool is the tool of Codex whose input is a patch, and toolOf the field
-// that names the tool beside the one with key, which holds the input of a call:
-// in a rollout {"name": …, "input": …}, in the event of a hook {"tool_name": …,
-// "tool_input": {"command": …}}. It is "" for every other key.
-const patchTool = "apply_patch"
+// The tools of Codex whose input is not read as other texts are: that of
+// patchTool is a patch, that of scriptTool a script, which can call patchTool.
+const (
+	patchTool  = "apply_patch"
+	scriptTool = "exec"
+)
 
-func toolOf(key string) string {
+// nameOf is the field that names the tool beside the one with key, which holds
+// the input of a call: in a rollout {"name": …, "input": …}, in the event of a
+// hook {"tool_name": …, "tool_input": {"command": …}}. It is "" for every other
+// key. No recorded hook has an event for scriptTool.
+func nameOf(key string) string {
 	switch key {
 	case "input":
 		return "name"
@@ -72,17 +79,23 @@ func toolOf(key string) string {
 
 // fieldOf is field for the value under key in x, an object that stands at p.
 func (p place) fieldOf(x map[string]any, key string) place {
-	tool := toolOf(key)
-	return p.field(key, tool != "" && x[tool] == patchTool)
+	tool := ""
+	if name := nameOf(key); name != "" {
+		tool, _ = x[name].(string)
+	}
+	return p.field(key, tool)
 }
 
 // field is the place of the value under key in an object that stands at p.
-// patches says that toolOf(key) is patchTool there.
-func (p place) field(key string, patches bool) place {
+// tool is the text under nameOf(key) there, "" for none; one that is neither
+// patchTool nor scriptTool can be left out.
+func (p place) field(key, tool string) place {
 	switch {
-	case patches && key == "input", p.role == patchInput && key == "command":
+	case tool == scriptTool && key == "input":
+		return place{role: script}
+	case tool == patchTool && key == "input", p.role == patchInput && key == "command":
 		return place{role: patchText}
-	case patches:
+	case tool == patchTool:
 		return place{role: patchInput}
 	case key == "structuredPatch":
 		return place{role: patch}
@@ -119,6 +132,8 @@ func (p place) keep(s string) (kept []string) {
 		return keepDiff(s)
 	case p.role == patchText:
 		return keepPatch(s)
+	case p.role == script:
+		return keepScript(s)
 	case p.open == nil:
 		kept, _ = keepPublic(s, 0)
 	case p.role == line:
@@ -300,6 +315,17 @@ func (p *patchReader) header(line string) string {
 		}
 	}
 	return ""
+}
+
+// keepScript is keep for a script: what stands before its first private span,
+// which has no end. A patch in the script can hold the closing tag in a removed
+// line, and which of its strings is a patch only running it would tell.
+func keepScript(s string) []string {
+	before, _, found := strings.Cut(s, openPrivate)
+	if !found {
+		return []string{s}
+	}
+	return []string{before, ""}
 }
 
 // Place is where a value stands in a record, for a reader that walks one as

@@ -224,6 +224,7 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 	}
 	unquote := func(s string) string { return s[1 : len(s)-1] }
 	space := func() string { return []string{"", "", " ", "\n\t"}[rnd.IntN(4)] }
+	scripts := 0
 	var value func(depth int) string
 	value = func(depth int) string {
 		var items []string
@@ -240,18 +241,23 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 			}
 			return `{"unified_diff":"` + diff.String() + `"}`
 		}
-		if depth > 0 && rnd.IntN(8) == 0 { // the patch of a tool call, or the same text elsewhere
+		if depth > 0 && rnd.IntN(8) == 0 { // the patch of a tool call, the same in a script, or elsewhere
 			patch := `*** Begin Patch\n*** Update File: `
 			for range rnd.IntN(8) {
 				patch += []string{"", " ", "+", "-", "@@", "@@ ", "*** Add File: ", "*** Update File: ", "*** End Patch"}[rnd.IntN(9)] + unquote(str()) + []string{"", `\n`, `\r\n`}[min(rnd.IntN(8), 2)]
 			}
-			tool := []string{"apply_patch", "apply_patch", "apply_patch", "exec"}[rnd.IntN(4)]
+			tool := []string{"apply_patch", "apply_patch", "exec", "exec", "other"}[rnd.IntN(5)]
+			if tool == "exec" { // a patch in a script, with a closing tag in a removed line
+				patch = `const p = \"` + strings.ReplaceAll(patch, `*** Update File: `, `*** Update File: a\\n <private>\\n-`+unquote(str())+`</private>\\n+`) + `\";\n` + unquote(str())
+			}
 			fields := [][]string{
 				{`"name":"` + tool + `"`, `"input":"` + patch + `"`},
 				{`"tool_name":"` + tool + `"`, `"tool_input":{"command":"` + patch + `"}`},
 			}[rnd.IntN(2)]
 			if rnd.IntN(4) == 0 { // the last of them counts
 				fields = append(fields, []string{`"name":"exec"`, `"name":1`, `"name":"apply_patch"`}[rnd.IntN(3)])
+			} else if tool == "exec" && strings.HasPrefix(fields[0], `"name"`) {
+				scripts++
 			}
 			rnd.Shuffle(len(fields), func(i, j int) { fields[i], fields[j] = fields[j], fields[i] })
 			return "{" + strings.Join(fields, ",") + "}"
@@ -286,6 +292,9 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 	if keysMasked < 20 {
 		t.Errorf("only %d texts had keys to number", keysMasked)
 	}
+	if scripts < 100 {
+		t.Errorf("only %d scripts", scripts)
+	}
 }
 
 // Every byte of a long text is read a fixed number of times, whatever it is
@@ -307,6 +316,8 @@ func TestLongTextsAreMaskedInLinearTime(t *testing.T) {
 		"a diff before a span":      `{"unified_diff":"` + many(func(int) string { return `+a\n` }) + `+<private>"}`,
 		"a patch in a span":         `{"input":"*** Begin Patch\n*** Add File: a\n+<private>\n` + many(func(int) string { return `+a\n` }) + `","name":"apply_patch"}`,
 		"many patches":              "[" + many(func(int) string { return `{"name":"apply_patch","input":"<private>"},` }) + "0]",
+		"a script in a span":        `{"input":"<private>` + many(func(int) string { return `<private></private>` }) + `","name":"exec"}`,
+		"many scripts":              "[" + many(func(int) string { return `{"name":"exec","input":"<private>"},` }) + "0]",
 		"unclosed spans":            `{"a":"` + many(func(int) string { return `<private>a\n` }) + `"}`,
 		"escapes":                   `{"a":"` + many(func(int) string { return `\\n\"` }) + madeUpToken + `"}`,
 		"spaces after strings":      "[" + many(func(int) string { return `"a"      ,` }) + "0]",

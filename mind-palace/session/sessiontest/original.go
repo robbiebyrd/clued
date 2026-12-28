@@ -233,6 +233,8 @@ func secretIsInNeitherCopy(t *testing.T, s session.Store) {
 			`{ "changes":{ "/a":{ "unified_diff":"@@ -1,2 +1,3 @@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE] b\n", "type":"update" } } }`},
 		"in a patch whose removed line closes the span": {`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "name":"apply_patch", "input":"*** Begin Patch\n*** Update File: a\n@@\n <private>\n-SECRET</private>\n+SECRET\n+SECRET</private> b\n*** End Patch\n" } }`,
 			`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "name":"apply_patch", "input":"*** Begin Patch\n*** Update File: a\n@@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE] b\n*** End Patch\n" } }`},
+		"in a script with a patch whose removed line closes the span": {`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "input":"const p = \"*** Begin Patch\\n*** Update File: a\\n@@\\n <private>\\n-SECRET</private>\\n+SECRET\\n+SECRET\\n*** End Patch\";\ntext(await tools.apply_patch(p)); // SECRET", "name":"exec" }, "ordinal":1.0 }`,
+			`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "input":"const p = \"*** Begin Patch\\n*** Update File: a\\n@@\\n [PRIVATE]", "name":"exec" }, "ordinal":1.0 }`},
 		"in a value written over": {`{ "a":"SECRET", "b":{"SECRET":1}, "a":"kept", "b":2 }`, `{ "a":"MASK", "b":{"MASK":1}, "a":"kept", "b":2 }`},
 		"beside half a character": {`{ "a":"\ud800", "b":"\udc00 SECRET" }`, "{ \"a\":\"\\ud800\", \"b\":\"\ufffd MASK\" }"},
 		"beside damaged UTF-8":    {"{ \"a\":\"\xff SECRET\" }", ""},

@@ -177,6 +177,9 @@ Payload facts (observed, see `hooks/`):
     (`spawn_agent`, `wait_agent`). The `exec-<uuid>` id equals the `id` of
     the matching `item_completed` item (`CommandExecution`, `FileChange`,
     `McpToolCall`) in the rollout.
+  - `exec` itself has no event, and no payload holds the script: the only
+    place of its text is `payload.input` of the `custom_tool_call`, in the
+    rollout of a subagent too. `session/redact` relies on that.
 - `PermissionRequest` (i): `tool_name`, `tool_input`, no `tool_use_id`.
 
 ### 1. Trust hash

@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
@@ -359,6 +360,78 @@ func TestNoPrivateLineOfACodexPatchIsStored(t *testing.T) {
 				t.Errorf("%s: no %q in %s", name, shown, raw)
 			}
 		}
+	}
+}
+
+// In its default mode Codex calls apply_patch from a script for its tool exec.
+// Of the script nothing after the opening tag is stored, in no form, and all
+// that is made of the masked line can be made of a script that is cut off.
+func TestNoPrivateLineOfACodexScriptIsStored(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	const patch = `"*** Begin Patch\n*** Update File: a.txt\n@@\n shown1\n <private>\n-hidden1</private>\n+hidden2\n+hidden3\n*** End Patch"`
+	const masked = `"*** Begin Patch\n*** Update File: a.txt\n@@\n shown1\n [PRIVATE]`
+	for name, c := range map[string]struct{ script, want string }{
+		"a constant":  {`const patch = ` + patch + `;` + "\n" + `const r = await tools.apply_patch(patch); text(r); text("hidden4");`, `const patch = ` + masked},
+		"in the call": {`text(await tools.apply_patch(` + patch + `));` + "\n" + `text("hidden4");`, `text(await tools.apply_patch(` + masked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inner := memsession.New()
+			store, err := redact.FromConfig(linestore.Wrap(inner), session.Config{RedactAtCapture: &on})
+			must(t, err)
+			line := map[string]any{"type": "response_item", "payload": map[string]any{"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": c.script}}
+			raw, err := json.Marshal(line)
+			must(t, err)
+			must(t, store.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", Seq: 1, Line: line, Original: string(raw)}}))
+			must(t, store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", SubagentID: "a", Seq: 1, Line: line, Original: string(raw)}))
+			stored := map[string]any{}
+			for collection, subagent := range map[string]string{"transcript_lines": "", "subagent_lines": "a"} {
+				originals, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: subagent})
+				must(t, err)
+				if len(originals) != 1 {
+					t.Fatalf("%d originals of %s", len(originals), collection)
+				}
+				var original map[string]any
+				must(t, json.Unmarshal([]byte(originals[0].Original), &original))
+				docs, err := inner.Unenriched(ctx, collection, "none", 0) // with the neutral record of a line
+				must(t, err)
+				if len(docs) != 1 {
+					t.Fatalf("%d %s", len(docs), collection)
+				}
+				parsed := docs[0].Map("line")
+				if got := parsed.Map("payload")["input"]; got != c.want {
+					t.Errorf("%s: input = %q\nwant %q", collection, got, c.want)
+				}
+				if got := original["payload"].(map[string]any)["input"]; got != c.want {
+					t.Errorf("%s: input of the original = %q\nwant %q", collection, got, c.want)
+				}
+				// The record names the call, and has no text of it.
+				rec, err := json.Marshal(docs[0]["agent_line"])
+				must(t, err)
+				if !strings.Contains(string(rec), `"script_exec"`) || strings.Contains(string(rec), "Patch") {
+					t.Errorf("%s: agent_line = %s", collection, rec)
+				}
+				full := agentline.OfDoc(docs[0])
+				if len(full.Events) != 1 || full.Events[0].Action == nil || full.Events[0].Action.Arguments["input"] != c.want {
+					t.Errorf("%s: the record of the masked line = %+v", collection, full)
+				}
+				activity, err := enrichers.ActivityKind.Enrich(ctx, docs[0], nil)
+				must(t, err)
+				if a := activity.(enrichers.ActivityKindResult); a.ToolName != "exec" || !strings.HasSuffix(a.Detail, "[PRIVATE]") {
+					t.Errorf("%s: activity = %+v", collection, a)
+				}
+				stored[collection], stored["original of "+collection] = docs[0], originals
+				stored["record of "+collection], stored["activity of "+collection] = full, activity
+				stored["text of "+collection] = agentline.LineText(full)
+			}
+			for name, v := range stored {
+				raw, err := json.Marshal(session.JSONTimes(v))
+				must(t, err)
+				if strings.Contains(string(raw), "hidden") || !strings.Contains(string(raw), "shown1") {
+					t.Errorf("%s: %s", name, raw)
+				}
+			}
+		})
 	}
 }
 
