@@ -196,7 +196,7 @@ func (s *Service) Pending(ctx context.Context, since time.Time, idle time.Durati
 		if at, ok := made[sid]; ok && !at.Before(last) {
 			continue
 		}
-		if _, err := s.eligible(ctx, sid); err != nil {
+		if _, err := s.eligible(ctx, sid, false); err != nil {
 			if errors.Is(err, ErrSkipped) || errors.Is(err, session.ErrNotFound) {
 				continue
 			}
@@ -229,15 +229,17 @@ type material struct {
 	Material  string
 }
 
-// eligible loads the session and its activities, or says why it gets no
-// note (ErrSkipped) or that it is not the account's (ErrNotFound).
-func (s *Service) eligible(ctx context.Context, sessionID string) (material, error) {
+// eligible loads the session, or says why it gets no note (ErrSkipped) or that
+// it is not the account's (ErrNotFound). Only withMaterial makes the material:
+// for that every line is read whole, to leave out what is private in it.
+func (s *Service) eligible(ctx context.Context, sessionID string, withMaterial bool) (material, error) {
 	doc, err := s.Store.GetSession(ctx, s.AccountID, sessionID)
 	if err != nil {
 		return material{}, err
 	}
 	m := material{SessionID: sessionID, LastSeen: timeOf(doc, "last_seen")}
-	m.Title, _ = doc.String("title")
+	title, _ := doc.String("title")
+	m.Title = s.clean(title)
 	projectPath, _ := doc.String("project_path")
 	cwd, _ := doc.String("cwd")
 	origin, _ := doc.String("git_origin")
@@ -255,7 +257,7 @@ func (s *Service) eligible(ctx context.Context, sessionID string) (material, err
 			return m, fmt.Errorf("%w: the project %s is excluded from memory", ErrSkipped, projectPath)
 		}
 	}
-	acts, err := s.query().Activities(ctx, query.ActivitiesArgs{SessionID: sessionID, Limit: activityScan})
+	acts, err := s.query().Activities(ctx, query.ActivitiesArgs{SessionID: sessionID, Limit: activityScan, WithoutPrivate: withMaterial})
 	if err != nil {
 		return m, err
 	}
@@ -268,7 +270,9 @@ func (s *Service) eligible(ctx context.Context, sessionID string) (material, err
 	if prompts < s.minPrompts() {
 		return m, fmt.Errorf("%w: %d prompts, fewer than the %d a note needs", ErrSkipped, prompts, s.minPrompts())
 	}
-	m.Material = s.clean(materialOf(sessionID, acts, s.clean))
+	if withMaterial {
+		m.Material = s.clean(materialOf(sessionID, acts, s.clean))
+	}
 	return m, nil
 }
 
@@ -276,7 +280,7 @@ func (s *Service) eligible(ctx context.Context, sessionID string) (material, err
 // error saying why not, or ErrNotFound for a session the account does not
 // have.
 func (s *Service) Eligible(ctx context.Context, sessionID string) error {
-	_, err := s.eligible(ctx, sessionID)
+	_, err := s.eligible(ctx, sessionID, false)
 	return err
 }
 
@@ -290,7 +294,7 @@ func (s *Service) clean(text string) string {
 // Prompt renders the prompt of a session's note, clipped to the prompt
 // budget.
 func (s *Service) Prompt(ctx context.Context, sessionID string) (string, error) {
-	m, err := s.eligible(ctx, sessionID)
+	m, err := s.eligible(ctx, sessionID, true)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +346,7 @@ func (s *Service) Compose(ctx context.Context, sessionID string, engine digest.E
 }
 
 func (s *Service) compose(ctx context.Context, sessionID string, engine digest.Engine, model string) (Summary, material, error) {
-	m, err := s.eligible(ctx, sessionID)
+	m, err := s.eligible(ctx, sessionID, true)
 	if err != nil {
 		return Summary{}, m, err
 	}

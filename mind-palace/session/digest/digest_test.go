@@ -315,3 +315,47 @@ func TestClaudeEngineSetsNoCapture(t *testing.T) {
 		t.Fatalf("the engine's environment: %q %v", text, err)
 	}
 }
+
+// tagged is an engine that answers with a private span, as one can that quotes
+// a prompt.
+type tagged struct{ prompts []string }
+
+func (*tagged) Name() string { return "tagged" }
+func (e *tagged) Run(_ context.Context, prompt, _ string) (string, float64, error) {
+	e.prompts = append(e.prompts, prompt)
+	return "Shown. <private>hidden</private>", 0, nil
+}
+
+// TestNoPrivateSpanIsDigested: neither the title nor an activity, nor a digest
+// stored before spans were dropped, brings one to the engine or into the store.
+// The report that a person asks for shows what was captured.
+func TestNoPrivateSpanIsDigested(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	svc := newService(st, day1.AddDate(0, 0, 3))
+	for _, err := range []error{
+		st.SetSessionMeta(ctx, account, "s1", session.Doc{"title": "Fix <private>hidden</private> it"}),
+		svc.store(ctx, Digest{Scope: ScopeDay, From: "2026-10-13", To: "2026-10-13", Text: "Old. <private>hidden", CreatedAt: day1}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine := &tagged{}
+	for _, days := range [][2]string{{"2026-10-13", "2026-10-14"}, {"2026-10-13", "2026-10-13"}} {
+		p, _ := Range(days[0], days[1])
+		d, err := svc.Generate(ctx, p, Options{}, engine, "", true)
+		if err != nil || d.Text != "Shown." {
+			t.Errorf("%s: %+v, %v", p, d, err)
+		}
+	}
+	for _, prompt := range engine.prompts {
+		if strings.Contains(prompt, "hidden") {
+			t.Errorf("prompt = %s", prompt)
+		}
+	}
+	p, _ := Day("2026-10-13")
+	if rep, err := Build(ctx, svc.Query, p, Options{}); err != nil || rep.Sessions[0].Title != "Fix <private>hidden</private> it" {
+		t.Errorf("%+v, %v", rep, err)
+	}
+}

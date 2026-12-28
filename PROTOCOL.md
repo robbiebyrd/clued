@@ -2336,7 +2336,20 @@ left out of every query unless it sets `includePrivate` (section 7.3,
 `/memory-events`), never injected and never exported. `<private>…</private>`
 spans are removed before anything reaches an engine or the store (nested
 spans nest; an unclosed tag drops the rest), and the built-in redaction
-rules plus `redactPatterns` mask the prompt and the text.
+rules plus `redactPatterns` mask the prompt and the text. For a session's note
+the spans are removed from each transcript line first and its activity is then
+made anew from what is left (kind, label, detail, files and the summary of a
+result), so the stored `enrichments`, which hold a span as it was captured, are not
+used for such a line. Where a span runs in a line is the same as for
+`redactAtCapture` (section 11.1), whether or not that is on; nothing is left in its
+place, and a line without `<private>` keeps its stored activity. When a string of
+the line spells the opening tag with escapes (`\u003cprivate\u003e` in the
+`arguments` of a Codex call or in a script), where its span runs is not known:
+detail, files and author of that activity are then left out, and the summary of
+its result unless it is a command's, which has numbers alone. A patch or a
+diff in any other text, such as a shell command or the text of `remember`, is
+read as one text, in which the closing tag of a removed line ends the span for
+the added lines too.
 
 Engine runs (`memory.engine`): `extract` (deterministic, no model, cost 0),
 `claude` (`claude -p --no-session-persistence --output-format stream-json
@@ -2403,7 +2416,9 @@ text indented under its task; kinds `user`, `response`, `bash`, `edit`,
 `thinking`, `task` unless `--include` says otherwise; the estimated size in
 tokens, with a warning past 300,000). A Codex call that starts a sub-agent
 returns only its name, so the last message the sub-agent sent in the period
-stands there instead. The prompt is `templates/daily.md`
+stands there instead. The report in the prompt has no `<private>` spans, which
+are removed as for a session's note (section 5), nor has the digest that is stored;
+`session report` shows the texts as they were captured. The prompt is `templates/daily.md`
 (or `templates/range.md`, which wraps each day's stored digest in
 `<day date="…">`) of `mind-palace/session/digest`, overridden by a file of
 the same name under `~/.claude/plugins/data/clued/digest/` (or `--template-dir`); the `claude`
