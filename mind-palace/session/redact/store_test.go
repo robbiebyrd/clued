@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -281,6 +282,83 @@ func TestNoPrivateLineOfACodexEditIsStored(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Codex records the patch that the model wrote too, in the tool call and in the
+// events of the hooks. No form of either that is stored, and nothing that is
+// made of them, has a private line, and the edit still counts as it was.
+func TestNoPrivateLineOfACodexPatchIsStored(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	const (
+		patch  = "*** Begin Patch\n*** Update File: a.txt\n@@\n shown1\n <private>\n-hidden1</private>\n+hidden2\n+hidden3</private>\n shown2\n*** Add File: b.txt\n+shown3\n*** End Patch"
+		masked = "*** Begin Patch\n*** Update File: a.txt\n@@\n shown1\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE]\n shown2\n*** Add File: b.txt\n+shown3\n*** End Patch"
+	)
+	inner := memsession.New()
+	redacting, err := redact.FromConfig(linestore.Wrap(inner), session.Config{RedactAtCapture: &on})
+	must(t, err)
+	store := agentstore.Wrap(redacting, adapters.Default())
+	must(t, store.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/repo"}))
+	for _, name := range []string{"PreToolUse", "PostToolUse"} {
+		must(t, store.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": account, "clued_agent": session.AgentCodex, "cwd": "/repo", "turn_id": "t",
+			"hook_event_name": name, "tool_name": "apply_patch", "tool_use_id": "c1", "tool_input": map[string]any{"command": patch}}))
+	}
+	line := map[string]any{"type": "response_item", "payload": map[string]any{"type": "custom_tool_call", "call_id": "c1", "name": "apply_patch", "input": patch}}
+	raw, err := json.Marshal(line)
+	must(t, err)
+	must(t, store.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", Seq: 1, Line: line, Original: string(raw)}}))
+	must(t, store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", SubagentID: "a", Seq: 1, Line: line, Original: string(raw)}))
+
+	original, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1"})
+	must(t, err)
+	subOriginal, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: "a"})
+	must(t, err)
+	stored := map[string]any{"original": original, "original of a subagent": subOriginal}
+	for collection, count := range map[string]int{"hook_events": 2, "transcript_lines": 1, "subagent_lines": 1} {
+		docs, err := inner.Unenriched(ctx, collection, "none", 0) // with the neutral record of a line
+		must(t, err)
+		if len(docs) != count {
+			t.Fatalf("%d %s", len(docs), collection)
+		}
+		for i, doc := range docs {
+			stored[fmt.Sprint(collection, " ", i)] = doc
+		}
+		if collection != "hook_events" {
+			continue
+		}
+		for _, doc := range docs {
+			if got := doc.Map("tool_input")["command"]; got != masked {
+				t.Errorf("tool_input.command = %q", got)
+			}
+			if files, _ := doc.Map("agent_event").Map("tool")["files"].([]any); len(files) != 2 {
+				t.Errorf("agent_event = %v", doc["agent_event"])
+			}
+			if doc["hook_event_name"] != "PostToolUse" {
+				continue
+			}
+			stats, err := enrichers.EditDiffStatsV2.Enrich(ctx, doc, nil)
+			must(t, err)
+			unmasked := maps.Clone(doc)
+			unmasked["tool_input"] = map[string]any{"command": patch}
+			want, err := enrichers.EditDiffStatsV2.Enrich(ctx, unmasked, nil)
+			must(t, err)
+			if !reflect.DeepEqual(stats, want) {
+				t.Errorf("the edit counts as %v, want %v", stats, want)
+			}
+		}
+	}
+	for name, v := range stored {
+		raw, err := json.Marshal(session.JSONTimes(v))
+		must(t, err)
+		if strings.Contains(string(raw), "hidden") {
+			t.Errorf("%s: a private line is stored: %s", name, raw)
+		}
+		for _, shown := range []string{"shown1", "shown2", "shown3", "+[PRIVATE]", "-[PRIVATE]"} {
+			if !strings.Contains(string(raw), shown) {
+				t.Errorf("%s: no %q in %s", name, shown, raw)
+			}
+		}
 	}
 }
 

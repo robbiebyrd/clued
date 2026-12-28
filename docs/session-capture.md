@@ -417,10 +417,17 @@ Codex records what an edit did to a file as one string, a diff
 (`unified_diff`). Its lines are read and masked as those of `structuredPatch`
 are, the headers of its parts (`@@ -1,2 +1,3 @@`) stay, and a span ends with
 the diff of its file. Codex also records the patch that the model wrote
-(`*** Begin Patch`), in the tool call and in the hook events. That is read as
-one plain text: a closing tag on a removed line also ends the span for the
-lines added after it, and these are stored in clear there. The same goes for a
-diff in any other text, such as the output of `git diff`.
+(`*** Begin Patch`), as the input of the tool `apply_patch`, in the tool call
+and in the hook events. It is read in the same way: removed and added lines
+apart, and a span ends with the part of its file. The `***` lines stay, and
+only a span inside the name of a file is masked there.
+
+A patch or a diff in any other text is read as one plain text: a closing tag on
+a removed line also ends the span for the lines added after it, and these are
+stored in clear there. That is so for a patch inside a shell command
+(`apply_patch <<'EOF'`), for one inside a script that the model writes for
+Codex's tool `exec`, from which it can call `apply_patch` too (the hook events
+of such a call are masked as above), and for the output of `git diff`.
 
 [Links](#linked-artifacts) are detected in the text without its private spans,
 also where a span runs on as above, and also with `redactAtCapture` off.
