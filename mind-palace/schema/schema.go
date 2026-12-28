@@ -244,6 +244,30 @@ func filterTypeConditions(doc map[string]any, types []string) {
 	doc["allOf"] = kept
 }
 
+// RequiredParts lists the parts of body.design that the creation schema
+// requires of a document of type typ, in the schema's order.
+func (v *Validator) RequiredParts(typ string) []string {
+	all, _ := v.doc["allOf"].([]any)
+	var out []string
+	for _, cond := range all {
+		m, _ := cond.(map[string]any)
+		if typ == "" || conditionType(m) != typ {
+			continue
+		}
+		node := m
+		for _, key := range []string{"then", "properties", "body", "properties", "design"} {
+			node, _ = node[key].(map[string]any)
+		}
+		required, _ := node["required"].([]any)
+		for _, r := range required {
+			if part, ok := r.(string); ok {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
 func conditionType(cond map[string]any) string {
 	ifm, _ := cond["if"].(map[string]any)
 	props, _ := ifm["properties"].(map[string]any)

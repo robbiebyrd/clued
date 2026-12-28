@@ -40,6 +40,30 @@ func FindSection(content, heading string) (Section, bool) {
 	return Section{Start: start, End: len(lines)}, true
 }
 
+var (
+	commentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+	// notTextRe matches a line that is a heading or a rule: it divides text
+	// and is none itself.
+	notTextRe = regexp.MustCompile(`^ {0,3}(#{1,6}([ \t].*)?|(-[ \t]*){3,}|(\*[ \t]*){3,}|(_[ \t]*){3,})$`)
+)
+
+// HasText reports whether the H2 section exists and holds more than
+// headings, rules and HTML comments.
+func HasText(content, heading string) bool {
+	sec, ok := FindSection(content, heading)
+	if !ok {
+		return false
+	}
+	body := strings.Join(strings.Split(content, "\n")[sec.Start+1:sec.End], "\n")
+	for _, l := range Lines(commentRe.ReplaceAllString(body, "")) {
+		t := strings.TrimRight(l.Text, " \t\r")
+		if t != "" && (l.InFence || !notTextRe.MatchString(t)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Checklist markers.
 const (
 	StateOpen          = "open"

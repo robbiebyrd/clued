@@ -114,7 +114,7 @@ Show the design in short sections (goal and problem; decisions and what was turn
 
 ## Step 7: Complete
 
-1. **Check the parts yourself.** Read the plan with `plan_getContent`. A `dsgn` plan needs a goal and a problem, and text under Current State, Decisions, Design (one `###` heading for each part), Testing, and Scope with its "Out of scope" list. Neither `plan_validate` nor `plan_setType` notices when one is missing. Also look for placeholders, and for sections that contradict each other.
+1. **Check the parts yourself.** Read the plan with `plan_getContent`. A `dsgn` plan needs a goal and a problem, and text under Current State, Decisions, Design (one `###` heading for each part), Testing, and Scope with its "Out of scope" list. `plan_setType` refuses `dsgn` when there is no text under Decisions, Design, Testing or Scope, and names the part (`plan_validate` does so only once the plan is `dsgn`); neither notices the rest. Also look for placeholders, and for sections that contradict each other.
 2. **Validate**: `plan_validate` checks the front matter and the links. Fix what it lists.
 3. **Set the type**: `plan_setType` with `{"plan": "<id>", "type": "dsgn"}`. The id stays the same, the file is renamed. If a required part is missing because the user stopped early, leave the plan `drft` and say which parts it lacks.
 

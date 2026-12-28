@@ -118,7 +118,7 @@ exit code per kind:
 | Code | Kind | Raised when |
 |---|---|---|
 | 2 | BadRequest | Bad arguments, unknown operation or kind |
-| 3 | ValidationError | The result of a write fails the JSON Schema (problems listed) |
+| 3 | ValidationError | The result of a write fails the JSON Schema, or a plan lacks a part its new type requires (problems listed) |
 | 4 | NotFound | No document matches the identifier, or a linked plan/story doesn't exist |
 | 5 | InvalidTransition | The workflow doesn't allow the status change |
 | 6 | ImmutableField | A write tries to change `id`, `created`, `updated`, `started` or `completed` |

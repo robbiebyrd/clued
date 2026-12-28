@@ -72,6 +72,11 @@ type Kind struct {
 	// DesignLink, when set, is the rule that a document of one type is
 	// created linked to the design it executes (plans: impl → dsgn).
 	DesignLink *DesignLink
+	// PartHeadings names, for each body part a type can require in the
+	// creation schema, the H2 its template writes the part under. The schema
+	// says which types require which parts; without headings (stories) the
+	// stored Markdown is not checked for parts.
+	PartHeadings map[string]string
 	// Reviewable lets other AI models review a document (`plan review`).
 	Reviewable bool
 	// Immutable lists the managed front matter fields a patch may not touch.
@@ -105,6 +110,7 @@ var (
 		ProgressStories:         true,
 		LinkTargetsMustExist:    true,
 		DesignLink:              &DesignLink{Type: "impl", Design: "dsgn", Relation: "parent"},
+		PartHeadings:            map[string]string{"decisions": "Decisions", "components": "Design", "testing": "Testing", "scope": "Scope"},
 		Reviewable:              true,
 		Immutable:               []string{"id", "created", "updated", "completed", "sessions"},
 		EventPrefix:             "plan",

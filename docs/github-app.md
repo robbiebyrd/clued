@@ -271,8 +271,9 @@ store (the one the board and the MCP tools use):
    default), each with its `archive/` subdirectory. Files over 1 MiB, files
    that do not parse, duplicate ids and documents invalid under the
    repository's configured kinds are skipped and recorded as
-   `plan_sync_problem` events; they are never written. A config file that
-   does not parse syncs nothing and is itself a `plan_sync_problem`.
+   `plan_sync_problem` events; they are never written. A design that only
+   lacks a required part is incomplete, not invalid, and is synced. A config
+   file that does not parse syncs nothing and is itself a `plan_sync_problem`.
 2. The rest is synced with the conflict mode **`newer`**: the repository's
    copy replaces the server's when its `updated` timestamp is the same or
    later (`plan_sync`, `created` or `updated`), and is skipped when the

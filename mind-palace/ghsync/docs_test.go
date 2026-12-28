@@ -200,12 +200,15 @@ func docFile(id, typ, title, status, updated, extra string) string {
 }
 
 func planFile(id, title, updated string) (string, string) {
-	return "docs/plans/" + model.FileName(id, "dsgn", model.Slugify(title)), docFile(id, "dsgn", title, "pending", updated, "")
+	return "docs/plans/" + model.FileName(id, "dsgn", model.Slugify(title)), docFile(id, "dsgn", title, "pending", updated, "") + designParts
 }
 
 func storyFile(id, title, updated string) (string, string) {
 	return "docs/stories/" + model.FileName(id, "feat", model.Slugify(title)), docFile(id, "feat", title, "ready", updated, "") + criteria
 }
+
+// designParts are the sections a design needs to be valid.
+const designParts = "\n## Decisions\n\n- One.\n\n## Design\n\nOne part.\n\n## Testing\n\nUnit tests.\n\n## Scope\n\nAll of it.\n"
 
 // criteria is the section a story needs to be valid.
 const criteria = "\n## Acceptance Criteria\n\n- [ ] It works\n"
@@ -326,6 +329,20 @@ func TestSyncDocsNewer(t *testing.T) {
 	wantEvents(t, rep.Events, "plan_sync plan 0001-abc updated")
 	if d := env.serverDoc(t, "plan", "0001-abc"); d.FrontMatter.Priority != "0" {
 		t.Fatalf("priority = %q", d.FrontMatter.Priority)
+	}
+}
+
+// TestSyncDocsIncompleteDesign: a design that lacks a required part fails
+// validation and is synced all the same.
+func TestSyncDocsIncompleteDesign(t *testing.T) {
+	env := newDocsEnv(t)
+	path, content := planFile("0001-abc", "Old design", "2026-10-02T10:00:00Z")
+	content = strings.TrimSuffix(content, designParts)
+	env.repo.commit("c1", tree(path, content))
+	wantEvents(t, env.sync(t, "c1", "").Events, "plan_sync plan 0001-abc created")
+	rep, err := env.palace(t, defaultSlug).Plans().Validate(context.Background(), "0001-abc")
+	if err != nil || rep.Valid {
+		t.Fatalf("the fixture should lack the parts of a design: %+v %v", rep, err)
 	}
 }
 

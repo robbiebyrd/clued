@@ -2841,7 +2841,7 @@ Documents:
 | `list` | `type`, `status`, `priority`, `plan`, `story`, `tag`, `milestone`, `assignee` (stories), `includeArchived` | read-only; archived documents are hidden unless asked for |
 | `update` | `document`, `content`, `expectedUpdated` | replaces the Markdown below the front matter; the H1 is forced to the title. With `expectedUpdated`, only while the document's `updated` is that one (below) |
 | `delete` | `document`, `force` | refused while other documents link to it unless forced |
-| `validate` | `document` | read-only; returns the problems |
+| `validate` | `document` | read-only; returns `{kind, id, path, valid, problems}`; a plan that lacks a part its type requires (section 10) has a problem `/content/design/<part>: …` for each |
 
 `expectedUpdated` of `update` is the `updated` the caller read (a timestamp
 in any accepted form; an empty or unreadable one is a `BadRequest`). When
@@ -2868,7 +2868,8 @@ Templates: `getTemplate` (`template`, default `default`), `listTemplates`,
 kind refuses to delete its default template).
 
 Fields: `setTitle` (`title`, `renameFile`), `setPurpose` (`purpose`,
-stories), `setType` (`type`; renames the file's type part), `setStatus`
+stories), `setType` (`type`; renames the file's type part; `ValidationError` when the
+plan lacks a part the new type requires, section 10), `setStatus`
 (`status`, `force`; synonyms accepted, workflow enforced; moving to
 `in_progress` needs every `depends` target finished, i.e. complete, rejected
 or archived, and moving to `complete` also every document whose `blocks`
@@ -2889,7 +2890,7 @@ the system temp directory), `setPriority` (`priority`: 0–5 or a label), `setEf
 `setDueDate` (`date`), `setPlannedDates` (`start`, `end`), `setOrder`
 (`order`), `setAssignee` (`assignee` as `provider:handle`, stories),
 `patchFrontMatter` (`patch`: an object of fields, `force`; managed fields
-are rejected).
+are rejected, and a new `type` is checked as `setType` does, `force` or not).
 
 Links: `addPlanLink` and `removePlanLink` (`target`, `relation`; a story's
 plan link also takes `sections`), `setPlanSections` (`target`, `sections`;
@@ -5602,7 +5603,14 @@ Windows checkout), and with LF otherwise.
 - Types: plans are `drft`, `dsgn` or `impl`. A design is a `dsgn` plan
   (`drft` while incomplete); `plan create` refuses an `impl` plan that
   links no design: it needs a path in `links.specs` or a `parent` link in
-  `links.plans` to a `dsgn` plan (`ValidationError` naming both). Stories are `bugs`, `feat`,
+  `links.plans` to a `dsgn` plan (`ValidationError` naming both).
+  A `dsgn` plan needs `decisions`, `components`, `testing` and `scope`: in
+  the stored Markdown, text under `## Decisions`, `## Design`, `## Testing`
+  and `## Scope` (headings, rules and HTML comments are not text), whatever
+  template wrote it. `validate` names each part that is missing, and
+  `setType` and `patchFrontMatter` refuse to make a plan without one a
+  `dsgn` plan. `update` and the other writes do not check the parts, and the
+  GitHub sync takes a design that lacks one. Stories are `bugs`, `feat`,
   `impr`, `chor` or `task`, with synonyms such as `bug`, `feature`,
   `refactor`, `chore`. Priority is 0–5 or a label (`P1`, `Critical`);
   effort is `XS` (2 points), `S` (3), `M` (5), `L` (8) or `XL` (13), set by

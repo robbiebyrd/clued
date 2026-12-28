@@ -744,6 +744,9 @@ func (s *Service) Validate(ctx context.Context, identifier string) (*ValidationR
 			}
 		}
 	}
+	for _, part := range s.missingParts(d.FrontMatter.Type, d.Content) {
+		problems = append(problems, s.missingPartProblem(d.FrontMatter.Type, part))
+	}
 	if s.kind.CriteriaGate {
 		problems = append(problems, markdown.CriteriaProblems(d.Content)...)
 	}
