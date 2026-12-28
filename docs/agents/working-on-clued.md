@@ -227,7 +227,10 @@ commit (the later push's run releases it; a later push of documents or stories
 does not count, `scripts/release-plan.sh --later`), otherwise bumps the
 patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
 `go test ./plugin/` checks it) and commits that to main as
-`Release v<next> [skip ci]`, collects the matrix's binaries
+`Release v<next> [skip ci]` (`scripts/release-bump.sh`; when the push is
+rejected because main moved, it takes the new main, asks the plan again,
+`--later` included, and pushes again, five tries in all; any other failure of
+the push fails the job at once), collects the matrix's binaries
 (`scripts/build-binaries.sh --sums`), or rebuilds them in the job when
 the plan changed since the builds (a release finished in between took
 the version they carry), assembles and pushes

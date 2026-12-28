@@ -303,6 +303,8 @@ jobs:
     # as "Release v<next> [skip ci]";
     # the token's push starts no workflow); a release missing assets is
     # completed; a manual run or a "Release v" HEAD bumps nothing.
+    # scripts/release-bump.sh does that; when its push is rejected because
+    # main moved, it plans again on the new main, a few times.
     #
     # The binaries were built by the matrix from the pushed commit, stamped
     # with the version the version job chose, so this job publishes them as
@@ -343,52 +345,9 @@ jobs:
           fetch-depth: 0
       - id: version
         name: Which version does this run release?
-        run: |
-          set -euo pipefail
-          publish=false
-          # Only a push that starts a run of its own is a reason to leave the
-          # release to it: one of documents or stories starts none.
-          later=$(scripts/release-plan.sh --later "$GITHUB_SHA")
-          if [ "$later" = yes ]; then
-            echo "::notice::main's code moved past $GITHUB_SHA; the later push's run releases it"
-            plan="version=${{ needs.version.outputs.version }}"$'\n'"action=none"$'\n'"exists=false"
-          else
-            event=push
-            [ "${{ github.event_name }}" = push ] || event=dispatch
-            plan=$(scripts/release-plan.sh "$event")
-          fi
-          version=$(sed -n 's/^version=//p' <<<"$plan")
-          action=$(sed -n 's/^action=//p' <<<"$plan")
-          exists=$(sed -n 's/^exists=//p' <<<"$plan")
-          rebuild=false
-          if [ "$action" != none ] && [ "$version" != "${{ needs.version.outputs.version }}" ]; then
-            echo "::notice::the matrix's binaries carry v${{ needs.version.outputs.version }} but this run releases v$version; rebuilding them"
-            rebuild=true
-          fi
-          if [ "$action" = bump ]; then
-            current=$(jq -r .version .claude-plugin/plugin.json)
-            echo "v$current is released; bumping main to v$version"
-            sed -i -E "s/\"version\": \"$current\"/\"version\": \"$version\"/" .claude-plugin/plugin.json .claude-plugin/marketplace.json plugin.json .agents/plugins/marketplace.json
-            jq -e --arg v "$version" '.version == $v' .claude-plugin/plugin.json >/dev/null
-            jq -e --arg v "$version" 'all(.plugins[]; .version == $v)' .claude-plugin/marketplace.json >/dev/null
-            jq -e --arg v "$version" '.version == $v' plugin.json >/dev/null
-            # The Codex marketplace's entries carry no version today (Codex
-            # reads it from plugin.json); one that does must follow.
-            jq -e --arg v "$version" 'all(.plugins[]; (.version // $v) == $v)' .agents/plugins/marketplace.json >/dev/null
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -am "Release v$version [skip ci]"
-            git push origin HEAD:main
-          fi
-          [ "$action" = none ] || publish=true
-          {
-            echo "version=$version"
-            echo "tag=v$version"
-            echo "sha=$(git rev-parse HEAD)"
-            echo "exists=$exists"
-            echo "publish=$publish"
-            echo "rebuild=$rebuild"
-          } >> "$GITHUB_OUTPUT"
+        # Commits and pushes the bump, on a newer main when another merge
+        # lands before its push; the checkout is then at the commit released.
+        run: scripts/release-bump.sh "$GITHUB_EVENT_NAME" "$GITHUB_SHA" "${{ needs.version.outputs.version }}"
       - if: steps.version.outputs.publish == 'true' && steps.version.outputs.rebuild != 'true'
         name: Collect the binaries the matrix built
         uses: actions/download-artifact@v8
