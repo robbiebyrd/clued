@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { CliDataSource, type DataSource } from './cli/dataSource';
 import { locateBinary } from './cli/locate';
 import { advanceStatus, type Ui } from './commands/advanceStatus';
+import { archiveComplete, type ArchiveUi } from './commands/archiveGroup';
+import { isCompleteGroup } from './model/group';
+import { showsArchived, statusChoices, typeChoices, type HideChoice } from './model/hidden';
 import { CliError } from './model/parse';
 import type { RepoOrigin, Session } from './model/sessions';
 import { SORT_FIELDS, type Config, type GroupField, type Kind, type SortField, type ViewState } from './model/types';
@@ -16,11 +19,28 @@ import { SessionTreeProvider, type SessionNode } from './view/sessions';
 import { groupFields, loadSession, loadState, saveSession, saveState } from './view/state';
 
 const VIEW: Record<Kind, string> = { plan: 'plans', story: 'stories' };
+const NAME: Record<Kind, string> = { plan: 'Plans', story: 'Stories' };
 const KINDS: Kind[] = ['plan', 'story'];
 const EMPTY: Record<Kind, string> = {
   plan: 'No plans name this session.',
   story: 'No stories name this session.',
 };
+const ALL_HIDDEN: Record<Kind, string> = {
+  plan: 'Every plan here has a status or type that Show/Hide hides.',
+  story: 'Every story here has a status or type that Show/Hide hides.',
+};
+
+/** An entry of the Show/Hide menu; a part's separator carries neither field nor value. */
+type HideItem = vscode.QuickPickItem & { field?: 'status' | 'type'; value?: string };
+
+/** One part of the Show/Hide menu under its separator, the hidden values checked; nothing when it has no value. */
+function hidePart(field: 'status' | 'type', title: string, choices: HideChoice[]): HideItem[] {
+  if (choices.length === 0) return [];
+  return [
+    { label: title, kind: vscode.QuickPickItemKind.Separator },
+    ...choices.map((c) => ({ label: c.label, picked: c.hidden, field, value: c.name })),
+  ];
+}
 /** How often the Sessions view lists the sessions again while it is visible (live states change). */
 export const SESSIONS_REFRESH_MS = 60_000;
 
@@ -178,8 +198,8 @@ export class Controller implements vscode.Disposable {
     try {
       const config = await this.ds.config();
       const [plans, stories] = await Promise.all([
-        this.ds.list('plan', { archived: this.providers.plan.state.showArchived }),
-        this.ds.list('story', { archived: this.providers.story.state.showArchived }),
+        this.ds.list('plan', { archived: showsArchived(this.providers.plan.state) }),
+        this.ds.list('story', { archived: showsArchived(this.providers.story.state) }),
       ]);
       if (waitForSessions) await sessions;
       this.config = config;
@@ -256,7 +276,7 @@ export class Controller implements vscode.Disposable {
     if (this.sessionList && this.root) {
       const counts = new Map<string, number>();
       for (const k of KINDS) {
-        for (const d of this.providers[k].documents) {
+        for (const d of this.providers[k].listed) {
           for (const id of new Set(d.sessions)) counts.set(id, (counts.get(id) ?? 0) + 1);
         }
       }
@@ -273,7 +293,9 @@ export class Controller implements vscode.Disposable {
     const description = [multi ? this.root?.name : undefined, title].filter((p) => p).join(' · ');
     for (const k of KINDS) {
       this.views[k].description = description || undefined;
-      if (this.treesLoaded) this.views[k].message = filter && this.providers[k].isEmpty ? EMPTY[k] : undefined;
+      if (!this.treesLoaded) continue;
+      const p = this.providers[k];
+      this.views[k].message = p.allHidden ? ALL_HIDDEN[k] : filter && p.isEmpty ? EMPTY[k] : undefined;
     }
   }
 
@@ -362,10 +384,23 @@ export function activate(context: vscode.ExtensionContext): void {
     register(`clued.${v}.reverseSort`, async () => {
       await c.update(kind, { direction: c.providers[kind].state.direction === 'asc' ? 'desc' : 'asc' });
     });
-    register(`clued.${v}.toggleArchived`, async () => {
-      await c.update(kind, { showArchived: !c.providers[kind].state.showArchived });
-      // Archived documents are only listed when asked for, so this one needs the CLI.
-      c.refresher.request();
+    register(`clued.${v}.showHide`, async () => {
+      const p = c.providers[kind];
+      const before = p.state;
+      const picks = await vscode.window.showQuickPick<HideItem>(
+        [
+          ...hidePart('status', 'Status', statusChoices(p.config?.statuses ?? [], p.documents, before.hiddenStatuses)),
+          ...hidePart('type', 'Type', typeChoices(p.config?.types ?? [], p.documents, before.hiddenTypes)),
+        ],
+        { canPickMany: true, title: `Show/Hide ${NAME[kind]}`, placeHolder: 'Check the statuses and types to hide' },
+      );
+      if (!picks) return;
+      const checked = (field: HideItem['field']) =>
+        picks.flatMap((i) => (i.field === field && i.value !== undefined ? [i.value] : []));
+      const change = { hiddenStatuses: checked('status'), hiddenTypes: checked('type') };
+      await c.update(kind, change);
+      // Archived documents are only listed when asked for, so only that change needs the CLI.
+      if (showsArchived(before) !== showsArchived(change)) c.refresher.request();
     });
     register(`clued.${v}.refresh`, () => c.refresher.request());
   }
@@ -415,6 +450,40 @@ export function activate(context: vscode.ExtensionContext): void {
     };
     await vscode.window.withProgress({ location: { viewId: `clued.${VIEW[node.doc.kind]}` } }, () =>
       advanceStatus(node.doc, ds, cfg, ui, inFlight, refresh),
+    );
+  });
+
+  const archiveUi: ArchiveUi = {
+    confirm: async (message, detail, action) =>
+      (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+    info: ui.info,
+    error: ui.error,
+    progress: (title, total, work) =>
+      vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+        (progress, token) => {
+          let done = 0;
+          const step = () => progress.report({ increment: 100 / total, message: `${++done} of ${total}` });
+          return work(step, () => token.isCancellationRequested);
+        },
+      ),
+  };
+  // From the inline button of the Complete group, in a section grouped by status.
+  register('clued.archiveComplete', async (node?: Node) => {
+    const kind = node?.type === 'group' ? node.group.docs[0]?.kind : undefined;
+    if (node?.type !== 'group' || !kind || !isCompleteGroup(node.group, c.providers[kind].state)) return;
+    if (!vscode.workspace.isTrusted) {
+      ui.info('Status changes are disabled in an untrusted workspace.');
+      return;
+    }
+    const ds = c.ds;
+    if (!ds) return;
+    const refresh = async () => {
+      c.refresher.request();
+      await c.refresher.idle();
+    };
+    await vscode.window.withProgress({ location: { viewId: `clued.${VIEW[kind]}` } }, () =>
+      archiveComplete(kind, node.group.docs, ds, archiveUi, inFlight, refresh),
     );
   });
 

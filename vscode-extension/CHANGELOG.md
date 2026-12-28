@@ -1,5 +1,11 @@
 # Changelog
 
+## [clued-vscode-v1.3.0](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.2.1...clued-vscode-v1.3.0) (2026-12-28)
+
+### Features
+
+* **vscode:** a Show/Hide menu for statuses and types, and Archive All on the Complete group (0348-0ts, 0349-yd4) ([5e12bbb](https://github.com/robbiebyrd/clued/commit/5e12bbbd81e15737b77aca77882be580be7a4eba))
+
 ## [clued-vscode-v1.2.1](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.2.0...clued-vscode-v1.2.1) (2026-12-26)
 
 ### Bug Fixes

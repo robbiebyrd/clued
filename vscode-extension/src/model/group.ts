@@ -1,3 +1,4 @@
+import { ARCHIVED_STATUS, shownDocs } from './hidden';
 import { compareVocab, sortDocs, vocabOf } from './sort';
 import type { Doc, KindConfig, ViewState } from './types';
 
@@ -12,15 +13,21 @@ export const UNPLANNED = '__unplanned';
 export const NONE = '__none';
 export const ARCHIVED = '__archived';
 
-const ARCHIVED_STATUS = 'archived';
+/** The status whose group carries Archive All. */
+export const COMPLETE_STATUS = 'complete';
+
+/** Whether the group is the Complete group of a view grouped by status: the one Archive All works on. */
+export function isCompleteGroup(group: Group, state: ViewState): boolean {
+  return state.group === 'status' && group.key === COMPLETE_STATUS;
+}
 
 /** The plan ids a document is grouped under; one empty key for none. */
 const planKeys = (d: Doc): string[] => (d.plans.length ? [...new Set(d.plans)] : [UNPLANNED]);
 
 /**
  * Splits documents into the view's groups, each sorted by the view's sort.
- * Archived documents never join a normal group; with showArchived they form
- * one last group, "Archived".
+ * The documents of a hidden status or type are in no group. Archived documents
+ * never join a normal group; unless hidden they form one last group, "Archived".
  */
 export function buildGroups(
   docs: Doc[],
@@ -28,8 +35,9 @@ export function buildGroups(
   cfg: KindConfig,
   planTitles: Map<string, string>,
 ): Group[] {
-  const live = docs.filter((d) => d.status !== ARCHIVED_STATUS);
-  const archived = docs.filter((d) => d.status === ARCHIVED_STATUS);
+  const shown = shownDocs(docs, state);
+  const live = shown.filter((d) => d.status !== ARCHIVED_STATUS);
+  const archived = shown.filter((d) => d.status === ARCHIVED_STATUS);
   const sort = (ds: Doc[]) => sortDocs(ds, state.sort, state.direction, cfg);
 
   const groups: Group[] = [];
@@ -57,7 +65,7 @@ export function buildGroups(
     }
   }
 
-  if (state.showArchived && archived.length) {
+  if (archived.length) {
     groups.push({ key: ARCHIVED, label: 'Archived', docs: sort(archived) });
   }
   return groups;
