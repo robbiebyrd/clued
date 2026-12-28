@@ -138,7 +138,10 @@ one pass by hand) gives hook events stored without one their `agent_event`
 projection. An enrichment loop runs inside the daemon every 5 seconds and stores results
 under `enrichments.<name>` on each matching document. Documents an enricher
 does not apply to are marked skipped so they leave its queue; transient write
-failures are retried; a panicking enricher is recorded, not fatal. Once an
+failures are retried; an enricher that cannot answer for now (a rate-limited
+or unreachable provider) leaves its documents pending and the next pass
+reads the same range again, for up to 10 passes in a row, after which they
+wait for the next sweep; a panicking enricher is recorded, not fatal. Once an
 enricher's queue is empty it asks only for documents stored since its last
 query (an `_id` index read), and sweeps its whole queue again every 15
 minutes, a batch a pass in `_id` order, which is when a retried write or a
@@ -180,7 +183,7 @@ These read only Claude Code's lines and skip or find nothing in Codex's:
 | `usage` | `transcript_lines` | The token usage of an assistant line of Claude Code or a `token_usage_record` of Codex, unless that names another thread (input, cache writes, one-hour cache writes, cache reads, output, input context) with its model, message id and UTC day, for the `usage` tool |
 | `search-text` | `transcript_lines` | The readable text of the line (message text, tool calls and results, no thinking; of a part Codex added to a message, such as `AGENTS.md`, the first 1,024 characters, but a message between agents whole), at most 16 KB, with the patterns of `privacy-redact` except the e-mail addresses masked; MongoDB keeps a text index on it for `search_transcripts` |
 | `privacy-redact` | `transcript_lines` | A copy of the raw line with five patterns masked (`sk-…` API keys, `AKIA…` AWS access key ids, JWTs, the login in an address such as `https://user:password@host`, and e-mail addresses) in its texts and keys, also in those of JSON inside a text; a key or JWT also right after a written escape such as `\n`; stored under `enrichments.privacy-redact.redacted_line`; the raw line itself is kept unchanged. **Off by default**: add it to `enabledEnrichers` to run it |
-| `embedding` | `transcript_lines` | Not registered: a server holding an embedder (`enrichers.Embedding`, e.g. over `session/embed/voyage`) adds it. The int8 vector of a prompt or reply of at least 24 characters (no tool calls or results, no text Codex added), credentials masked, for `search_semantic` |
+| `embedding` | `transcript_lines` | Not registered: a server holding an embedder (`enrichers.Embedding`, e.g. over `session/embed/voyage`) adds it. The int8 vector of a prompt or reply of at least 24 characters (no tool calls or results, nothing the harness wrote: Claude Code's `isMeta` lines and its task notifications, the text Codex added), credentials masked, for `search_semantic` |
 | `privacy-redact-memory` | `hook_events` | The same masked copy of the text of each memory record (`MemorySaved` event: native records, already redacted before they are stored, digests, and claude-remember records captured before native memory); switched on and off together with `privacy-redact` |
 
 ## MCP tools (`clued` server)

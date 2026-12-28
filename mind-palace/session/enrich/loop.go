@@ -13,6 +13,13 @@ import (
 
 const defaultBatchLimit = 100
 
+// maxHeldPasses is how many passes in a row an enricher's page is read
+// again because a document in it was held (session.ErrTransient) before
+// the watermark moves on as it would have without the hold, and the held
+// documents wait for the next full sweep: a provider that stays
+// unavailable must not pin the queue.
+const maxHeldPasses = 10
+
 const (
 	// FullSweepEvery is how often Loop reads an enricher's whole queue
 	// rather than the part stored since its watermark
@@ -82,9 +89,11 @@ func runLoop(ctx context.Context, store session.Store, enrichers []session.Enric
 
 // Pass runs every enricher once, in order, over its unenriched documents.
 // Enrich errors are recorded on the document with SetEnrichmentFailure,
-// non-matching documents are marked skipped, a failed result write is left for
-// the next pass to retry; query failures are logged and the pass moves on to the next enricher. Pass returns
-// the first store write error, after finishing the pass.
+// non-matching documents are marked skipped, a transient error
+// (session.ErrTransient) and a failed result write are left for the next
+// pass to retry; query failures are logged and the pass moves on to the
+// next enricher. Pass returns the first store write error, after finishing
+// the pass.
 func Pass(ctx context.Context, store session.Store, enrichers []session.Enricher, logger *slog.Logger) error {
 	return PassWithPolicy(ctx, store, enrichers, nil, logger)
 }
@@ -112,9 +121,9 @@ func pass(ctx context.Context, store session.Store, enrichers []session.Enricher
 			mark.start(started)
 			read = mark.reader(ctx, store, e)
 		}
-		res, last, err := runEnricher(ctx, store, e, policy, read, logger)
+		res, held, last, err := runEnricher(ctx, store, e, policy, read, logger)
 		if mark != nil {
-			mark.done(started, res, last)
+			mark.done(started, res, held, last)
 		}
 		if err != nil && first == nil {
 			first = err
@@ -139,6 +148,7 @@ type watermark struct {
 	sweeping bool      // a sweep is under way: queries page through the whole queue
 	began    time.Time // when the sweep began: it reads documents stored before then
 	after    any       // the last _id the sweep has read; nil: from the first
+	held     int       // passes in a row the same range was read again for a held document
 }
 
 // newWatermarks returns n watermarks that all start with a sweep, with
@@ -203,7 +213,21 @@ func (w *watermark) reader(ctx context.Context, store session.Store, e session.E
 // Outside a sweep, a query that drained the queue moves the watermark to
 // WatermarkLag before started; a full batch or a failure leaves it, so the
 // next query reads the same range again.
-func (w *watermark) done(started time.Time, res result, last any) {
+//
+// A query whose enricher held a document (a transient error: the provider
+// refused for now) leaves everything as it was, in a sweep or not, so the
+// next pass reads the same range and the document is tried again within
+// one interval rather than at the next sweep; after maxHeldPasses such
+// passes in a row the watermark moves as the query's result says, and the
+// held documents wait for the next sweep.
+func (w *watermark) done(started time.Time, res result, held bool, last any) {
+	if held {
+		w.held++
+		if w.held <= maxHeldPasses {
+			return
+		}
+	}
+	w.held = 0
 	switch {
 	case w.sweeping && res == moreLeft:
 		w.after = last
@@ -218,8 +242,9 @@ func (w *watermark) done(started time.Time, res result, last any) {
 }
 
 // runEnricher enriches the batch of e's pending documents read returns
-// and reports how the query went and the _id of the last document read.
-func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, read func(limit int) ([]session.Doc, error), logger *slog.Logger) (result, any, error) {
+// and reports how the query went, whether a document was held
+// (session.ErrTransient) and the _id of the last document read.
+func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, read func(limit int) ([]session.Doc, error), logger *slog.Logger) (result, bool, any, error) {
 	limit := e.BatchLimit
 	if limit <= 0 {
 		limit = defaultBatchLimit
@@ -227,7 +252,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 	docs, err := read(limit)
 	if err != nil {
 		logger.Error("enricher query failed", "enricher", e.Name, "collection", e.Collection, "error", err)
-		return queryFailed, nil, nil
+		return queryFailed, false, nil, nil
 	}
 	res := moreLeft
 	if len(docs) < limit {
@@ -238,6 +263,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 		last = docs[len(docs)-1]["_id"]
 	}
 	var first error
+	var anyHeld bool
 	var batch []session.Doc
 	for _, doc := range docs {
 		if policy != nil {
@@ -261,22 +287,27 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 			}
 			continue
 		}
-		if err := enrichDoc(ctx, store, e, doc, logger); err != nil && first == nil {
+		h, err := enrichDoc(ctx, store, e, doc, logger)
+		anyHeld = anyHeld || h
+		if err != nil && first == nil {
 			first = err
 		}
 	}
 	if len(batch) > 0 {
-		if err := enrichBatch(ctx, store, e, batch, logger); err != nil && first == nil {
+		h, err := enrichBatch(ctx, store, e, batch, logger)
+		anyHeld = anyHeld || h
+		if err != nil && first == nil {
 			first = err
 		}
 	}
-	return res, last, first
+	return res, anyHeld, last, first
 }
 
 // enrichBatch calls EnrichBatch once over the matching docs and stores each
 // result by position. A panic, or a result list of the wrong length, is
-// recorded as every doc's failure.
-func enrichBatch(ctx context.Context, store session.Store, e session.Enricher, docs []session.Doc, logger *slog.Logger) error {
+// recorded as every doc's failure. held reports whether a doc was left
+// pending by a transient error.
+func enrichBatch(ctx context.Context, store session.Store, e session.Enricher, docs []session.Doc, logger *slog.Logger) (held bool, first error) {
 	type batchResult struct {
 		results []any
 		errs    []error
@@ -288,7 +319,6 @@ func enrichBatch(ctx context.Context, store session.Store, e session.Enricher, d
 	if err == nil && (len(r.results) != len(docs) || (r.errs != nil && len(r.errs) != len(docs))) {
 		err = fmt.Errorf("enricher returned %d results and %d errors for %d documents", len(r.results), len(r.errs), len(docs))
 	}
-	var first error
 	for i, doc := range docs {
 		docErr := err
 		if docErr == nil && r.errs != nil {
@@ -300,25 +330,28 @@ func enrichBatch(ctx context.Context, store session.Store, e session.Enricher, d
 			}
 			continue
 		}
-		if ferr := settle(ctx, store, e, doc["_id"], docErr, logger); ferr != nil && first == nil {
+		h, ferr := settle(ctx, store, e, doc["_id"], docErr, logger)
+		held = held || h
+		if ferr != nil && first == nil {
 			first = ferr
 		}
 	}
-	return first
+	return held, first
 }
 
 // enrichDoc handles one queued doc. A non-matching doc is marked skipped so it
 // leaves the queue; a failing mark is logged and retried on a later pass. An
 // Enrich error or panic (or a Matches panic) is recorded as the doc's failure,
 // and only a failure to record that is returned; an ErrSkip marks the doc
-// skipped. A failed result write is logged and the doc left untouched so
-// the next pass retries it.
-func enrichDoc(ctx context.Context, store session.Store, e session.Enricher, doc session.Doc, logger *slog.Logger) error {
+// skipped; an ErrTransient leaves the doc untouched (held is true). A
+// failed result write is logged and the doc left untouched so the next
+// pass retries it.
+func enrichDoc(ctx context.Context, store session.Store, e session.Enricher, doc session.Doc, logger *slog.Logger) (held bool, err error) {
 	id := doc["_id"]
 	matched, err := safely(func() (bool, error) { return e.Matches(doc), nil })
 	if err == nil && !matched {
 		markSkipped(ctx, store, e, id, logger)
-		return nil
+		return false, nil
 	}
 	if err == nil {
 		var result any
@@ -327,20 +360,25 @@ func enrichDoc(ctx context.Context, store session.Store, e session.Enricher, doc
 			if err := store.SetEnrichment(ctx, e.Collection, id, e.Name, result); err != nil {
 				logger.Warn("enrichment write failed; will retry", "enricher", e.Name, "id", id, "error", err)
 			}
-			return nil
+			return false, nil
 		}
 	}
 	return settle(ctx, store, e, id, err, logger)
 }
 
-// settle records an enrichment error: ErrSkip marks the doc skipped, any
+// settle records an enrichment error: ErrSkip marks the doc skipped, an
+// ErrTransient leaves it pending (held is true, a warning is logged), any
 // other error is its failure.
-func settle(ctx context.Context, store session.Store, e session.Enricher, id any, err error, logger *slog.Logger) error {
-	if errors.Is(err, session.ErrSkip) {
+func settle(ctx context.Context, store session.Store, e session.Enricher, id any, err error, logger *slog.Logger) (held bool, ferr error) {
+	switch {
+	case errors.Is(err, session.ErrSkip):
 		markSkipped(ctx, store, e, id, logger)
-		return nil
+		return false, nil
+	case errors.Is(err, session.ErrTransient):
+		logger.Warn("enricher deferred; will retry", "enricher", e.Name, "id", id, "error", err)
+		return true, nil
 	}
-	return recordFailure(ctx, store, e, id, err, logger)
+	return false, recordFailure(ctx, store, e, id, err, logger)
 }
 
 func recordFailure(ctx context.Context, store session.Store, e session.Enricher, id any, err error, logger *slog.Logger) error {

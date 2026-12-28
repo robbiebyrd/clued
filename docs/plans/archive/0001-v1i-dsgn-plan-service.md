@@ -2,12 +2,18 @@
 id: 0001-v1i
 title: Plan service
 type: dsgn
-status: complete
+status: archived
 priority: "2"
 effort: L
 created: "2026-10-09T20:53:01.474Z"
-updated: "2026-10-09T20:53:01.695Z"
+updated: "2026-12-26T05:22:22.612Z"
 completed: "2026-10-09T20:53:01.695Z"
+tags: []
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
 links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git

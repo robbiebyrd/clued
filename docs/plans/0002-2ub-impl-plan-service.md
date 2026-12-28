@@ -6,14 +6,20 @@ status: complete
 priority: "2"
 effort: L
 created: "2026-10-09T20:53:01.506Z"
-updated: "2026-10-09T20:53:01.959Z"
+updated: "2026-12-27T20:27:54.058Z"
 completed: "2026-10-09T20:53:01.717Z"
+tags: []
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
 links:
   repo:
     remote: git@github.com:robbiebyrd/clued.git
     local: ~/Projects/clued
   specs:
-    - ./docs/plans/0001-v1i-dsgn-plan-service.md
+    - ./docs/plans/archive/0001-v1i-dsgn-plan-service.md
   web:
     pull-request: https://github.com/robbiebyrd/clued/pull/2
   plans:
