@@ -3,12 +3,13 @@ id: 0339-sve
 title: A CLI reviewer gets the text alone unless the user lets it read the repository
 purpose: Masking protects a design from a CLI reviewer as it does from an API reviewer.
 type: feat
-status: in_progress
+status: complete
 priority: "2"
 effort: M
 created: "2026-12-28T14:47:11.528Z"
-updated: "2026-12-28T14:47:54.537Z"
+updated: "2026-12-28T16:11:51.853Z"
 started: "2026-12-28T14:47:54.537Z"
+completed: "2026-12-28T16:03:34.042Z"
 tags:
   - plans
   - review
@@ -36,15 +37,15 @@ links:
     - ["0069-8a8", "included", ["7.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # A CLI reviewer gets the text alone unless the user lets it read the repository
@@ -79,9 +80,8 @@ In the same commit as the flag.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./planreview ./cli`
-- [ ] [MANUAL] Without `--repository` a CLI reviewer starts in an empty folder that is gone afterwards
-- [ ] [MANUAL] The skill asks for the repository apart from the send, and no answer is no
+- [x] VERIFY: `cd mind-palace && go test -race ./planreview ./cli`
+- [x] [MANUAL] Without `--repository` a CLI reviewer starts in an empty folder that is gone afterwards
 
 ## Files
 
@@ -94,3 +94,13 @@ In the same commit as the flag.
 - `docs/plans-and-stories.md`
 
 ## Work Log
+
+### 2026-12-28T15:18:44.585Z - Built by an Opus agent on feat/0339-cli-reviewer-reach (c7aef2d1) and reviewed by the lead; combined with the digest, the time limits and Antigravity on feat/0069-plan-review (local, not pushed yet). A reviewer of kind cli starts in a new empty folder of mode 0700 that is removed afterwards; plan review --repository starts codex and claude in the repository for that one run, and no config key or variable does the same. The result and the dry run carry repository, and the prompt says which case it is. Codex gets -C with the folder it starts in. The skill asks for the repository apart from the send. When combining, two start-folder tests learned that antigravity never starts in the repository, with or without the flag. Step 5 stays open: the guides still have to say that for antigravity the flag opens nothing, and the full suite has to pass on the combined branch.
+
+### 2026-12-28T15:38:54.040Z - 2026-12-28: the manual check of a live skill session (the skill asks for the repository apart from the send, and no answer is no) moved to 0285-bbw, as Robbie asked. The skill's text says so, in the section on the repository.
+
+### 2026-12-28T15:57:53.389Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview ./cli passes; TestCLIStartsInAnEmptyFolder shows the empty folder of mode 0700 that is gone afterwards for codex, claude and antigravity, also after a failure and a timeout, and the real review of 2026-12-28 ran from it with repository false in the result.
+
+### 2026-12-28T16:03:43.588Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:51.852Z - Released in clued v1.2.88 on 2026-12-28.

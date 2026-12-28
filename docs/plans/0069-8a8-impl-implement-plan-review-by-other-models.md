@@ -2,10 +2,11 @@
 id: 0069-8a8
 title: Implement plan review by other models
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-27T20:20:09.561Z"
-updated: "2026-12-28T14:50:19.677Z"
+updated: "2026-12-28T16:04:04.672Z"
+completed: "2026-12-28T16:04:04.672Z"
 tags:
   - plans
   - review
@@ -44,38 +45,38 @@ progress:
   "4.1":
     status: complete
   "5":
-    status: in_progress
+    status: complete
   "5.1":
     status: complete
   "5.2":
-    status: in_progress
+    status: complete
   "6":
-    status: in_progress
+    status: complete
   "6.1":
     status: complete
   "6.2":
-    status: in_progress
+    status: complete
   "7":
-    status: in_progress
+    status: complete
   "7.1":
-    status: in_progress
+    status: complete
   "7.2":
-    status: in_progress
+    status: complete
   "7.3":
-    status: in_progress
+    status: complete
   "7.4":
-    status: in_progress
+    status: complete
   "7.5":
-    status: in_progress
+    status: complete
   "7.6":
-    status: in_progress
+    status: complete
 ---
 
 # Implement plan review by other models
 
 ## Summary
 
-**Goal:** `mind-palace plan review` sends a masked design to one or more reviewers (Codex, Claude Code, OpenAI, Anthropic, Gemini by API and CLI, and Antigravity if it can run without a terminal) and returns their findings in one format, and the brainstorming skill works through them with the user.
+**Goal:** `mind-palace plan review` sends a masked design to one or more reviewers (Codex, Claude Code, OpenAI, Anthropic, Gemini by API, and the Antigravity CLI) and returns their findings in one format, and the brainstorming skill works through them with the user.
 
 **Problem:** See 0043-r7l: the model that wrote a design is the only one that judges it.
 
@@ -122,7 +123,7 @@ progress:
 | `mind-palace/planreview/anthropic.go` | create | Anthropic Messages API |
 | `mind-palace/planreview/gemini.go` | create | Gemini Interactions API |
 | `mind-palace/planreview/geminicli.go` | create | Gemini CLI |
-| `mind-palace/planreview/antigravity.go` | create | Antigravity CLI, if the try-out allows it |
+| `mind-palace/planreview/antigravity.go` | create | Antigravity CLI |
 | `mind-palace/planreview/testdata/README.md` | create | What the CLIs did in the try-out, with versions |
 | `mind-palace/kind/kind.go` | modify | `Reviewable`, set for plans |
 | `mind-palace/session/config.go` | modify | `planReview` |
@@ -209,7 +210,7 @@ progress:
 
 **Depends on:** 2.1, 2.2
 
-- [ ] **Step 1: Failing CLI tests** — `plan review` without `--reviewer` fails and lists the ready ones; an unknown reviewer and an unknown plan fail; a story has no such command; `--dry-run` contacts nobody and prints prompt and size; exit code 0 when one review succeeded and 1 when none did; `plan reviewers` contacts nobody; `review-key set` reads from a terminal without echo or from stdin and never from an argument.
+- [ ] **Step 1: Failing CLI tests** — `plan review` without `--reviewer` fails and lists the ready ones; an unknown reviewer and an unknown plan fail; a story has no such command; `--dry-run` contacts nobody and prints prompt and size; exit code 0 when one review succeeded and 1 when none did; `plan reviewers` sends nothing of a plan and contacts nobody, but for Antigravity's login when it has run out (5.2); `review-key set` reads from a terminal without echo or from stdin and never from an argument.
 - [ ] **Step 2: Implement** — `cli/plan_review.go`, registered in `kindGroup` when `k.Reviewable`. `--reviewer name[:model]` (repeatable), `--focus`, `--timeout`, `--dry-run`. The envelope is `{"ok", "result"}` as in 0043-r7l.
 - [ ] **Step 3: Help text** — Says that `mind-palace review` is another command: it lists finished documents whose status is still open.
 - [ ] **Step 4: PROTOCOL.md** — The three commands, the result and the exit codes.
@@ -312,8 +313,8 @@ progress:
 **Interfaces:**
 - Produces: Reviewer `antigravity`
 
-- [ ] **Step 1: Decide** — From 1.1. If `agy -p` hangs without a terminal or can not be kept from changing files, close the story as rejected with the reason and take `antigravity` out of 0043-r7l.
-- [ ] **Step 2: Failing tests, then antigravity.go** — As 3.1, with `--json-schema`, `--output-format json` and `--sandbox`.
+- [ ] **Step 1: Decide** — From 1.1. If `agy -p` hangs without a terminal or can not be kept from changing files, close the story as rejected with the reason and take `antigravity` out of 0043-r7l. Decided on 2026-12-28 with `agy` 1.6.4: build.
+- [ ] **Step 2: Failing tests, then antigravity.go** — As 3.1, with `--json-schema` and `--output-format json`, the prompt on stdin and an empty temporary folder. `--sandbox` did not keep `agy` from the user's files, so `--settings` denies every file, command, URL and MCP server. The login check runs `agy models` without a network; a login whose hourly token ran out says "Please sign in" there, so after that answer the check asks once more with the network.
 
 **Validation:** `cd mind-palace && go test -race ./planreview`
 
@@ -408,9 +409,9 @@ The user's answers to the open questions of 0043-r7l, after two reviews of that 
 
 **Depends on:** 3.1
 
-- [ ] **Step 1: The variables, from each CLI's documentation** — Its own login variables, and the cloud credentials that go with Bedrock or Vertex when the variable that switches one on is set. Recorded in the README with what was not observed.
-- [ ] **Step 2: Failing tests** — A CLI without a stored login keeps them and counts as signed in; with a stored login they are removed, as the API key is today; every other variable that looks like a secret is removed in both cases; no value appears in output.
-- [ ] **Step 3: The notice** — Names the variables that are passed, never a value.
+- [ ] **Step 1: The variables, from each CLI's documentation** — Its own login variables, and the cloud credentials that go with Bedrock or Vertex when the variable that switches one on is set. Recorded in the README with what was not observed. As built, Microsoft Foundry is a third cloud, and every other `CLAUDE_CODE_USE_` switch and the federation variables are removed.
+- [ ] **Step 2: Failing tests** — A CLI without a stored login keeps them and counts as signed in; with a stored login the login variables are removed, as the API key is today, while a cloud that a variable switches on stays on with its credentials, because Claude Code itself then uses the cloud; every other variable that looks like a secret is removed in both cases; no value appears in output.
+- [ ] **Step 3: The notice** — Names the variables that are passed, never a value, and who gets the text when that is a cloud and not Anthropic. Claude Code is asked with `claude --restricted auth status` in an empty folder, as a review is started, so that a switch in a settings file, which a review leaves unread, does not count.
 
 **Validation:** `cd mind-palace && go test -race ./planreview`
 
