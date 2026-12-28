@@ -76,6 +76,7 @@ func (kc *kindCommands) planReviewCmd() *cobra.Command {
 		focus   string
 		timeout time.Duration
 		dry     bool
+		expect  string
 	)
 	c := &cobra.Command{
 		Use:   "review " + kc.arg() + " --reviewer name[:model]",
@@ -85,7 +86,8 @@ same time and prints their findings. "plan reviewers" lists the reviewers.
 
 The plan is masked before it is sent: credentials, <private> spans and matches
 of your redactPatterns are taken out. The rest leaves this machine for each
-reviewer's company. --dry-run contacts nobody and prints the exact text.
+reviewer's company. --dry-run contacts nobody and prints the exact text with
+its digest. With that digest in --expect, a run sends this text or nothing.
 
 Exit code 0 when at least one reviewer gave a review, 1 when none did; the
 result on stdout then has "ok": false and says why for each.
@@ -97,10 +99,18 @@ status is still open.`,
 			if cmd.Flags().Changed("timeout") && timeout <= 0 {
 				return kc.badRequest("--timeout must be more than zero")
 			}
+			if cmd.Flags().Changed("expect") {
+				switch {
+				case dry:
+					return kc.badRequest("--expect is for a run that sends the plan, not for --dry-run")
+				case !planreview.IsDigest(expect):
+					return kc.badRequest("--expect takes the digest that --dry-run prints, sha256: and 64 hex digits; nothing was sent")
+				}
+			}
 			// Interrupted, the reviewers' processes are ended first.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return kc.planReview(ctx, args[0], specs, focus, timeout, dry)
+			return kc.planReview(ctx, args[0], specs, focus, timeout, dry, expect)
 		},
 	}
 	f := c.Flags()
@@ -108,10 +118,11 @@ status is still open.`,
 	f.StringVar(&focus, "focus", "", "what the reviewers should look at most")
 	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds)")
 	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt and its size")
+	f.StringVar(&expect, "expect", "", "the digest of a dry run; send nothing when the text is not that one any more")
 	return c
 }
 
-func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry bool) error {
+func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []string, focus string, timeout time.Duration, dry bool, expect string) error {
 	if err := kc.checkSessionConfig(); err != nil {
 		return kc.badRequest(err.Error())
 	}
@@ -160,8 +171,12 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	res, err := planreview.Run(ctx, chosen, in, planreview.Options{
 		Timeout:        cmp.Or(timeout, time.Duration(cfg.PlanReview.TimeoutSeconds)*time.Second),
 		RedactPatterns: cfg.RedactPatterns,
+		Expect:         expect,
 		Cost:           reviewCost(cfg.ModelPrices),
 	})
+	if errors.Is(err, planreview.ErrChanged) {
+		return kc.fail(&service.Error{Kind: service.KindConflict, Message: err.Error()})
+	}
 	if err != nil {
 		return kc.badRequest(err.Error())
 	}

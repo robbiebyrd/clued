@@ -140,7 +140,7 @@ When none is ready, say what would make one ready and go to Finish. On "no revie
 
 ### Say what is sent
 
-Run `plan review <id> --dry-run`, with the same `--focus` as the review if it gets one. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes` and the masking rules that fired as `masked`. Tell the user, in one message:
+Run `plan review <id> --dry-run`, with the same `--focus` as the review if it gets one. It contacts nobody and prints the exact text as `prompt`, then its size as `bytes`, its `digest` and the masking rules that fired as `masked`. Keep the `digest` for the run. Tell the user, in one message:
 
 - The size, and to which company each chosen reviewer sends the plan.
 - What was masked: name the rules in `masked`. Masking finds credentials, not business secrets.
@@ -156,9 +156,10 @@ End with the question whether to send it. Without a yes, send nothing. If the pl
 Say that it can take a few minutes. Then run this once:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/clued" plan review <id> --reviewer <name> [--reviewer <name>] [--focus '<what to look at most>']
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" plan review <id> --expect <digest> --reviewer <name> [--reviewer <name>] [--focus '<what to look at most>']
 ```
 
+- **Digest.** Always pass the `digest` of the dry run that the user said yes to in `--expect`. The command then sends that text or nothing. When it refuses with `Conflict` (exit code 9), the plan changed since the dry run and nothing was sent: do the dry run again, show the user what it says now, and ask again. Never take the new digest without a new yes, and never leave `--expect` out.
 - **Timeout.** Each reviewer has 300 seconds unless the user configured another limit, and all run at the same time. Set your shell's timeout above that, 10 minutes if it allows. `--timeout` sets the limit for this run, such as `5m`.
 - **Focus.** Keep it in single quotes, so that the shell does not read it.
 - **Sandbox.** In Codex, and wherever a sandbox stops the network, ask the user first to allow network or to approve running this command outside the sandbox. Without network `claude` needs about 3 minutes to fail, which looks like a hang.

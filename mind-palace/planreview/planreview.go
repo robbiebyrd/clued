@@ -58,6 +58,10 @@ var (
 	ErrInvalidAnswer = errors.New("the answer does not have the asked format")
 )
 
+// ErrChanged is the error of Run when the text is not the one of Options.Expect.
+var ErrChanged = errors.New("the plan changed since the dry run, or the focus, a masking pattern or clued itself did, so nothing was sent; " +
+	"do the dry run again and confirm the new text")
+
 // Reviewer is one way to have a plan reviewed. Its methods can be called from
 // several goroutines at once.
 type Reviewer interface {
@@ -131,6 +135,10 @@ type Options struct {
 	Timeout time.Duration
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
+	// Expect is the digest of the text the user agreed to send. When the text
+	// is another one, Run contacts nobody and returns ErrChanged. Empty means
+	// that any text is sent.
+	Expect string
 	// Cost returns what the tokens of a review cost in US dollars, and false
 	// for a model whose price it does not know. It may be nil.
 	Cost func(model string, usage Usage) (usd float64, ok bool)
@@ -141,6 +149,8 @@ type Result struct {
 	Plan string `json:"plan"`
 	// Updated is the `updated` time of the plan that was reviewed.
 	Updated string `json:"updated"`
+	// Digest names the text that was sent, as Prompt.Digest does.
+	Digest string `json:"digest"`
 	// Masked names the masking rules that fired; never nil.
 	Masked []string `json:"masked"`
 	// Reviews has one entry for each reviewer, in the order asked for.
@@ -184,7 +194,7 @@ type Review struct {
 // What goes wrong with one of them is in its Review and touches no other: a
 // reviewer whose Check says it is not ready is not contacted, and its Review
 // says why. The error is for what stops the run before anyone is contacted,
-// such as an invalid masking pattern.
+// such as an invalid masking pattern or a text that is not the expected one.
 func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Result, error) {
 	if len(reviewers) == 0 {
 		return Result{}, errors.New("no reviewer was chosen")
@@ -193,12 +203,22 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	// The digest is taken of the requests themselves, not of prompt.
+	reqs, texts := make([]Request, len(reviewers)), make([]string, len(reviewers))
+	for i := range reviewers {
+		reqs[i] = Request{Prompt: prompt.Text, Dir: in.Dir, Schema: Schema()}
+		texts[i] = reqs[i].Prompt
+	}
+	digest := digestTexts(texts)
+	if opts.Expect != "" && opts.Expect != digest {
+		return Result{}, ErrChanged
+	}
 	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
-	res := Result{Plan: in.Plan, Updated: in.Updated, Masked: prompt.Masked, Reviews: make([]Review, len(reviewers))}
+	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: digest, Masked: prompt.Masked, Reviews: make([]Review, len(reviewers))}
 	var wg sync.WaitGroup
 	for i, r := range reviewers {
 		wg.Go(func() {
-			res.Reviews[i] = review(ctx, r, Request{Prompt: prompt.Text, Dir: in.Dir, Schema: Schema()}, timeout)
+			res.Reviews[i] = review(ctx, r, reqs[i], timeout)
 		})
 	}
 	wg.Wait()

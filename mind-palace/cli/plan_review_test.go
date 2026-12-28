@@ -263,6 +263,71 @@ func TestPlanReviewDryRun(t *testing.T) {
 	}
 }
 
+// digestOf is the digest that a dry run or a run printed.
+func digestOf(t *testing.T, r run) string {
+	t.Helper()
+	if r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	digest, _ := result(t, r)["digest"].(string)
+	if !strings.HasPrefix(digest, "sha256:") {
+		t.Fatalf("no digest: %s", r.stdout)
+	}
+	return digest
+}
+
+func TestPlanReviewExpect(t *testing.T) {
+	e := newReviewEnv(t)
+	codex := &fakeReviewer{name: planreview.NameCodex}
+	all := []*fakeReviewer{codex}
+	seen := digestOf(t, e.run(t, "", all, "review", e.plan, "--dry-run", "--focus", "the FOCUS"))
+	send := func(plan, focus string, extra ...string) run {
+		return e.run(t, "", all, append([]string{"review", plan, "--reviewer", "codex", "--focus", focus}, extra...)...)
+	}
+
+	// The text of the dry run is sent, and the result names it too.
+	if got := digestOf(t, send(e.plan, "the FOCUS", "--expect", seen)); got != seen || len(codex.reqs) != 1 {
+		t.Errorf("the run has digest %s, the dry run %s; %d calls", got, seen, len(codex.reqs))
+	}
+	if got := digestOf(t, send(e.plan, "the FOCUS")); got != seen {
+		t.Errorf("without --expect: digest %s, want %s", got, seen)
+	}
+	codex.reqs = nil
+
+	refused := func(name string, r run) {
+		t.Helper()
+		if r.code != 9 || r.stdout != "" || !strings.Contains(r.stderr, `"Conflict"`) ||
+			!strings.Contains(r.stderr, "the plan changed since the dry run") || !strings.Contains(r.stderr, "nothing was sent") {
+			t.Errorf("%s: %+v", name, r)
+		}
+		for _, text := range []string{"FOCUS", "Try it", "customer-4711", fakeCredential, "to log in"} {
+			if strings.Contains(r.stderr, text) {
+				t.Errorf("%s: the error quotes %q", name, text)
+			}
+		}
+		noCalls(t, codex)
+	}
+	refused("another focus", send(e.plan, "another FOCUS", "--expect", seen))
+	e.writeConfig(t, `{"redactPatterns": ["customer-\\d+"]}`)
+	refused("another pattern", send(e.plan, "the FOCUS", "--expect", seen))
+	e.writeConfig(t, `{}`)
+	if r := execStdin(t, "", "plan", "set-title", e.plan, "Try it again"); r.code != 0 {
+		t.Fatalf("set-title: %+v", r)
+	}
+	refused("another plan text", send(e.plan, "the FOCUS", "--expect", seen))
+
+	for name, args := range map[string][]string{
+		"empty":        {"--expect", ""},
+		"no digest":    {"--expect", "customer"},
+		"in a dry run": {"--expect", seen, "--dry-run"},
+	} {
+		if r := send(e.plan, "the FOCUS", args...); r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "--expect") {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	noCalls(t, codex)
+}
+
 func TestPlanReviewRun(t *testing.T) {
 	e := newReviewEnv(t)
 	e.writeConfig(t, `{"redactPatterns": ["customer-\\d+"], "modelPrices": {"priced": {"input": 2, "output": 3, "cacheRead": 1, "cacheWrite": 4}},

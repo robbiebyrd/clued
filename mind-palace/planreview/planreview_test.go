@@ -2,6 +2,7 @@ package planreview
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,7 +237,7 @@ func TestResultJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		const want = `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","masked":[],"reviews":[` +
+		want := `{"plan":"0001-abc","updated":"2026-12-27T20:22:07.691Z","digest":"` + res.Digest + `","masked":[],"reviews":[` +
 			`{"reviewer":"a","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[],"questions":[]},` +
 			`{"reviewer":"b","model":"m-1","status":"ok","duration_ms":0,"usage":{"input_tokens":10,"output_tokens":2},"verdict":"ready","summary":"Fine.","findings":[{"severity":"major","section":"Testing","title":"t","problem":"p","evidence":"","suggestion":""}],"questions":[]},` +
 			`{"reviewer":"c","status":"failed","reason":"no","duration_ms":0},` +
@@ -852,4 +853,69 @@ func TestMaskingOfAnAnswerHoldsAgainstItsForm(t *testing.T) {
 			t.Errorf("answer = %q", r.Answer)
 		}
 	})
+}
+
+func TestDigestIsOfTheTextThatIsSent(t *testing.T) {
+	digest := func(in Input, patterns ...string) string {
+		t.Helper()
+		p, err := BuildPrompt(in, patterns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(p.Text))); p.Digest != want {
+			t.Errorf("digest %s, want %s", p.Digest, want)
+		}
+		return p.Digest
+	}
+	same := digest(input)
+	if again := digest(input); again != same {
+		t.Errorf("the same text has the digests %s and %s", same, again)
+	}
+	plan, focus := input, input
+	plan.Content += "More.\n"
+	focus.Focus = "errors"
+	for name, other := range map[string]string{"plan": digest(plan), "focus": digest(focus), "pattern": digest(input, "Do it")} {
+		if other == same {
+			t.Errorf("another %s has the same digest", name)
+		}
+	}
+	// What is not in the text does not count.
+	elsewhere := input
+	elsewhere.Dir, elsewhere.Updated = "/other", "2027-01-01T00:00:00Z"
+	if digest(elsewhere) != same {
+		t.Error("the folder or the time changed the digest")
+	}
+}
+
+func TestDigestOfSeveralTexts(t *testing.T) {
+	one := digestTexts([]string{"a"})
+	if digestTexts([]string{"a", "a"}) != one {
+		t.Error("the same text for two reviewers has another digest than for one")
+	}
+	two := digestTexts([]string{"a", "b"})
+	if two == one || two == digestTexts([]string{"b"}) || two == digestTexts([]string{"ab"}) || two == digestTexts([]string{"a", "c"}) {
+		t.Error("the digest does not cover the text of every reviewer")
+	}
+	if digestTexts([]string{"b", "a", "b"}) != two {
+		t.Error("the order of the reviewers changed the digest")
+	}
+}
+
+func TestRunSendsOnlyTheExpectedText(t *testing.T) {
+	r := &fake{name: "a", review: good, check: func() Availability {
+		t.Error("the reviewer was started")
+		return Availability{}
+	}}
+	_, err := Run(t.Context(), []Reviewer{r}, input, Options{Expect: digestTexts([]string{"another text"})})
+	if !errors.Is(err, ErrChanged) || len(r.calls()) != 0 {
+		t.Errorf("err = %v, %d calls", err, len(r.calls()))
+	}
+	r.check = nil
+	res := mustRun(t, []Reviewer{r}, input, Options{})
+	if res.Digest != digestTexts([]string{r.calls()[0].Prompt}) {
+		t.Errorf("the digest %s is not of the text that was sent", res.Digest)
+	}
+	if again := mustRun(t, []Reviewer{r}, input, Options{Expect: res.Digest}); again.Digest != res.Digest || !again.Succeeded() {
+		t.Errorf("the expected text was not sent: %+v", again)
+	}
 }

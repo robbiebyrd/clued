@@ -190,7 +190,9 @@ receives and can read is in
   `preselected` reviewer is a suggestion, not a yes. Name the company that gets
   the text, and show the reviewer's `notice` when it has one: `codex` and
   `claude` can read files, the unmasked plan among them; `antigravity` gets
-  only the text.
+  only the text. Pass the `digest` of the dry run that the user saw in
+  `--expect`; when the command then refuses with `Conflict`, show the new dry
+  run and ask again.
 - **Keys are the user's.** Never ask for one in the conversation, never pass
   one to a command and never read the config file. When a key is missing, ask
   the user to run `mind-palace plan review-key set <provider>` in a terminal of

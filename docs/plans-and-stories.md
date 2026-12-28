@@ -148,12 +148,16 @@ of type `dsgn`, or a draft of one (`drft`).
 mind-palace plan reviewers                             # who is ready; contacts nobody
 mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
 mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
+mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run
 mind-palace plan review-key set openai                 # store an API key; asks for it
 ```
 
 `--dry-run` prints the whole text as `prompt`, its size as `bytes`, and under
 `masked` the names of the masking rules that found something. With the same
-`--focus`, a review of the unchanged plan sends that same text. `--reviewer`
+`--focus`, a review of the unchanged plan sends that same text. To be sure of
+it, give the `digest` that the dry run prints in `--expect`: if the plan, the
+focus or the masking changed in between, the command stops and sends nothing.
+`--reviewer`
 can be repeated and takes a model after a colon (`openai:<model>`). This is
 not `mind-palace review`, which lists finished plans and stories whose status
 is still open.

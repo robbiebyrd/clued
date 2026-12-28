@@ -4711,7 +4711,7 @@ ready [--limit n] [--milestone m] [--tag t] [--unassigned]                      
 Plans only, for a review by other AI models:
 
 ```
-plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--dry-run]
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--dry-run | --expect <digest>]
 plan reviewers
 plan review-key set|remove openai|anthropic|gemini
 ```
@@ -4734,10 +4734,13 @@ takes a name that `plan reviewers` lists (`codex`, `claude`, `antigravity`,
 that is not built yet), with an optional model that
 wins over `planReview.models`. `--focus` says what to look at most.
 `--timeout` is the time limit of each reviewer (default
-`planReview.timeoutSeconds`). It prints:
+`planReview.timeoutSeconds`). `--expect` takes the `digest` of a dry run: when
+the text to send is not that one any more, nothing is sent, no reviewer is
+started, and the error is `Conflict` (exit 9). Without it, the plan is sent as
+it is now. It prints:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "masked": ["<masking rule that fired>"],
+{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"],
  "reviews": [
   {"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 41200, "usage": {"input_tokens": 9000, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1200}, "cost_usd": 0.02,
    "verdict": "ready|needs_changes|rethink", "summary": "…",
@@ -4745,6 +4748,12 @@ wins over `planReview.models`. `--focus` says what to look at most.
    "questions": ["…"]},
   {"reviewer": "openai", "status": "failed", "reason": "…", "duration_ms": 0}]}}
 ```
+
+`digest` names the text that was sent: the SHA-256 of the masked prompt, with
+the plan and the focus in it. Should the reviewers of one run get different
+texts, it is the SHA-256 of the sorted digests of those texts, one on a line,
+and so covers each of them. It does not cover which reviewers are asked, nor
+the files that a `cli` reviewer reads.
 
 `reviews` is in the order asked for. `status` is `ok`; `failed` (also a
 reviewer that is not ready, which is not contacted, a login or key that is
@@ -4766,15 +4775,18 @@ result is printed on stdout with `"ok": false`, an error of the kind
 `NoReview` on stderr, and the exit code is 1. What stops the command before
 anyone is contacted prints only the error: `BadRequest` (exit 2) for no
 `--reviewer` (the message lists the ready ones), an unknown reviewer, an
-invalid masking pattern or a plugin config file that can not be read, and
-`NotFound` (exit 4) for an unknown plan.
+invalid masking pattern, a plugin config file that can not be read, or an
+`--expect` that is no digest or stands beside `--dry-run`, `NotFound` (exit 4)
+for an unknown plan, and `Conflict` (exit 9) for a text that is not the one of
+`--expect`.
 
 `--dry-run` contacts nobody, needs no `--reviewer` and prints the exact text a
-run would send. `bytes` is the size of `prompt`; `reviewers` are the
+run would send. `bytes` is the size of `prompt`, `digest` its digest for
+`--expect`; `reviewers` are the
 `--reviewer` values as typed:
 
 ```json
-{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "prompt": "…", "bytes": 21874, "masked": []}}
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
 ```
 
 `plan reviewers` contacts nobody and exits 0:
