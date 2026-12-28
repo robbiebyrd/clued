@@ -44,13 +44,14 @@ type Rule struct {
 	// on the parts of a text that maskNear finds.
 	near bool
 	// masked, when set, does the masking in the place of Re, which is then nil.
-	masked func(string) string
+	// It masks in passes and calls its argument with the edits of each.
+	masked func(string, func([]edit)) string
 }
 
 // mask is s with the matches of the rule masked, and whether there were any.
 func (rule Rule) mask(s string) (string, bool) {
 	if rule.masked != nil {
-		masked := rule.masked(s)
+		masked := rule.masked(s, func([]edit) {})
 		return masked, masked != s
 	}
 	if rule.has != nil && !containsOne(s, rule.has) {
@@ -148,7 +149,7 @@ var Builtin = []Rule{
 	{Name: "jwt", Re: regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), has: []string{"eyJ"}, near: true},
 	{Name: "github-token", Re: regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), has: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, near: true},
 	{Name: "slack-token", Re: regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), has: []string{"xox"}, near: true},
-	{Name: LoginRule, masked: MaskLogins},
+	{Name: LoginRule, masked: maskLogins},
 }
 
 // PrivateRule is the name recorded for a <private> span.
@@ -173,6 +174,15 @@ func New(extra []string) (r *Redactor, errs []error) {
 		rules = append(rules, Rule{Name: fmt.Sprintf("pattern-%d", i+1), Re: re})
 	}
 	return &Redactor{rules: rules}, errs
+}
+
+// AtCapture is the redactor of what cfg captures, nil when it masks nothing,
+// and what is wrong with its patterns.
+func AtCapture(cfg session.Config) (r *Redactor, errs []error) {
+	if !cfg.RedactsAtCapture() {
+		return nil, nil
+	}
+	return New(cfg.RedactPatterns)
 }
 
 // String masks s, returning the masked text and the names of the rules that
@@ -350,26 +360,24 @@ func endPrivate(s string, depth int) (span, after string, open int) {
 	}
 }
 
-// replacePrivate puts mark in the place of each private span of s, which begins
-// inside depth of them, and tells how many are open at its end. With none open
-// and no opening tag in it, as almost always, s is returned as it is.
-func replacePrivate(s, mark string, depth int) (replaced string, open int) {
-	if depth == 0 && !strings.Contains(s, openPrivate) {
-		return s, 0
+// keepPublic is what is around the private spans of s, which begins inside depth
+// of them: the text before the first, those between them and the one after the
+// last, also when they are empty. open is how many are open at the end of s.
+func keepPublic(s string, depth int) (kept []string, open int) {
+	if depth > 0 {
+		kept = []string{""}
 	}
-	var b strings.Builder
 	for {
 		if depth == 0 {
 			before, rest, found := strings.Cut(s, openPrivate)
-			b.WriteString(before)
+			kept = append(kept, before)
 			if !found {
-				return b.String(), 0
+				return kept, 0
 			}
 			s, depth = rest, 1
 		}
-		b.WriteString(mark)
 		if _, s, depth = endPrivate(s, depth); depth > 0 {
-			return b.String(), depth
+			return append(kept, ""), depth
 		}
 	}
 }
@@ -378,8 +386,7 @@ func replacePrivate(s, mark string, depth int) (replaced string, open int) {
 // String puts a mark. Memory runs it before anything reaches an engine or the
 // store.
 func StripPrivate(text string) string {
-	text, _ = replacePrivate(text, "", 0)
-	return text
+	return Place{}.Text(text).Public
 }
 
 // PrivateTexts returns what each private span of text holds, without its own

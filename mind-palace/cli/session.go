@@ -36,6 +36,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
@@ -210,7 +211,7 @@ func (a *App) closeForwarder() {
 // rest of the document. Moved inside, a metadata-only capture would lose the
 // files of a Codex apply_patch, and the shell command would be stored unredacted.
 func capturing(store session.Store, cfg session.Config, pub events.Publisher, opts ...redact.Option) session.Store {
-	wrapped, err := redact.FromConfig(linestore.Wrap(sessionevents.Wrap(store, pub, sessionevents.Options{})), cfg, opts...)
+	wrapped, err := redact.FromConfig(linestore.Wrap(sessionevents.Wrap(store, pub, sessionevents.Options{})), cfg, append(opts, redact.Links(links.MaskStored))...)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}

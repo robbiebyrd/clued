@@ -845,8 +845,8 @@ func TestAnExcludedSessionKeepsItsModelAndState(t *testing.T) {
 	}
 }
 
-// A link's address may carry a secret; its key and its other attributes are
-// what later writes are merged by.
+// A store without a LinkRule masks a link as any other field: its key stays.
+// The stores that clued builds have one (links.MaskStored and its tests).
 func TestLinksAreMaskedButKeepTheirKeys(t *testing.T) {
 	inner, on := memsession.New(), true
 	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})

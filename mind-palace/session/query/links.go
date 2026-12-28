@@ -11,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // withLinks puts the session's links (links.Of) in the place of the fields
@@ -62,7 +63,7 @@ func (s *Service) Links(ctx context.Context, args SessionLinksArgs) (SessionLink
 	if len(args.Add)+len(args.Remove) > maxLinkChanges {
 		return none, fmt.Errorf("at most %d links at once", maxLinkChanges)
 	}
-	now := s.now()
+	now, masks := s.now(), redact.Of(s.Store)
 	changes, added := session.Doc{}, []links.Link{}
 	change := func(fields session.Doc) {
 		users, _ := fields[session.UserLinksField].(session.Doc)
@@ -72,14 +73,14 @@ func (s *Service) Links(ctx context.Context, args SessionLinksArgs) (SessionLink
 	}
 	have := links.Of(stored)
 	for _, ref := range args.Remove {
-		l, err := linkNamed(have, ref)
+		l, err := linkNamed(masks, have, ref)
 		if err != nil {
 			return none, err
 		}
 		change(links.Removal(l, now))
 	}
 	for _, a := range args.Add {
-		l, err := links.Parse(a.Ref, a.Kind, a.Title)
+		l, err := links.ParseMasked(masks, a.Ref, a.Kind, a.Title)
 		if err != nil {
 			return none, err
 		}
@@ -95,18 +96,19 @@ func (s *Service) Links(ctx context.Context, args SessionLinksArgs) (SessionLink
 	if stored, err = s.Store.GetSession(ctx, s.AccountID, args.SessionID); err != nil {
 		return none, fmt.Errorf("session %s: %w", args.SessionID, err)
 	}
-	// A store that keeps metadata only drops the links without an error.
-	if users := stored.Map(session.UserLinksField); len(added) > 0 && users[added[0].Key()] == nil {
-		return none, errors.New("the links were not stored: this session's capture keeps metadata only or excludes its folder")
+	// A store that keeps metadata only drops the links without an error. One
+	// whose masking is not known here can store them under other keys.
+	if len(added) > 0 && !links.AddedAt(stored, now) {
+		return none, errors.New("the links were not stored: this session's capture keeps metadata only, excludes its folder or masks what names them")
 	}
 	return SessionLinks{SessionID: args.SessionID, Links: links.Of(stored)}, nil
 }
 
 // linkNamed is the link of have that ref names, by its ID or URL or as
-// links.Parse reads it.
-func linkNamed(have []links.Link, ref string) (links.Link, error) {
+// links.ParseMasked reads it.
+func linkNamed(r *redact.Redactor, have []links.Link, ref string) (links.Link, error) {
 	ref = strings.TrimSpace(ref)
-	parsed, err := links.Parse(ref, "", "")
+	parsed, err := links.ParseMasked(r, ref, "", "")
 	for _, l := range have {
 		if ref != "" && (strings.EqualFold(l.ID, ref) || l.URL == ref) || err == nil && (l.Key() == parsed.Key() || l.URL != "" && l.URL == parsed.URL) {
 			return l, nil

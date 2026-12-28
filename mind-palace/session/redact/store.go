@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,6 +154,7 @@ type Store struct {
 	excluded map[session.SessionRef]bool // keyed by account too: a mark binds only who made it
 	// onePerson is OnePerson's: the marks then name no account.
 	onePerson bool
+	links     LinkRule
 }
 
 // Option changes what FromConfig's store does by default.
@@ -166,13 +168,42 @@ type Option func(*Store)
 // session.
 func OnePerson() Option { return func(s *Store) { s.onePerson = true } }
 
+// LinkRule masks a value of session.LinksField or session.UserLinksField with r.
+type LinkRule func(r *Redactor, links any) any
+
+// Links has the store mask the links of a session by rule, links.MaskStored,
+// before their fields are masked as all others are. Without it the key and the
+// title of a link that comes unmasked can tell what masking hides. The rule is
+// given because its package needs this one.
+func Links(rule LinkRule) Option { return func(s *Store) { s.links = rule } }
+
+// Of is the Redactor of the Store among st and the stores that it wraps, nil
+// when none masks.
+func Of(st session.Store) *Redactor {
+	for st != nil {
+		if s, ok := st.(*Store); ok {
+			return s.R
+		}
+		w, ok := st.(interface{ Unwrap() session.Store })
+		if !ok {
+			break
+		}
+		st = w.Unwrap()
+	}
+	return nil
+}
+
 // Wrap returns inner itself when there is nothing to redact or exclude,
 // else the Store around it.
-func Wrap(inner session.Store, r *Redactor, exclude Paths) session.Store {
+func Wrap(inner session.Store, r *Redactor, exclude Paths, opts ...Option) session.Store {
 	if r == nil && len(exclude) == 0 {
 		return inner
 	}
-	return &Store{Store: inner, R: r, Exclude: exclude}
+	st := &Store{Store: inner, R: r, Exclude: exclude}
+	for _, opt := range opts {
+		opt(st)
+	}
+	return st
 }
 
 // FromConfig wraps inner as cfg says: redaction when cfg.RedactAtCapture,
@@ -182,12 +213,8 @@ func Wrap(inner session.Store, r *Redactor, exclude Paths) session.Store {
 // the others.
 func FromConfig(inner session.Store, cfg session.Config, opts ...Option) (session.Store, error) {
 	var errs []error
-	var r *Redactor
-	if cfg.RedactsAtCapture() {
-		var bad []error
-		r, bad = New(cfg.RedactPatterns)
-		errs = append(errs, bad...)
-	}
+	r, bad := AtCapture(cfg)
+	errs = append(errs, bad...)
 	paths, bad := NewPaths(cfg.ExcludePaths)
 	errs = append(errs, bad...)
 	if cfg.CapturesContent() && r == nil && len(paths) == 0 {
@@ -315,8 +342,8 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 	return s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
 }
 
-// SetSessionMeta redacts every string of the fields, the title among them,
-// and drops session.SessionContentFields (the title) under MetadataOnly.
+// SetSessionMeta redacts every string of the fields, the title among them, the
+// links by their rule first (Links), and drops session.SessionContentFields (the title) under MetadataOnly.
 func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {
 	if s.isExcluded(accountID, sessionID) {
 		return nil
@@ -335,10 +362,30 @@ func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 		fields = kept
 	}
 	if s.R != nil {
+		if fields = s.maskLinks(fields); len(fields) == 0 {
+			return nil
+		}
 		masked, _ := s.R.Value(fields)
 		fields = masked.(session.Doc)
 	}
 	return s.Store.SetSessionMeta(ctx, accountID, sessionID, fields)
+}
+
+// maskLinks is fields with the links that the rule keeps.
+func (s *Store) maskLinks(fields session.Doc) session.Doc {
+	if s.links == nil {
+		return fields
+	}
+	out := maps.Clone(fields)
+	for _, name := range []string{session.LinksField, session.UserLinksField} {
+		if v, ok := out[name]; ok {
+			out[name] = s.links(s.R, v)
+			if d, ok := out[name].(session.Doc); ok && len(d) == 0 {
+				delete(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // InsertHookEvent redacts every string of the event; a redacted event
