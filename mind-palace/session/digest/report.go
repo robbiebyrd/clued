@@ -88,11 +88,15 @@ type Options struct {
 	ProjectPath string
 	GitOrigin   string
 	// WithoutPrivate leaves out what a private span holds, as the report in a
-	// prompt does.
+	// prompt does, and masks the credentials that the built-in rules know in the
+	// lines that the report is made of.
 	WithoutPrivate bool
 	// clean drops the private spans of a text and masks its secrets. Prompt
 	// sets it; without it the report's texts are not masked.
 	clean func(string) string
+	// redact masks the lines that the texts are taken from, nil for the built-in
+	// rules, when WithoutPrivate is set.
+	redact *redact.Redactor
 }
 
 // Report is the activity report of a period.
@@ -165,11 +169,11 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		if started, ok := s["started_at"].(time.Time); ok && !started.Before(p.To) {
 			continue
 		}
-		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: append(append([]string{}, kinds...), "result"), Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: opts.WithoutPrivate})
+		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: append(append([]string{}, kinds...), "result"), Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: opts.WithoutPrivate, Redact: opts.redact})
 		if err != nil {
 			return Report{}, err
 		}
-		answers, err := subagentAnswers(ctx, svc, s, acts, p, wanted, opts.WithoutPrivate)
+		answers, err := subagentAnswers(ctx, svc, s, acts, p, wanted, opts)
 		if err != nil {
 			return Report{}, err
 		}
@@ -220,7 +224,7 @@ func (s *SessionReport) mask(clean func(string) string) {
 // sub-agents of a session that is not Claude Code's, by their author; nil when the report needs none. They
 // are of kind "other", as most lines are, so they are read apart, with a
 // limit of their own: they take no row of the report's.
-func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool, withoutPrivate bool) (map[string]string, error) {
+func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool, opts Options) (map[string]string, error) {
 	if agent, _ := s.String("agent"); agent == "" || agent == session.AgentClaudeCode {
 		return nil, nil
 	}
@@ -228,7 +232,7 @@ func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, act
 		return nil, nil
 	}
 	id, _ := s.String("session_id")
-	others, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: []string{"other"}, Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: withoutPrivate})
+	others, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: []string{"other"}, Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: opts.WithoutPrivate, Redact: opts.redact})
 	if err != nil {
 		return nil, err
 	}

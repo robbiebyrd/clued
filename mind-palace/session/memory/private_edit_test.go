@@ -156,6 +156,13 @@ func seedRecorded(t *testing.T, r recorded, title string, masked bool) session.S
 // asked, and what is stored, by what they are for.
 func memoryTexts(t *testing.T, st session.Store) map[string]string {
 	t.Helper()
+	return memoryTextsMasked(t, st, nil)
+}
+
+// memoryTextsMasked is memoryTexts with the redactor r, nil for the built-in
+// rules.
+func memoryTextsMasked(t *testing.T, st session.Store, r *redact.Redactor) map[string]string {
+	t.Helper()
 	texts := map[string]string{}
 	stored := func(kind string) string {
 		events, err := st.MemoryEvents(ctx, session.MemoryQuery{AccountID: account, Kinds: []string{kind}, IncludePrivate: true})
@@ -166,6 +173,7 @@ func memoryTexts(t *testing.T, st session.Store) map[string]string {
 		return jsonText(t, session.JSONTimes(events[0]))
 	}
 	svc := newService(st, &clock{t: day1.AddDate(0, 0, 1)})
+	svc.Redact, svc.Summary.Redact = r, r
 	var prompts []string
 	must(t, svc.Checkpoint(ctx, "s1", echo{&prompts}, ""))
 	texts["checkpoint, prompt"], texts["checkpoint, stored"] = prompts[0], stored(KindCheckpoint)
@@ -175,14 +183,14 @@ func memoryTexts(t *testing.T, st session.Store) map[string]string {
 	texts["session note, prompt"], texts["session note, stored"] = prompts[0], stored(KindSession)
 	texts["roll-ups, prompts"], texts["day, stored"], texts["recent, stored"] = strings.Join(prompts[1:], "\n"), stored(KindDay), stored(KindRecent)
 
-	_, err = (&summary.Service{Store: st, AccountID: account}).Checkpoint(ctx, "s1", summary.ExtractEngine{}, "")
+	_, err = (&summary.Service{Store: st, AccountID: account, Redact: r}).Checkpoint(ctx, "s1", summary.ExtractEngine{}, "")
 	must(t, err)
 	texts["extract note, stored"] = stored(KindCheckpoint)
 
 	prompts = nil
 	p, err := digest.Day(day1.Format("2006-01-02"))
 	must(t, err)
-	digests := &digest.Service{Store: st, AccountID: account, Query: &query.Service{Store: st, AccountID: account}}
+	digests := &digest.Service{Store: st, AccountID: account, Query: &query.Service{Store: st, AccountID: account}, Redact: r}
 	opts := digest.Options{Kinds: append([]string{"read", "commit", "tool", "result", "other"}, digest.DefaultKinds...)}
 	_, err = digests.Generate(ctx, p, opts, echo{&prompts}, "", true)
 	must(t, err)

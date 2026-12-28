@@ -217,7 +217,7 @@ func digestOf(ev session.Doc) Digest {
 // span holds and with the secrets masked.
 func (s *Service) Prompt(ctx context.Context, p Period, opts Options) (prompt string, rep Report, err error) {
 	if p.IsDay() {
-		opts.WithoutPrivate, opts.clean = true, s.clean
+		opts.WithoutPrivate, opts.clean, opts.redact = true, s.clean, s.Redact
 		rep, err = Build(ctx, s.Query, p, opts)
 		if err != nil {
 			return "", rep, err

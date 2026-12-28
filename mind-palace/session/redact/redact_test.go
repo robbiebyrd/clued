@@ -339,3 +339,35 @@ func TestPathsExcludeADirectoryAndBelow(t *testing.T) {
 		t.Errorf("~ not expanded: %v", home)
 	}
 }
+
+// TestPrivateKeyWithoutItsEnd: of a key that is cut off all that is there of its
+// text is masked, and nothing after a first line that only is named.
+func TestPrivateKeyWithoutItsEnd(t *testing.T) {
+	const begin, mask = "-----BEGIN RSA PRIVATE KEY-----", "[REDACTED:private-key]"
+	line := strings.Repeat("MADEUP0a", 8) // no key
+	r, _ := New(nil)
+	for in, want := range map[string]string{
+		"a " + begin + "\n" + line + "\n" + line + "\nMADE==":                       "a " + mask,
+		"a " + begin + " " + line + " " + line[:30] + "…":                           "a " + mask + "…",
+		begin + `\n` + line + `\n` + line + `","b":"c"`:                             mask + `","b":"c"`,
+		"+" + begin + "\n+" + line + "\n+" + line + "\n":                            "+" + mask + "\n",
+		"-" + begin + "\n-" + line + "\n-" + line + "\n":                            "-" + mask + "\n",
+		"< " + begin + "\n< " + line + "\n< " + line:                                "< " + mask,
+		begin + `\\n` + line + `\\n` + line + `\",\"b\":\"c\"`:                      mask + `\",\"b\":\"c\"`,
+		"     1→" + begin + "\n     2→" + line + "\n     3→" + line:                 "     1→" + mask,
+		begin + "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A0B0C\n\n" + line: mask,
+		pemKey + "\n" + begin + "\n" + line:                                         mask + "\n" + mask,
+		begin + "\n" + line + "\n(cut)\n" + pemKey + " b":                           mask + " b", // to the first end, as ever
+		`strings.Contains(s, "` + begin + `") && isAFunctionWithALongName(s)`:       `strings.Contains(s, "` + begin + `") && isAFunctionWithALongName(s)`,
+		"A key begins with " + begin + " and goes on.":                              "A key begins with " + begin + " and goes on.",
+		"-----BEGIN CERTIFICATE-----\n" + line:                                      "-----BEGIN CERTIFICATE-----\n" + line,
+	} {
+		got, fired := r.String(in)
+		if got != want || (len(fired) > 0) != (in != want) || len(fired) > 1 {
+			t.Errorf("%q:\n got %q, %v\nwant %q", in, got, fired, want)
+		}
+		if again, _ := r.String(got); again != got {
+			t.Errorf("masked again: %q", again)
+		}
+	}
+}

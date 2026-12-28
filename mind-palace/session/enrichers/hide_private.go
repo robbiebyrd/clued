@@ -25,12 +25,20 @@ import (
 // A string of the line can hold JSON or a program and spell the tag with escapes.
 // The span then shows only in what is made of the string, and where it runs is
 // not known: all texts of such an activity are blanked.
-func HidePrivate(activity, whole session.Doc) {
+//
+// The secrets of the line are masked with r, nil for the built-in rules, before
+// the texts are taken from it: a text is the start, a line or the file's name of
+// a longer one, and no rule knows a secret by such a part.
+func HidePrivate(activity, whole session.Doc, r *capture.Redactor) {
 	line, found := capture.WithoutPrivate(whole["line"])
 	stored := activity.Map("enrichments")
 	a, d := stored.Map(ActivityKindName), stored.Map(ToolResultDetailName)
 	if d["tool"] == ResultBash {
 		d = nil
+	}
+	if hasText(a, activityTexts) || hasText(d, resultDetailTexts) { // else no part of a secret shows
+		masked, fired := capture.OrBuiltin(r).Value(line)
+		line, found = masked, found || len(fired) > 0
 	}
 	unknown := false
 	if found || capture.SpellsPrivate(line) {
@@ -98,6 +106,11 @@ func spellsPrivate(d session.Doc, fields []string) bool {
 		}
 		return capture.SpellsPrivate(d[name])
 	})
+}
+
+// hasText reports whether one of the fields of d is there and not empty.
+func hasText(d session.Doc, fields []string) bool {
+	return slices.ContainsFunc(fields, func(name string) bool { return d[name] != nil && d[name] != "" })
 }
 
 func blank(d session.Doc, fields []string) {
