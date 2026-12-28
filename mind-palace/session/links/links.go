@@ -180,9 +180,10 @@ func Check(v any) error {
 // named last, at most MaxOf: what is stored as links, the pull request the
 // agent recorded (pr_link) and the ticket its branch is named after. What the
 // user removed is left out, wherever it came from. r is the redactor of the
-// store that is read (redact.Of), nil for none: the branch is stored as it is,
-// so a ticket in it that masking hides is left out here. What is stored as
-// links was masked when it was written and is returned as it is.
+// session's account in the store that is read (redact.For), nil for none: the
+// branch is stored as it is, so a ticket in it that masking hides is left out
+// here. What is stored as links was masked when it was written and is returned
+// as it is.
 func Of(r *redact.Redactor, stored session.Doc) []Link {
 	byKey := map[string]Link{}
 	lastSeen := timeOf(stored["last_seen"])

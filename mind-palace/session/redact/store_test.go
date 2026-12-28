@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
@@ -25,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 const account = "acc"
@@ -920,5 +923,30 @@ func TestLinksAreMaskedButKeepTheirKeys(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprint(stored), secrets[0]) {
 		t.Errorf("the secret is stored: %v", stored)
+	}
+}
+
+// For finds the masking of an account in a store that masks all alike and in
+// one that masks by account, also behind a wrapper.
+func TestForAnswersForTheAccount(t *testing.T) {
+	masks, _ := redact.New(nil)
+	inner := memsession.New()
+	byAccount := &sessiontest.MaskedByAccount{Store: inner, Masks: map[string]*redact.Redactor{account: masks}}
+	for name, c := range map[string]struct {
+		store       session.Store
+		mine, other *redact.Redactor
+	}{
+		"none":            {nil, nil, nil},
+		"no masking":      {inner, nil, nil},
+		"one for all":     {redact.Wrap(inner, masks, nil), masks, masks},
+		"folders only":    {redact.Wrap(inner, nil, redact.Paths{"/secret"}), nil, nil},
+		"by account":      {byAccount, masks, nil},
+		"behind wrappers": {agentstore.Wrap(byAccount, adapters.Default()), masks, nil},
+	} {
+		for id, want := range map[string]*redact.Redactor{account: c.mine, "other": c.other} {
+			if got := redact.For(context.Background(), c.store, id); got != want {
+				t.Errorf("%s, %s: %p, want %p", name, id, got, want)
+			}
+		}
 	}
 }

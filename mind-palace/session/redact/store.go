@@ -177,12 +177,29 @@ type LinkRule func(r *Redactor, links any) any
 // given because its package needs this one.
 func Links(rule LinkRule) Option { return func(s *Store) { s.links = rule } }
 
-// Of is the Redactor of the Store among st and the stores that it wraps, nil
-// when none masks.
-func Of(st session.Store) *Redactor {
+// ByAccount is a store that masks each account's writes by rules of its own, as
+// a server with many accounts can. Reads pass through it unmasked, so who reads
+// a session has to know the rules for what is only derived then, such as the
+// link from its branch (For).
+type ByAccount interface {
+	// RedactorFor is the Redactor that a write of the account goes through at
+	// this moment, nil when its writes are not masked. A reader asks once per
+	// call, also for a list of sessions, so it must be cheap, and safe for
+	// concurrent use. nil shows all that the rules hide: a store that can not
+	// read the rules of an account returns the last ones it knew, or a
+	// Redactor that hides more, and not nil.
+	RedactorFor(ctx context.Context, accountID string) *Redactor
+}
+
+// For is the Redactor that masks what the account writes to st, nil for none:
+// that of the first Store or ByAccount among st and the stores that it wraps.
+func For(ctx context.Context, st session.Store, accountID string) *Redactor {
 	for st != nil {
-		if s, ok := st.(*Store); ok {
+		switch s := st.(type) {
+		case *Store:
 			return s.R
+		case ByAccount:
+			return s.RedactorFor(ctx, accountID)
 		}
 		w, ok := st.(interface{ Unwrap() session.Store })
 		if !ok {

@@ -2199,19 +2199,21 @@ hidden is an error. Links stored before this rule keep their key and fields.
 `git_branch` itself is stored as it is, also with `redactAtCapture`, and
 sessions are found by it. Only the link from it obeys the rules, and it does so
 when a session is read, by the `redactAtCapture` and `redactPatterns` of the
-store that is read: the whole branch name is the text of the rules, and a ticket
+store that is read, or, on a server that masks by account, by the rules of the
+session's account: the whole branch name is the text of the rules, and a ticket
 key that they hide gives no link (`HID-12` of `feature/HID-12-rename` with the
 pattern `HID-\d+`). A change of the patterns thus also counts for the branches
 stored before it. A reader with other rules, such as the `/mcp` of a server that
 does not mask, goes by its own. A link in `links` or `user_links` is shown as it
 is stored, also when the branch names the same ticket.
 
-A server with `redactAtCapture` does the same with the fields of a link that a
-client sends or that is added through its `/mcp`: it makes the title and the key
-from the masked fields, whatever the client sent, and does not store a link
-whose name is hidden. The text the link was found in is not sent with it, so a
-rule that needs the words around a match can hide a link only where it is
-detected: set `redactAtCapture` and `redactPatterns` on the client for those.
+A server with `redactAtCapture`, or with rules for the account, does the same
+with the fields of a link that a client sends or that is added through its
+`/mcp`: it makes the title and the key from the masked fields, whatever the
+client sent, and does not store a link whose name is hidden. The text the link
+was found in is not sent with it, so a rule that needs the words around a match
+can hide a link only where it is detected: set `redactAtCapture` and
+`redactPatterns` on the client for those.
 
 Links are content: metadata-only capture (`captureContent: false`) stores
 none and `captureLinks: false` turns the detection off. A server from before
