@@ -3,12 +3,13 @@ id: 0348-0ts
 title: The VSCode sections hide chosen statuses and types from a Show/Hide menu
 purpose: Let a reader of the Plans and Stories sections leave out the statuses they do not want to see, not only Archived.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T14:49:45.817Z"
-updated: "2026-12-28T15:12:47.787Z"
+updated: "2026-12-28T15:19:58.226Z"
 started: "2026-12-28T14:50:01.125Z"
+completed: "2026-12-28T15:19:58.226Z"
 tags:
   - vscode
 milestone: ""
@@ -26,7 +27,7 @@ progress:
   "4":
     status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # The VSCode sections hide chosen statuses and types from a Show/Hide menu
@@ -70,7 +71,7 @@ Commit signed off, pull request, and the extension's release from main.
 - [x] A section whose documents are all hidden says that Show/Hide hides them, not that the workspace has no plans or stories.
 - [x] A Sessions row counts only the documents the sections list.
 - [x] VERIFY: cd vscode-extension && npm run typecheck && npm test && npm run package
-- [ ] [MANUAL] In VSCode, check Complete in the Stories section's Show/Hide menu: the Complete group leaves the section, and comes back when unchecked.
+- [x] [MANUAL] In VSCode, check Complete in the Stories section's Show/Hide menu: the Complete group leaves the section, and comes back when unchecked.
 - [x] The same list has a Type part with the kind's types in configured order; a document whose type is checked is in no group, the Archived group included, and a checked type stays checked per section and workspace.
 
 ## Files
@@ -93,3 +94,7 @@ Commit signed off, pull request, and the extension's release from main.
 ### 2026-12-28T15:11:41.514Z - Scope widened on the user's answer (statuses and types): the menu is one quick pick with a Status part and a Type part under separators, ViewState holds hiddenStatuses and hiddenTypes, and a document is left out when its status or its type is checked. Each item carries its field, so a status and a type of one name are not mixed up. Verified again: npm run typecheck clean, npm test 260 passed in 21 files, npm run package built, go test -count=1 ./plugin/ -run 'TestDocs|TestHeadingSlugs' ok.
 
 ### 2026-12-28T15:12:47.787Z - Committed as 5e12bbbd on feat/vscode-show-hide-archive-all, pull request #204 (https://github.com/robbiebyrd/clued/pull/204). Open: the manual check in VSCode, the merge and the extension's release.
+
+### 2026-12-28T15:19:16.474Z - Merged: pull request #204 landed on main as f98bc74d (checks green: extension check, dco, docs, CodeQL). The VSCode extension workflow on main then released clued-vscode 1.3.0 (9e581d7f, tag clued-vscode-v1.3.0, GitHub release with clued-vscode-1.3.0.vsix); the changelog lists it as one feature. Still open: the manual check in VSCode.
+
+### 2026-12-28T15:19:57.093Z - Manual check done by Robbie Byrd on 2026-12-28: the Show/Hide menu works in VSCode. Complete: released in clued #204 and clued-vscode 1.3.0.

@@ -3,12 +3,13 @@ id: 0349-yd4
 title: Archive All on the Complete group of the VSCode sections
 purpose: Archive every complete plan or story of a section in one action instead of one Advance Status per document.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T14:49:47.086Z"
-updated: "2026-12-28T15:12:48.221Z"
+updated: "2026-12-28T15:20:00.632Z"
 started: "2026-12-28T14:55:58.992Z"
+completed: "2026-12-28T15:20:00.632Z"
 tags:
   - vscode
 milestone: ""
@@ -24,7 +25,7 @@ progress:
   "3":
     status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # Archive All on the Complete group of the VSCode sections
@@ -64,7 +65,7 @@ Commit signed off, pull request, and the extension's release from main.
 - [x] When the workflow has no move from complete to archived, the command says so and writes nothing.
 - [x] The section is read again when the command ends, so the archived documents leave the Complete group.
 - [x] VERIFY: cd vscode-extension && npm run typecheck && npm test && npm run package
-- [ ] [MANUAL] In VSCode, group Stories by status and press Archive All on Complete: after the confirmation the group empties, and the stories are under Archived when Show/Hide shows it.
+- [x] [MANUAL] In VSCode, group Stories by status and press Archive All on Complete: after the confirmation the group empties, and the stories are under Archived when Show/Hide shows it.
 
 ## Files
 
@@ -79,3 +80,7 @@ Commit signed off, pull request, and the extension's release from main.
 ### 2026-12-28T15:04:44.065Z - Written test-first: archiveComplete in src/commands/archiveGroup.ts (one transitions call for the first document, a modal confirmation with the count, set-status archived four at a time under a cancellable progress notification, refusals named in list order), the Complete group's context value completeGroup when grouped by status, and clued.archiveComplete as an inline view/item/context entry in trusted workspaces. The real CLI answers story transitions 0338-hpo with archived and in_progress, as the check assumes. Verified with the same runs as 0348-0ts: typecheck clean, 256 tests passed, package built, docs tests ok. Open: the manual check in VSCode, then commit, pull request and release.
 
 ### 2026-12-28T15:12:48.221Z - Committed as 5e12bbbd on feat/vscode-show-hide-archive-all, pull request #204 (https://github.com/robbiebyrd/clued/pull/204). The group lists only documents whose status and type Show/Hide does not hide, so Archive All leaves a hidden type's documents alone. Open: the manual check in VSCode, the merge and the extension's release.
+
+### 2026-12-28T15:19:16.910Z - Merged: pull request #204 landed on main as f98bc74d (checks green: extension check, dco, docs, CodeQL). The VSCode extension workflow on main then released clued-vscode 1.3.0 (9e581d7f, tag clued-vscode-v1.3.0, GitHub release with clued-vscode-1.3.0.vsix). Still open: the manual check in VSCode.
+
+### 2026-12-28T15:19:58.550Z - Manual check done by Robbie Byrd on 2026-12-28: Archive All works in VSCode. Complete: released in clued #204 and clued-vscode 1.3.0.
