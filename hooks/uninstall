@@ -14,7 +14,8 @@
 #          the background hook run's catch-up and code sync state
 #          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
-#          (<data dir>/peers/), clued's entries in settings.json
+#          (<data dir>/peers/), the reviews of plans that nobody read
+#          (<data dir>/plan-reviews/), clued's entries in settings.json
 #          (the status line and a settings mirror, hooks/settings-cleanup)
 #          and the hook launcher (bin/clued-hook,
 #          plugin-root), Claude Code's telemetry settings that point at the
@@ -247,6 +248,12 @@ fi
 if [[ -d "${DATA_DIR}/peers" ]]; then
   rm -rf "${DATA_DIR}/peers"
   echo "clued: removed peer-guard state"
+fi
+# What a cut-short `plan review` left holds text about the user's plans, and
+# after this nothing would remove it.
+if [[ -d "${DATA_DIR}/plan-reviews" ]]; then
+  rm -rf "${DATA_DIR}/plan-reviews"
+  echo "clued: removed kept plan reviews"
 fi
 
 # --- The status line and a settings hook mirror (the skill runs this too) ---

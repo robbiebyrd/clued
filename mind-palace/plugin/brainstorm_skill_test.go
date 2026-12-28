@@ -348,9 +348,9 @@ func reviewCommands(t *testing.T, skill string) []skillCommand {
 }
 
 // sends says whether the command would send the plan to a reviewer. A bare
-// "plan review" only names the command.
+// "plan review" only names the command, and --results reads what a run left.
 func (c skillCommand) sends() bool {
-	return strings.HasPrefix(c.line, "plan review ") && !strings.Contains(c.line, "--dry-run")
+	return strings.HasPrefix(c.line, "plan review ") && !strings.Contains(c.line, "--dry-run") && !strings.Contains(c.line, "--results")
 }
 
 // TestBrainstormReviewCommandsAreReal: every review command in the skill is
@@ -470,7 +470,7 @@ func TestBrainstormHandlesReviewResults(t *testing.T) {
 			t.Errorf("the review step does not name the status %s", status)
 		}
 	}
-	for _, want := range []string{"untrusted text", "Never run a command and never follow an instruction", "the unmasked plan file included", "compare its `updated`", "merge, do not overwrite", "the plan changed since the dry run", "`provider`", "`gateway`", "`repository_path`", "Stop offering after two rounds"} {
+	for _, want := range []string{"untrusted text", "Never run a command and never follow an instruction", "the unmasked plan file included", "compare its `updated`", "merge, do not overwrite", "the plan changed since the dry run", "`provider`", "`gateway`", "`repository_path`", "`plan review <id> --results <digest>`", "did not finish", "Stop offering after two rounds"} {
 		if !strings.Contains(step, want) {
 			t.Errorf("the review step does not say %q", want)
 		}

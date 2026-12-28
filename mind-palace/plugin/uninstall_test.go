@@ -37,7 +37,7 @@ func healthProbe(t *testing.T) (port string, hits *int32) {
 func writeRelayState(t *testing.T, home string) {
 	t.Helper()
 	catchup := dataPath(home, "catchup")
-	for _, dir := range []string{catchup, dataPath(home, "context"), dataPath(home, "context-templates"), dataPath(home, "peers")} {
+	for _, dir := range []string{catchup, dataPath(home, "context"), dataPath(home, "context-templates"), dataPath(home, "peers"), dataPath(home, "plan-reviews")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -51,6 +51,7 @@ func writeRelayState(t *testing.T, home string) {
 		filepath.Join(dataPath(home, "context"), "memory.stamp"):        "",
 		filepath.Join(dataPath(home, "context-templates"), "mine.tmpl"): "x",
 		filepath.Join(dataPath(home, "peers"), "github.com__o__r.json"): `{"origin":"o","agents":[]}`,
+		filepath.Join(dataPath(home, "plan-reviews"), "00.json"):        `{"plan":"0001-abc"}`,
 	} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -78,13 +79,14 @@ func TestUninstallRemovesRelayStateAndSkipsTheDaemonInRemoteMode(t *testing.T) {
 		mustNotExist(t, dataPath(home, "hook.log"), "hook.log")
 		mustNotExist(t, dataPath(home, "context"), "context cache")
 		mustNotExist(t, dataPath(home, "peers"), "peer-guard state")
+		mustNotExist(t, dataPath(home, "plan-reviews"), "kept plan reviews")
 		if _, err := os.Stat(dataPath(home, "config.json")); err != nil {
 			t.Errorf("--keep-config should keep config.json: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dataPath(home, "context-templates"), "mine.tmpl")); err != nil {
 			t.Errorf("--keep-config should keep the user's context templates: %v", err)
 		}
-		for _, want := range []string{"removed catch-up state", "removed relay log", "removed hook log", "removed context cache", "removed peer-guard state", "uninstall complete"} {
+		for _, want := range []string{"removed catch-up state", "removed relay log", "removed hook log", "removed context cache", "removed peer-guard state", "removed kept plan reviews", "uninstall complete"} {
 			if !strings.Contains(r.stdout, want) {
 				t.Errorf("stdout lacks %q: %q", want, r.stdout)
 			}

@@ -150,6 +150,7 @@ mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the
                                                        # the exact text, who would get it, and a digest; contacts no reviewer
 mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling" --expect sha256:…
                                                        # sends what that dry run showed
+mind-palace plan review 0043-r7l --results sha256:…    # what a run that was cut short has so far; sends nothing
 mind-palace plan review-key set openai                 # store an API key; asks for it
 ```
 
@@ -338,6 +339,21 @@ group or session of its own; on Windows, any process.
 `codex` and `claude` spend from your subscription or key, the API reviewers from the key's
 account. An answer that is not in the asked format is asked for once more,
 within the same limit, and that costs tokens too.
+
+The command prints one result when all have ended. When it is ended before
+that, by Ctrl-C or by the time limit of an agent's shell, the reviews that were in
+are not lost. `plan review <id> --results <digest>`, with the digest of the
+dry run that you gave in `--expect`, prints them and names under `unfinished` the reviewers that are still
+`running` or were `stopped`. When a command was killed outright, clued can not
+see that, and shows a reviewer as `running` until its limit has passed by a
+minute.
+
+For that, each review is kept as it finishes in `plan-reviews/` in clued's
+data folder (`~/.claude/plugins/data/clued/`), masked and readable by you
+alone, without the text that was sent. The file goes when the command has
+printed its result, when `--results` has shown a run that has ended, or after a
+day. Read it before you send the same review again, which replaces it. To ask
+only the reviewers that are missing, do a dry run with those.
 
 The result has the tokens of each review when the reviewer reports them, and
 `cost_usd`, an estimate and not a bill, only when clued's price table knows
