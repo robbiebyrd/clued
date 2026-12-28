@@ -66,7 +66,10 @@ export interface ViewState {
   group: GroupField;
   sort: SortField;
   direction: Direction;
-  showArchived: boolean;
+  /** The names of the statuses whose documents the view leaves out. */
+  hiddenStatuses: string[];
+  /** The names of the types whose documents the view leaves out. */
+  hiddenTypes: string[];
 }
 
 export const SORT_FIELDS: readonly SortField[] = [

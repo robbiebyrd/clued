@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGroups } from '../src/model/group';
+import { buildGroups, isCompleteGroup } from '../src/model/group';
 import type { ViewState } from '../src/model/types';
 import { config, doc, ids } from './helpers';
 
@@ -8,7 +8,8 @@ const state = (over: Partial<ViewState> = {}): ViewState => ({
   group: 'status',
   sort: 'order',
   direction: 'asc',
-  showArchived: false,
+  hiddenStatuses: ['archived'],
+  hiddenTypes: [],
   ...over,
 });
 const keys = (gs: { key: string }[]) => gs.map((g) => g.key);
@@ -50,23 +51,65 @@ describe('buildGroups', () => {
   });
 
   it('archived documents are in no normal group', () => {
-    const gs = buildGroups([doc({ status: 'archived' }), doc({ status: 'ready' })], state(), cfg, none);
-    expect(keys(gs)).toEqual(['ready']);
+    const docs = [doc({ status: 'archived' }), doc({ status: 'ready' })];
+    expect(keys(buildGroups(docs, state(), cfg, none))).toEqual(['ready']);
+    expect(keys(buildGroups(docs, state({ hiddenStatuses: [] }), cfg, none))).toEqual(['ready', '__archived']);
     const byPlan = buildGroups([doc({ status: 'archived', plans: ['0014-tqk'] })], state({ group: 'plan' }), cfg, none);
     expect(byPlan).toEqual([]);
   });
 
-  it("showArchived adds a last 'Archived' group sorted by the view's sort", () => {
+  it('the documents of a hidden status are in no group, whatever the grouping', () => {
+    const docs = [
+      doc({ id: '0001-a', status: 'complete', type: 'feat' }),
+      doc({ id: '0002-b', status: 'pending', type: 'feat' }),
+      doc({ id: '0003-c', status: 'rejected', type: 'task', plans: ['0014-tqk'] }),
+    ];
+    const hidden = ['complete', 'rejected', 'archived'];
+    expect(keys(buildGroups(docs, state({ hiddenStatuses: hidden }), cfg, none))).toEqual(['pending']);
+    for (const group of ['none', 'type', 'plan'] as const) {
+      const gs = buildGroups(docs, state({ hiddenStatuses: hidden, group }), cfg, none);
+      expect(gs.flatMap((g) => ids(g.docs))).toEqual(['0002-b']);
+    }
+    expect(buildGroups(docs, state({ hiddenStatuses: ['complete', 'pending', 'rejected'] }), cfg, none)).toEqual([]);
+  });
+
+  it('the documents of a hidden type are in no group, the Archived group included', () => {
+    const docs = [
+      doc({ id: '0001-a', status: 'complete', type: 'chor' }),
+      doc({ id: '0002-b', status: 'complete', type: 'feat' }),
+      doc({ id: '0003-c', status: 'archived', type: 'chor' }),
+      doc({ id: '0004-d', status: 'archived', type: 'task' }),
+    ];
+    const gs = buildGroups(docs, state({ hiddenStatuses: [], hiddenTypes: ['chor'] }), cfg, none);
+    expect(gs.map((g) => [g.key, ids(g.docs)])).toEqual([
+      ['complete', ['0002-b']],
+      ['__archived', ['0004-d']],
+    ]);
+    const byType = buildGroups(docs, state({ group: 'type', hiddenStatuses: [], hiddenTypes: ['chor', 'task'] }), cfg, none);
+    expect(keys(byType)).toEqual(['feat']);
+  });
+
+  it("unless Archived is hidden there is a last 'Archived' group sorted by the view's sort", () => {
     const docs = [doc({ status: 'archived', order: 5 }), doc({ status: 'archived', order: 1 }), doc({ status: 'pending' })];
-    const gs = buildGroups(docs, state({ showArchived: true, group: 'plan' }), cfg, none);
+    const gs = buildGroups(docs, state({ hiddenStatuses: [], group: 'plan' }), cfg, none);
     expect(keys(gs)).toEqual(['__unplanned', '__archived']);
     expect(gs[1]?.label).toBe('Archived');
     expect(gs[1]?.docs.map((d) => d.order)).toEqual([1, 5]);
   });
 
-  it('no Archived group when it would be empty or showArchived is off', () => {
-    expect(keys(buildGroups([doc()], state({ showArchived: true }), cfg, none))).not.toContain('__archived');
-    expect(keys(buildGroups([doc({ status: 'archived' })], state({ showArchived: false }), cfg, none))).toEqual([]);
+  it('no Archived group when it would be empty or Archived is hidden', () => {
+    expect(keys(buildGroups([doc()], state({ hiddenStatuses: [] }), cfg, none))).not.toContain('__archived');
+    expect(keys(buildGroups([doc({ status: 'archived' })], state({ hiddenStatuses: ['archived'] }), cfg, none))).toEqual([]);
+  });
+
+  it('only the Complete group of a view grouped by status is the one Archive All works on', () => {
+    const docs = [doc({ status: 'complete', type: 'feat' }), doc({ status: 'pending', type: 'complete' })];
+    const byStatus = buildGroups(docs, state(), cfg, none);
+    expect(byStatus.filter((g) => isCompleteGroup(g, state())).map((g) => g.key)).toEqual(['complete']);
+    // A type that happens to be named complete is not the status.
+    const byType = buildGroups(docs, state({ group: 'type' }), cfg, none);
+    expect(keys(byType)).toContain('complete');
+    expect(byType.some((g) => isCompleteGroup(g, state({ group: 'type' })))).toBe(false);
   });
 
   it("an empty value groups under 'No <field>' after known and unknown values", () => {

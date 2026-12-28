@@ -1,3 +1,4 @@
+import { defaultHiddenStatuses } from '../model/hidden';
 import { SORT_FIELDS, type GroupField, type Kind, type SortField, type ViewState } from '../model/types';
 
 /** The part of VSCode's Memento the view state needs. */
@@ -13,14 +14,27 @@ export function groupFields(kind: Kind): GroupField[] {
   return kind === 'story' ? [...base, 'plan'] : base;
 }
 
-/** Loads a view's state; each stored value that is not valid for this view falls back to its default. */
+/** The names of a stored list: no empty one, nothing that is not a string, none twice. */
+const names = (list: unknown[]): string[] => [
+  ...new Set(list.filter((s): s is string => typeof s === 'string' && s !== '')),
+];
+
+/**
+ * Loads a view's state; each stored value that is not valid for this view
+ * falls back to its default. A view that has no hidden statuses stored yet
+ * hides Archived or nothing: by the `showArchived` it stored before the
+ * Show/Hide menu, else by the setting. No type is hidden until one is chosen.
+ */
 export function loadState(store: Store, kind: Kind, showArchivedDefault: boolean): ViewState {
-  const raw = store.get<Partial<Record<keyof ViewState, unknown>>>(key(kind)) ?? {};
+  const raw = store.get<Partial<Record<keyof ViewState | 'showArchived', unknown>>>(key(kind)) ?? {};
   const group = groupFields(kind).find((g) => g === raw.group) ?? 'status';
   const sort = SORT_FIELDS.find((s): s is SortField => s === raw.sort) ?? 'order';
   const direction = raw.direction === 'desc' ? 'desc' : 'asc';
-  const showArchived = typeof raw.showArchived === 'boolean' ? raw.showArchived : showArchivedDefault;
-  return { group, sort, direction, showArchived };
+  const hiddenStatuses = Array.isArray(raw.hiddenStatuses)
+    ? names(raw.hiddenStatuses)
+    : defaultHiddenStatuses(typeof raw.showArchived === 'boolean' ? raw.showArchived : showArchivedDefault);
+  const hiddenTypes = Array.isArray(raw.hiddenTypes) ? names(raw.hiddenTypes) : [];
+  return { group, sort, direction, hiddenStatuses, hiddenTypes };
 }
 
 export function saveState(store: Store, kind: Kind, s: ViewState): PromiseLike<void> {

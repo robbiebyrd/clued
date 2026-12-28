@@ -29,6 +29,8 @@ case "$1 $2" in
   "plan list") cat '${fixtures}/plan-list.json' ;;
   "story list") cat '${fixtures}/story-list.json' ;;
   "story transitions") echo '{"ok":true,"result":{"transitions":["archived","in_progress"]}}' ;;
+  "plan transitions") echo '{"ok":true,"result":{"transitions":["archived","in_progress"]}}' ;;
+  "plan set-status") echo '{"ok":true,"result":{}}' ;;
   "story get") case "$3" in
       0130-9ob) [ -f '${root}/slow' ] && sleep 2; cat '${fixtures}/story-get.json' ;;
       0201-dep) cat '${fixtures}/image-get.json' ;;
@@ -115,11 +117,302 @@ describe('extension', () => {
     expect(got.at(-1)).toBe('Unplanned');
     expect(got).toContain('0014-tqk · Implement context templates over a fresh context snapshot');
     expect(got).not.toContain('Archived');
-    await stub.commands.get('clued.stories.toggleArchived')!();
+    stub.pick = () => [];
+    await stub.commands.get('clued.stories.showHide')!();
     await new Promise((r) => setTimeout(r, 600));
     expect(labels('clued.stories').at(-1)).toBe('Archived');
     expect(readFileSync(log, 'utf8')).toContain('story list --compact --archived');
     ctx.subscriptions.forEach((s) => s.dispose());
+  });
+
+  describe('Archive All', () => {
+    const provider = (view: string) => stub.views.get(view)!.provider;
+    const group = (view: string, label: string) =>
+      provider(view)
+        .getChildren()
+        .find((n: unknown) => provider(view).getTreeItem(n).label === label);
+    const contexts = (view: string) =>
+      Object.fromEntries(
+        provider(view)
+          .getChildren()
+          .map((n: unknown) => [provider(view).getTreeItem(n).label, provider(view).getTreeItem(n).contextValue]),
+      );
+    const archive = (view: string, label: string) => stub.commands.get('clued.archiveComplete')!(group(view, label));
+    const count = (re: RegExp) => (calls().match(re) ?? []).length;
+    const yes = (_m: string, _o: unknown, actions: string[]) => actions[0];
+
+    it('only the Complete group of a section grouped by status carries the button', async () => {
+      const ctx = await start();
+      expect(contexts('clued.stories')).toEqual({ Pending: 'group', Complete: 'completeGroup' });
+      expect(contexts('clued.plans')).toMatchObject({ Ready: 'group', Complete: 'completeGroup' });
+      stub.pick = (items) => items.find((i: { value: string }) => i.value === 'type');
+      await stub.commands.get('clued.stories.groupBy')!();
+      expect(new Set(Object.values(contexts('clued.stories')))).toEqual(new Set(['group']));
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('asks first, archives every document of the group and reads the section again', async () => {
+      const ctx = await start();
+      const asked: { message: string; options: { modal?: boolean; detail?: string }; actions: string[] }[] = [];
+      stub.confirm = (message, options, actions) => {
+        asked.push({ message, options, actions });
+        return actions[0];
+      };
+      const lists = count(/plan list/g);
+      await archive('clued.plans', 'Complete');
+      expect(asked).toEqual([
+        {
+          message: 'Archive 1 complete plan?',
+          options: { modal: true, detail: 'Archived plans leave the section unless Show/Hide shows Archived.' },
+          actions: ['Archive'],
+        },
+      ]);
+      expect(calls()).toContain('plan transitions 0012-cgi --compact');
+      expect(calls()).toContain('plan set-status 0012-cgi archived --compact');
+      expect(stub.infos).toEqual(['Archived 1 plan.']);
+      expect(stub.errors).toEqual([]);
+      expect(count(/plan list/g)).toBeGreaterThan(lists);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('declining the confirmation writes nothing', async () => {
+      const ctx = await start();
+      stub.confirm = () => undefined;
+      await archive('clued.plans', 'Complete');
+      expect(calls()).not.toContain('set-status');
+      expect(stub.infos).toEqual([]);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('goes on past a document the service refuses, and names the refused ones', async () => {
+      const ctx = await start();
+      stub.confirm = yes;
+      await archive('clued.stories', 'Complete');
+      expect(count(/story set-status \S+ archived --compact/g)).toBe(3);
+      // Named in the order the group shows them.
+      const shown: string[] = provider('clued.stories')
+        .getChildren(group('clued.stories', 'Complete'))
+        .map((n: { doc: { id: string } }) => n.doc.id);
+      expect([...shown].sort()).toEqual(['0130-9ob', '0131-1jh', '0201-dep']);
+      expect(stub.errors).toEqual([
+        `Archived 0 of 3 stories. Not archived: ${shown.map((id) => `${id}: refused for the test`).join('; ')}`,
+      ]);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it("with a session chosen, archives only the session's documents", async () => {
+      const ctx = await start();
+      const sessions = provider('clued.sessions');
+      const s2 = sessions.getChildren().find((n: { session?: { id: string } }) => n.session?.id.startsWith('4cdd0fad'));
+      await stub.commands.get('clued.sessions.select')!(s2);
+      stub.confirm = yes;
+      await archive('clued.stories', 'Complete');
+      expect(calls()).toContain('story set-status 0130-9ob archived --compact');
+      expect(calls()).toContain('story set-status 0131-1jh archived --compact');
+      expect(calls()).not.toContain('story set-status 0201-dep');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('stops when the progress is cancelled', async () => {
+      const ctx = await start();
+      stub.confirm = yes;
+      stub.cancelled = true;
+      await archive('clued.stories', 'Complete');
+      expect(calls()).not.toContain('set-status');
+      expect(stub.infos).toEqual(['Archived 0 of 3 stories before it was stopped.']);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('ignores any other group, and is refused in an untrusted workspace', async () => {
+      let ctx = await start();
+      stub.confirm = yes;
+      await archive('clued.stories', 'Pending');
+      await stub.commands.get('clued.archiveComplete')!(row('clued.stories', '0130-9ob'));
+      await stub.commands.get('clued.archiveComplete')!(undefined);
+      expect(calls()).not.toContain('transitions');
+      ctx.subscriptions.forEach((s) => s.dispose());
+      stub.trusted = false;
+      ctx = await start();
+      await archive('clued.stories', 'Complete');
+      expect(stub.infos).toEqual(['Status changes are disabled in an untrusted workspace.']);
+      expect(calls()).not.toContain('transitions');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+  });
+
+  describe('the manifest', () => {
+    const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).contributes;
+    type Entry = { command: string; when?: string; group?: string };
+
+    it('contributes exactly the commands the extension registers, and every menu entry names one of them', async () => {
+      const ctx = await start();
+      const contributed = manifest.commands.map((c: { command: string }) => c.command).sort();
+      expect(contributed).toEqual([...stub.commands.keys()].sort());
+      for (const entries of Object.values(manifest.menus) as Entry[][]) {
+        for (const e of entries) expect(contributed).toContain(e.command);
+      }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('Show/Hide… is a title button of both sections', () => {
+      for (const view of ['plans', 'stories']) {
+        const id = `clued.${view}.showHide`;
+        expect(manifest.commands.find((c: Entry) => c.command === id)).toMatchObject({ title: 'Show/Hide…' });
+        expect(manifest.menus['view/title']).toContainEqual({ command: id, when: `view == clued.${view}`, group: 'navigation@4' });
+      }
+    });
+
+    it('Archive All is an inline button of the Complete group, in trusted workspaces, and not in the command palette', () => {
+      expect(manifest.commands.find((c: Entry) => c.command === 'clued.archiveComplete')).toMatchObject({ title: 'Archive All' });
+      expect(manifest.menus['view/item/context']).toContainEqual({
+        command: 'clued.archiveComplete',
+        when: '(view == clued.plans || view == clued.stories) && viewItem == completeGroup && isWorkspaceTrusted',
+        group: 'inline',
+      });
+      expect(manifest.menus.commandPalette).toContainEqual({ command: 'clued.archiveComplete', when: 'false' });
+    });
+  });
+
+  describe('Show/Hide', () => {
+    type Item = { label: string; field?: 'status' | 'type'; value?: string; picked?: boolean; kind?: number };
+    const wait = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+    const storyLists = () => (calls().match(/story list/g) ?? []).length;
+    const of = (field: string, items: Item[]) => items.filter((i) => i.field === field);
+    const hide = (...statuses: string[]) => (items: Item[]) => of('status', items).filter((i) => statuses.includes(i.value!));
+    /** Archived stays hidden, as it is by default; of the types, exactly these. */
+    const hideTypes = (...types: string[]) => (items: Item[]) => [
+      ...hide('archived')(items),
+      ...of('type', items).filter((i) => types.includes(i.value!)),
+    ];
+    /** The ids a view lists, across its groups. */
+    const listed = (view: string) => {
+      const p = stub.views.get(view)!.provider;
+      return p
+        .getChildren()
+        .flatMap((n: { type: string }) => (n.type === 'group' ? p.getChildren(n) : [n]))
+        .map((n: { doc: { id: string } }) => n.doc.id)
+        .sort();
+    };
+
+    it('offers the statuses of the kind, the hidden ones checked, and hides the checked ones', async () => {
+      const state = memento();
+      const ctx = await start(state);
+      let offered: Item[] = [];
+      let options: { canPickMany?: boolean } = {};
+      stub.pick = (items, o) => {
+        offered = items;
+        options = o;
+        return hide('complete', 'archived')(items);
+      };
+      const before = storyLists();
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(options.canPickMany).toBe(true);
+      // One list: a Status part and a Type part, each under a separator that cannot be checked.
+      expect(offered.map((i) => (i.kind === -1 ? `-- ${i.label}` : i.label))).toEqual([
+        '-- Status',
+        'Pending',
+        'Validated',
+        'Ready',
+        'In Progress',
+        'Complete',
+        'Blocked',
+        'Rejected',
+        'Archived',
+        '-- Type',
+        'Bug',
+        'Feature',
+        'Improvement',
+        'Chore',
+        'Task',
+      ]);
+      expect(offered.filter((i) => i.picked).map((i) => i.value)).toEqual(['archived']);
+      expect(labels('clued.stories')).toEqual(['Pending']);
+      expect(state.get('clued.view.stories')).toMatchObject({ hiddenStatuses: ['complete', 'archived'], hiddenTypes: [] });
+      // The plans section keeps its own choice.
+      expect(labels('clued.plans')).toContain('Complete');
+      // Only a change of Archived needs the CLI: every other status is already loaded.
+      await wait();
+      expect(storyLists()).toBe(before);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('hides the documents of a checked type, in every group, without asking the CLI again', async () => {
+      const state = memento();
+      const ctx = await start(state);
+      let offered: Item[] = [];
+      stub.pick = (items) => {
+        offered = items;
+        return hideTypes('feat')(items);
+      };
+      const before = storyLists();
+      await stub.commands.get('clued.stories.showHide')!();
+      // Only the bug and the task are left, both pending: the Complete group is gone.
+      expect(labels('clued.stories')).toEqual(['Pending']);
+      expect(listed('clued.stories')).toEqual(['0129-dl2', '0200-bar']);
+      expect(state.get('clued.view.stories')).toMatchObject({ hiddenStatuses: ['archived'], hiddenTypes: ['feat'] });
+      // The plans section offers its own types and keeps its own choice.
+      await stub.commands.get('clued.plans.showHide')!();
+      expect(of('type', offered).map((i) => i.label)).toEqual(['Draft', 'Design', 'Implementation']);
+      expect(of('type', offered).some((i) => i.picked)).toBe(false);
+      expect(listed('clued.plans')).toEqual(['0012-cgi', '0013-r1f', '0014-tqk', '0015-x6g', '0016-1wn']);
+      // The checked type is checked when the stories menu opens again.
+      stub.pick = (items) => {
+        offered = items;
+        return undefined;
+      };
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(of('type', offered).filter((i) => i.picked).map((i) => i.value)).toEqual(['feat']);
+      await wait();
+      expect(storyLists()).toBe(before);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('the hidden statuses survive a reload, and dismissing the menu changes nothing', async () => {
+      const state = memento();
+      let ctx = await start(state);
+      stub.pick = hide('pending', 'archived');
+      await stub.commands.get('clued.stories.showHide')!();
+      ctx.subscriptions.forEach((s) => s.dispose());
+      ctx = await start(state);
+      expect(labels('clued.stories')).toEqual(['Complete']);
+      let offered: Item[] = [];
+      stub.pick = (items) => {
+        offered = items;
+        return undefined;
+      };
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(offered.filter((i) => i.picked).map((i) => i.value)).toEqual(['pending', 'archived']);
+      expect(labels('clued.stories')).toEqual(['Complete']);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a section that stored showArchived before the menu still shows Archived', async () => {
+      const state = memento();
+      await state.update('clued.view.stories', { group: 'status', sort: 'order', direction: 'asc', showArchived: true });
+      const ctx = await start(state);
+      expect(labels('clued.stories')).toEqual(['Pending', 'Complete', 'Archived']);
+      expect(calls()).toContain('story list --compact --archived');
+      expect(calls()).not.toContain('plan list --compact --archived');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a section whose documents are all hidden says so, until one is shown again', async () => {
+      const ctx = await start();
+      stub.pick = hide('pending', 'complete', 'archived');
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(labels('clued.stories')).toEqual([]);
+      expect(stub.views.get('clued.stories')!.message).toBe('Every story here has a status or type that Show/Hide hides.');
+      expect(stub.views.get('clued.plans')!.message).toBeUndefined();
+      // Hidden types empty a section the same way.
+      stub.pick = hideTypes('bugs', 'feat', 'task');
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(stub.views.get('clued.stories')!.message).toBe('Every story here has a status or type that Show/Hide hides.');
+      stub.pick = hide('archived');
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(labels('clued.stories')).toEqual(['Pending', 'Complete']);
+      expect(stub.views.get('clued.stories')!.message).toBeUndefined();
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
   });
 
   it('opens a document as text from its row and reports a refused status move', async () => {
@@ -612,12 +905,39 @@ describe('extension', () => {
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
-    it('rows count the loaded documents each session changed', async () => {
+    it('rows count the documents of each session that the sections list', async () => {
       const ctx = await start();
       const p = stub.views.get('clued.sessions')!.provider;
-      expect(p.getTreeItem(sessionNode(S1)).description).toMatch(/ · 4 docs( · |$)/);
-      expect(p.getTreeItem(sessionNode(S2)).description).toMatch(/ · 2 docs( · |$)/);
-      expect(p.getTreeItem(sessionNode('77777777-old')).description).not.toMatch(/doc/);
+      const docs = (id: string) => p.getTreeItem(sessionNode(id)).description;
+      expect(docs(S1)).toMatch(/ · 2 docs( · |$)/);
+      expect(docs(S2)).toMatch(/ · 2 docs( · |$)/);
+      expect(docs('77777777-old')).not.toMatch(/doc/);
+      // Showing Archived in both sections adds the session's archived plan and story.
+      stub.pick = () => [];
+      await stub.commands.get('clued.stories.showHide')!();
+      await stub.commands.get('clued.plans.showHide')!();
+      await wait();
+      expect(docs(S1)).toMatch(/ · 4 docs( · |$)/);
+      // Hiding Complete in Stories takes its stories out of the counts.
+      stub.pick = (items) => items.filter((i: { field?: string; value?: string }) => i.field === 'status' && i.value === 'complete');
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(docs(S1)).toMatch(/ · 3 docs( · |$)/);
+      expect(docs(S2)).not.toMatch(/doc/);
+      // Hiding the Design type in Plans takes the session's design plan out too.
+      stub.pick = (items) => items.filter((i: { field?: string; value?: string }) => i.field === 'type' && i.value === 'dsgn');
+      await stub.commands.get('clued.plans.showHide')!();
+      expect(docs(S1)).toMatch(/ · 2 docs( · |$)/);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a session whose documents are all hidden says that Show/Hide hides them', async () => {
+      const ctx = await start();
+      await select(S2);
+      stub.pick = (items) =>
+        items.filter((i: { field?: string; value?: string }) => i.field === 'status' && ['complete', 'archived'].includes(i.value!));
+      await stub.commands.get('clued.stories.showHide')!();
+      expect(stub.views.get('clued.stories')!.message).toBe('Every story here has a status or type that Show/Hide hides.');
+      expect(stub.views.get('clued.plans')!.message).toBe('No plans name this session.');
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
@@ -629,7 +949,8 @@ describe('extension', () => {
       const p = stub.views.get('clued.sessions')!.provider;
       expect(p.getTreeItem(sessionNode(S1)).iconPath.id).toBe('check');
       expect(p.getTreeItem(sessionNode()).iconPath.id).not.toBe('check');
-      await stub.commands.get('clued.stories.toggleArchived')!();
+      stub.pick = () => [];
+      await stub.commands.get('clued.stories.showHide')!();
       await wait();
       expect(ids('clued.stories')).toEqual(['0130-9ob', '0202-arc']);
       expect(labels('clued.stories').at(-1)).toBe('Archived');

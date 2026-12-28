@@ -183,9 +183,10 @@ repository's plans and stories until it is updated.
 and stories in a sidebar, with a Plans section and a Stories section. Each
 one groups by type, status, priority or effort (stories also by plan), sorts
 by type, status, priority, effort, created, updated, tags, milestone, due
-date or order, shows archived documents in a separate Archived
-group on request, and moves a document to one of its workflow's next
-statuses. A click on a row opens a formatted preview with the front matter
+date or order, hides the statuses and types checked in its Show/Hide menu (Archived
+to begin with; shown, archived documents are a group of their own), moves a
+document to one of its workflow's next statuses, and archives every
+document of its Complete group at once. A click on a row opens a formatted preview with the front matter
 as a header, and Open as Text opens the Markdown file. A Sessions section
 lists the repository's Claude Code sessions, and choosing one narrows both
 sections to the documents that name it in their `sessions` field
