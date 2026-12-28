@@ -85,4 +85,23 @@ func TestAServerThatMasksKeepsNothingHiddenOfALink(t *testing.T) {
 		}
 		check(t, session.UserLinksField)
 	})
+
+	t.Run("from the branch", func(t *testing.T) {
+		const branch = "feature/HID-12-rename"
+		if status, body := r.call(t, "PUT", "/api/v1/session/sessions", raw, session.Session{SessionID: "s2", Cwd: "/w", GitBranch: branch, LastSeen: time.Now()}); status != http.StatusOK {
+			t.Fatalf("upsert = %d %v", status, body)
+		}
+		if d, err := store.GetSession(context.Background(), account, "s2"); err != nil || d["git_branch"] != branch {
+			t.Errorf("the branch is stored as %v, %v", d["git_branch"], err)
+		}
+		cs := connectStreamable(t, r.url("/mcp"), raw, "alpha")
+		defer cs.Close()
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "session_links", Arguments: map[string]any{"session_id": "s2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := json.Marshal(res.Content); res.IsError || strings.Contains(string(text), "HID-12") {
+			t.Errorf("links = %s", text)
+		}
+	})
 }

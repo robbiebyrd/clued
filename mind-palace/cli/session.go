@@ -218,6 +218,19 @@ func capturing(store session.Store, cfg session.Config, pub events.Publisher, op
 	return agentstore.Wrap(wrapped, adapters.Default())
 }
 
+// readingStore connects a store that is only read, for the context sources. It
+// has the config's masking as the store that capturing wraps does, because
+// readers go by it (links.Of). A pattern that does not compile is reported
+// where the store is written, not in every report.
+func readingStore(ctx context.Context, cfg session.Config) (session.Store, error) {
+	store, err := openSessionStore(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	masks, _ := redact.AtCapture(cfg)
+	return redact.Wrap(store, masks, nil), nil
+}
+
 // sessionTools builds the session MCP tools; the store is connected on the
 // first tool call, so serving them never needs the database to be reachable.
 func (a *App) sessionTools() *sessionmcp.Tools {

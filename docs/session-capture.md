@@ -127,6 +127,12 @@ masks treats the links it receives in the same way, but does not see the text
 around them: switch masking on in your own config too when a pattern needs that
 text, such as `project HID-\d+`.
 
+The name of the git branch a session started on is stored as it is, also with
+`redactAtCapture`, so you can still find sessions by their branch. Only the link
+made from it obeys the rules: with the pattern `HID-\d+`, a session on
+`feature/HID-12-rename` keeps that branch name and has no link `HID-12`. Do not
+put a secret in a branch name.
+
 `/clued-link` asks you for what is missing or wrong. You can also do it from
 a shell:
 
@@ -330,7 +336,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverKey` | | `CLUED_SERVER_KEY` | An environment key (`server token create --environment`, or the cloud's Linked clients page): with no `serverToken`, each client trades it for a short-lived token of its own, cached in `server-token.json` next to this file; meant for a Claude Code cloud environment's settings |
 | `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
-| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)). How tags that do not pair up are read: [Private spans](#private-spans) |
+| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)). How tags that do not pair up are read: [Private spans](#private-spans). The name of a session's git branch is stored as it is; only the [link](#linked-artifacts) made from it obeys the rules |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)). `/clued-setup` asks when Codex is installed |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
