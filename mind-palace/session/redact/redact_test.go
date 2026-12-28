@@ -3,7 +3,6 @@ package redact
 import (
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +37,10 @@ func TestStringMasksEachRule(t *testing.T) {
 		{"host internal-1234", "host [REDACTED:pattern-1]", "pattern-1"},
 		{"keep <private>my diary</private> this", "keep [PRIVATE] this", "private"},
 		{"a <private>one\nline two</private> b", "a [PRIVATE] b", "private"},
-		{"unclosed <private>to the end\nnext line", "unclosed [PRIVATE]\nnext line", "private"},
+		{"a <private>b<private>c</private>d</private> e", "a [PRIVATE] e", "private"},
+		{"a <private>b<private>c</private>d\nnext line", "a [PRIVATE]", "private"},
+		{"unclosed <private>to the end\nnext line", "unclosed [PRIVATE]", "private"},
+		{"a <private>b</private> c</private> d", "a [PRIVATE] c</private> d", "private"},
 	}
 	for _, c := range cases {
 		got, fired := r.String(c.in)
@@ -46,8 +48,10 @@ func TestStringMasksEachRule(t *testing.T) {
 			t.Errorf("String(%q) = %q, %v; want %q, [%s]", c.in, got, fired, c.want, c.rule)
 		}
 	}
-	if got, fired := r.String("me@example.com wrote plain text"); got != "me@example.com wrote plain text" || fired != nil {
-		t.Errorf("clean text = %q, %v", got, fired)
+	for _, clean := range []string{"me@example.com wrote plain text", "a closing tag </private> alone"} {
+		if got, fired := r.String(clean); got != clean || fired != nil {
+			t.Errorf("clean text = %q, %v", got, fired)
+		}
 	}
 }
 
@@ -220,38 +224,83 @@ func TestValueNumbersManyKeys(t *testing.T) {
 	}
 }
 
-// TestStringMasksPrivateSpans: the result is that of the regular expression
-// the spans once had, for every way to put a few tags and lines together.
-func TestStringMasksPrivateSpans(t *testing.T) {
+// TestPrivateSpansPairUp puts a few tags and lines together in every way. A
+// text is private while more spans are open than closed, a closing tag alone
+// is text, and the mask, StripPrivate and PrivateTexts read it the same way.
+func TestPrivateSpansPairUp(t *testing.T) {
 	r, _ := New(nil)
-	span := regexp.MustCompile(`<private>(?s:.*?)</private>|<private>[^\n]*`)
-	parts := []string{"<private>", "</private>", "\n", "a"}
-	texts := []string{""}
-	for range 6 {
-		for _, text := range texts {
-			for _, part := range parts {
-				texts = append(texts, text+part)
+	parts := []string{openPrivate, closePrivate, "\n", "a"}
+	var check func(in, masked, stripped string, spans []string, depth, more int)
+	check = func(in, masked, stripped string, spans []string, depth, more int) {
+		if got, _ := r.String(in); got != masked {
+			t.Fatalf("%q became %q, want %q", in, got, masked)
+		}
+		if got := StripPrivate(in); got != stripped {
+			t.Fatalf("%q was stripped to %q, want %q", in, got, stripped)
+		}
+		if got := PrivateTexts(in); !slices.Equal(got, spans) {
+			t.Fatalf("the spans of %q are %q, want %q", in, got, spans)
+		}
+		if more == 0 {
+			return
+		}
+		for _, part := range parts {
+			masked, stripped, spans, depth := masked, stripped, slices.Clone(spans), depth
+			switch {
+			case depth == 0 && part == openPrivate:
+				masked, spans, depth = masked+"[PRIVATE]", append(spans, ""), 1
+			case depth == 0:
+				masked, stripped = masked+part, stripped+part
+			case depth == 1 && part == closePrivate:
+				depth = 0
+			default:
+				spans[len(spans)-1] += part
+				switch part {
+				case openPrivate:
+					depth++
+				case closePrivate:
+					depth--
+				}
 			}
+			check(in+part, masked, stripped, spans, depth, more-1)
 		}
-		texts = slices.Compact(slices.Sorted(slices.Values(texts)))
 	}
-	for _, in := range texts {
-		if got, _ := r.String(in); got != span.ReplaceAllLiteralString(in, "[PRIVATE]") {
-			t.Fatalf("%q became %q", in, got)
-		}
+	check("", "", "", nil, 0, 7)
+}
+
+// The other rules run on what the private spans leave, and none of them takes
+// a mark for a secret, also when a server masks what its client has masked.
+func TestOtherRulesRunAfterThePrivateSpans(t *testing.T) {
+	r, _ := New([]string{`corp-[0-9]+`})
+	in := "corp-1 <private>corp-2 <private>" + madeUpToken + "</private> corp-3</private> " + madeUpToken + " https://me:pw@host/ <private>corp-4\n" + madeUpToken
+	want := "[REDACTED:pattern-1] [PRIVATE] [REDACTED:github-token] https://[REDACTED:url-login]@host/ [PRIVATE]"
+	got, fired := r.String(in)
+	if got != want || !slices.Equal(fired, []string{PrivateRule, "github-token", LoginRule, "pattern-1"}) {
+		t.Errorf("got %q, %q; want %q", got, fired, want)
+	}
+	if again, fired := r.String(got); again != got || len(fired) != 0 {
+		t.Errorf("masked again: %q, %q", again, fired)
 	}
 }
 
-func TestStringMasksManyUnclosedSpans(t *testing.T) {
+func TestManyPrivateTagsAreReadInLinearTime(t *testing.T) {
 	r, _ := New(nil)
 	const n = 100_000
-	start := time.Now()
-	got, _ := r.String(strings.Repeat("<private>a\n", n))
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("%d spans took %v", n, took)
-	}
-	if got != strings.Repeat("[PRIVATE]\n", n) {
-		t.Errorf("got %.40q…", got)
+	for name, c := range map[string]struct{ in, want string }{
+		"never closed":   {strings.Repeat("<private>a\n", n), "[PRIVATE]"},
+		"in each other":  {strings.Repeat("<private>", n) + strings.Repeat("</private>", n) + "a", "[PRIVATE]a"},
+		"one by one":     {strings.Repeat("<private>a</private>", n), strings.Repeat("[PRIVATE]", n)},
+		"one never ends": {"<private>" + strings.Repeat("<private>a</private>", n), "[PRIVATE]"},
+	} {
+		start := time.Now()
+		got, _ := r.String(c.in)
+		StripPrivate(c.in)
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("%s: %d tags took %v", name, n, took)
+		}
+		if got != c.want {
+			t.Errorf("%s: got %.40q…", name, got)
+		}
 	}
 }
 

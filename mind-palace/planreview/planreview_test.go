@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // fake is a reviewer that contacts nobody. It records what it is sent.
@@ -373,9 +375,10 @@ func TestNothingUnmaskedReachesAReviewer(t *testing.T) {
 	}
 }
 
-// session/redact masks a private span to its first closing tag, and one
-// without a closing tag to the end of its line. What is left of a nested or
-// an unclosed span would be sent, so such a text is not sent at all.
+// Tags that do not pair up do not say what the user meant to hide, so such a
+// text is not sent at all. session/redact alone would send what is before a
+// closing tag without an opening one, and take the rest of a plan that only
+// names the opening tag.
 func TestPrivateTagsThatDoNotPairUpStopTheSend(t *testing.T) {
 	for _, tc := range []struct{ name, focus, content, want string }{
 		{"never closed", "", "Plan.\n<private>the merger\nwith Initech\nMore.\n", "the plan"},
@@ -700,6 +703,26 @@ func TestPrivateTextIsMaskedInAnAnswer(t *testing.T) {
 	r := res.Reviews[0]
 	if !strings.Contains(r.Summary, "[PRIVATE]") || r.Questions[0] != "Is the end near?" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// BuildPrompt refuses spans in each other and a span without an end, but what
+// is looked for in an answer does not depend on that: it is all that the
+// redactor takes for private.
+func TestPrivateMatchersReadSpansAsTheRedactorDoes(t *testing.T) {
+	redactor, _ := redact.New(nil)
+	p := Prompt{redactor: redactor, private: privateMatchers(redactor,
+		"Plan.\n<private>the merger <private>with Initech</private> is planned\nfor early March</private>\nMore of it.\n<private>codename Bluebird\nrises on Friday")}
+	for answer, want := range map[string]string{
+		"See <private>the merger <private>with Initech</private> is planned\nfor early March</private>.": "See [PRIVATE].",
+		"See the merger <private>with Initech</private> is planned for early March.":                     "See [PRIVATE].",
+		"It is due for early March.":                  "It is due [PRIVATE].",
+		"Why codename Bluebird, and rises on Friday?": "Why [PRIVATE], and [PRIVATE]?",
+		"More of it.": "More of it.",
+	} {
+		if got := p.maskAnswer(answer); got != want {
+			t.Errorf("%q became %q, want %q", answer, got, want)
+		}
 	}
 }
 

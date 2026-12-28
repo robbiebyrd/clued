@@ -314,7 +314,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverKey` | | `CLUED_SERVER_KEY` | An environment key (`server token create --environment`, or the cloud's Linked clients page): with no `serverToken`, each client trades it for a short-lived token of its own, cached in `server-token.json` next to this file; meant for a Claude Code cloud environment's settings |
 | `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
-| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)) |
+| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)). How tags that do not pair up are read: [Private spans](#private-spans) |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)). `/clued-setup` asks when Codex is installed |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
@@ -359,6 +359,25 @@ SSE on port 8086).
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
 [Session ids in documents](plans-and-stories.md#session-ids-in-documents).
+
+### Private spans
+
+With `redactAtCapture` on, `<private>…</private>` and all between the two tags
+is stored as `[PRIVATE]`.
+
+| The tags in a text | What is masked |
+|---|---|
+| A span inside another | From the first opening tag to the closing tag that pairs with it, under one mark |
+| An opening tag that no closing tag pairs with | Everything from it to the end of the text |
+| A closing tag with no opening tag before it | Nothing: the tag and what is before it are stored |
+
+An opening tag also counts where a text only names it: the rest of such a
+prompt, command output or file is masked. Close the span, or write the tag in
+another way there. [Code sync](code-sync.md) masks a file by the same rules.
+
+A text is one string of what the agent records, such as a prompt, a command
+or a tool's output. A span ends with its string, so put both tags into the same
+one. A diff that Claude Code records line by line is one string for each line.
 
 ## Running the daemon by hand
 

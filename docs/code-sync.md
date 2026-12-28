@@ -27,7 +27,8 @@ kept up to date as files are added, edited and deleted:
   and size only. With `redactAtCapture` on, file content passes through the
   same redaction as transcripts (API keys, tokens, private keys, the login
   in an address, `redactPatterns`, `<private>…</private>` spans) before it is hashed and
-  sent. Repositories without a git origin (and no `remote.project`) are not
+  sent. A file that only names the opening tag is masked from there to its end
+  ([Private spans](session-capture.md#private-spans)). Repositories without a git origin (and no `remote.project`) are not
   synced at all.
 - **When.** On the hook events that change files: an edit (`Write`,
   `Edit`, `MultiEdit`, `NotebookEdit`), after each Bash command (moves,
