@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-28T17:30:31.463Z"
+updated: "2026-12-28T18:06:20.472Z"
 tags:
   - codex
   - manual
@@ -28,6 +28,8 @@ links:
     - ["0341-yad", "depends"]
     - ["0342-egj", "depends"]
     - ["0343-9tu", "depends"]
+    - ["0359-exk", "depends"]
+    - ["0360-mir", "depends"]
   plans:
     - ["0033-tlp", "included"]
     - ["0069-8a8", "included"]
@@ -99,6 +101,8 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] Plan review (0350-qn3): with a cloud switched on for claude (Bedrock, Vertex or Foundry) or a gateway set in ANTHROPIC_BASE_URL or OPENAI_BASE_URL, the dry run names it as provider or gateway, and Claude Code and Codex really send there
 - [ ] [MANUAL] Plan review (0351-2hr): a real run that is ended from outside (the shell's time limit, or kill) leaves the finished reviews readable with --results and the digest, and the file is gone once the run has ended and was read
 - [ ] [MANUAL] Plan review on Windows (0347-bd3, 0350-qn3, 0351-2hr): a review runs, its time limit ends the reviewer, and --results reads a run; only go vet was run for Windows
+- [ ] [MANUAL] [0359-exk] In VSCode with the build of the fix (clued-vscode after 1.3.0, or the .vsix built in the worktree), run `scripts/clued story set-status <id> <status>` in a terminal: the Stories section shows the new status within a second or two without a press on Refresh, and Open as Text on a row opens the file.
+- [ ] [MANUAL] [0360-mir] In VSCode with the same build, leave the Plans and Stories sections open for three minutes with nothing changing: no progress bar shows and no row flickers or loses its place.
 
 ## Work Log
 
@@ -113,3 +117,7 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 ### 2026-12-28T16:27:41.915Z - 2026-12-28: Robbie decided to move the interviews of 0326-abs here: three interviews with the brainstorming skill in Claude Code and three in Codex, and the check that nothing recorded is asked again. Each needless question or gap that they show becomes a story.
 
 ### 2026-12-28T17:30:31.462Z - 2026-12-28: four manual checks of plan review were added from 0350-qn3 and 0351-2hr (a real send with --expect, a real cloud or gateway, a run ended from outside, Windows). Those stories are completed with their automated criteria; nothing was dropped.
+
+### 2026-12-28T17:42:34.529Z - 2026-12-28: two checks of the VSCode refresh work were added. 0359-exk: a status set from a terminal shows without Refresh, and Open as Text opens the file. 0360-mir: the minute timer shows no progress bar and no flicker. Both stories are built and verified by tests; these two need a person in an editor.
+
+### 2026-12-28T18:06:20.471Z - 2026-12-28: 0359-exk and 0360-mir are complete: merged in pull request #216 and released as clued-vscode 1.4.0. Their two checks here stay open, to be done with the released build.
