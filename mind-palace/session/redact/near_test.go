@@ -149,20 +149,42 @@ func FuzzMaskIsThatOfThePlainPattern(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) { sameAsPlain(t, s) })
 }
 
-// BenchmarkLargeTexts masks texts of 16 MiB as a tool writes them. The relay
-// has five seconds to mask one and to send it.
+// largeTexts are texts of 16 MiB without a private tag, as a tool writes them;
+// "private" has the word of the tag in every line, as source code can.
+func largeTexts() map[string]string {
+	texts := map[string]string{
+		"source":  "\tfor_each_task(ctx, desk_id, max_body_size) // through task-list and https://example.com/a_b\n",
+		"json":    `{"time":"2026-01-01T00:00:00Z","msg":"risk-free request_id\n","user_id":17,"mail":"me@example.com"}` + "\n",
+		"near":    `gh ghp_ sk- eyJ xoxb- AKIA :// a\nsk-short eyJa.b me@ `,
+		"private": "\tprivate final Map<String, Integer> sizes = new HashMap<>(); // private to the class\n",
+	}
+	for name, line := range texts {
+		texts[name] = strings.Repeat(line, 16<<20/len(line))
+	}
+	return texts
+}
+
+// BenchmarkLargeTexts masks large texts. The relay has five seconds to mask one
+// and to send it.
 func BenchmarkLargeTexts(b *testing.B) {
 	r, _ := New(nil)
-	for name, line := range map[string]string{
-		"source": "\tfor_each_task(ctx, desk_id, max_body_size) // through task-list and https://example.com/a_b\n",
-		"json":   `{"time":"2026-01-01T00:00:00Z","msg":"risk-free request_id\n","user_id":17,"mail":"me@example.com"}` + "\n",
-		"near":   `gh ghp_ sk- eyJ xoxb- AKIA :// a\nsk-short eyJa.b me@ `,
-	} {
-		text := strings.Repeat(line, 16<<20/len(line))
+	for name, text := range largeTexts() {
 		b.Run(name, func(b *testing.B) {
 			b.SetBytes(int64(len(text)))
 			for b.Loop() {
 				r.String(text)
+			}
+		})
+	}
+}
+
+// BenchmarkStripPrivateWithoutATag is the search for a tag alone.
+func BenchmarkStripPrivateWithoutATag(b *testing.B) {
+	for name, text := range largeTexts() {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			for b.Loop() {
+				StripPrivate(text)
 			}
 		})
 	}

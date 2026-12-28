@@ -220,7 +220,7 @@ func (s *Service) Remember(ctx context.Context, project, kind, text string, priv
 		return Note{}, errors.New("a project is required")
 	}
 	if private {
-		text, _ = s.redactor().String(strings.ReplaceAll(strings.ReplaceAll(text, "<private>", ""), "</private>", ""))
+		text, _ = s.redactor().String(withoutTags(text))
 		text = strings.TrimSpace(text)
 	} else {
 		text = s.clean(text)
@@ -308,3 +308,17 @@ var locks sync.Map
 // ErrLocked is returned by Run when another run of the project holds the
 // lock.
 var ErrLocked = errors.New("another memory run of this project is in progress")
+
+// withoutTags is text without its private tags, however they are written; what
+// stands between them stays. A private note is kept whole and shown to nobody
+// else, so its tags only go.
+func withoutTags(text string) string {
+	var b strings.Builder
+	at := 0
+	for tag := range redact.PrivateTags(text) {
+		b.WriteString(text[at:tag.From])
+		at = tag.To
+	}
+	b.WriteString(text[at:])
+	return b.String()
+}

@@ -166,7 +166,7 @@ var Builtin = []Rule{
 	{Name: LoginRule, masked: maskLogins},
 }
 
-// PrivateRule is the name recorded for a <private> span.
+// PrivateRule is the name recorded for a private span.
 const PrivateRule = "private"
 
 // Redactor applies the rules; build it with New.
@@ -270,7 +270,7 @@ func (r *Redactor) Value(v any) (any, []string) {
 // before it. found is false for a record without an opening tag, which is
 // returned as it is.
 func WithoutPrivate(v any) (public any, found bool) {
-	if !anyText(v, func(s string) bool { return strings.Contains(s, openPrivate) }) {
+	if !SpellsPrivate(v) {
 		return v, false
 	}
 	return walk{
@@ -279,15 +279,9 @@ func WithoutPrivate(v any) (public any, found bool) {
 	}.value(v, place{}), true
 }
 
-// SpellsPrivate reports whether a string or a key in v has an opening tag as it
-// is or with < or > written as an escape of JSON or a program (\u003c, \x3c,
-// \u{3c}, \74), behind any number of backslashes. What such a string stands for
-// can hold a private span that no reader of the string itself sees.
-func SpellsPrivate(v any) bool {
-	return anyText(v, func(s string) bool { return strings.Contains(s, "private") && spelledTag.MatchString(s) })
-}
-
-var spelledTag = regexp.MustCompile(`(?:<|\\(?:u003[cC]|u\{0*3[cC]\}|x3[cC]|0?74))private(?:>|\\+(?:u003[eE]|u\{0*3[eE]\}|x3[eE]|0?76))`)
+// SpellsPrivate reports whether a string or a key in v has an opening tag,
+// written as it is or with escapes (PrivateTag).
+func SpellsPrivate(v any) bool { return anyText(v, hasOpenTag) }
 
 // anyText reports whether has is true of a string or a key in v.
 func anyText(v any, has func(string) bool) bool {
@@ -404,74 +398,20 @@ func Merge(a, b []string) []string {
 	return slices.Compact(out)
 }
 
-// openPrivate and closePrivate delimit a private span, and privateMark stands
-// in the place of one.
-const (
-	openPrivate  = "<private>"
-	closePrivate = "</private>"
-	privateMark  = "[PRIVATE]"
-)
+// privateMark stands in the place of a private span.
+const privateMark = "[PRIVATE]"
 
-// cutPrivate cuts s around its first private span, which runs from the first
-// opening tag to the closing tag that pairs with it, or to the end of s when
-// none does: spans nest. A closing tag that no opening tag precedes is text.
-func cutPrivate(s string) (before, span, after string, found bool) {
-	before, rest, found := strings.Cut(s, openPrivate)
-	if !found {
-		return s, "", "", false
+// keepPublic is what is around the private spans of s, which begins at depth d:
+// the text before the first, those between them and the one after the last, also
+// when they are empty. end is the depth at the end of s.
+func keepPublic(s string, d depth) (kept []string, end depth) {
+	spans, end := privateSpans(s, d)
+	at := 0
+	for _, span := range spans {
+		kept = append(kept, s[at:span.from])
+		at = span.to
 	}
-	span, after, _ = endPrivate(rest, 1)
-	return before, span, after, true
-}
-
-// endPrivate cuts s, which begins inside depth private spans, around the
-// closing tag that ends the outermost of them. Without one all of s is the
-// span, and open is how many are open at its end. It reads s once, up to the
-// end of the span: a search for the next tag of one kind would read the rest of
-// s again at every tag of the other kind.
-func endPrivate(s string, depth int) (span, after string, open int) {
-	for i := 0; ; {
-		next := strings.IndexByte(s[i:], '<')
-		if next < 0 {
-			return s, "", depth
-		}
-		i += next
-		switch {
-		case strings.HasPrefix(s[i:], openPrivate):
-			depth++
-			i += len(openPrivate)
-		case strings.HasPrefix(s[i:], closePrivate):
-			depth--
-			if depth == 0 {
-				return s[:i], s[i+len(closePrivate):], 0
-			}
-			i += len(closePrivate)
-		default:
-			i++
-		}
-	}
-}
-
-// keepPublic is what is around the private spans of s, which begins inside depth
-// of them: the text before the first, those between them and the one after the
-// last, also when they are empty. open is how many are open at the end of s.
-func keepPublic(s string, depth int) (kept []string, open int) {
-	if depth > 0 {
-		kept = []string{""}
-	}
-	for {
-		if depth == 0 {
-			before, rest, found := strings.Cut(s, openPrivate)
-			kept = append(kept, before)
-			if !found {
-				return kept, 0
-			}
-			s, depth = rest, 1
-		}
-		if _, s, depth = endPrivate(s, depth); depth > 0 {
-			return append(kept, ""), depth
-		}
-	}
+	return append(kept, s[at:]), end
 }
 
 // StripPrivate removes every private span from text, tags included, where
@@ -485,11 +425,9 @@ func StripPrivate(text string) string {
 // tags but with those of the spans inside it.
 func PrivateTexts(text string) []string {
 	var texts []string
-	for {
-		_, span, after, found := cutPrivate(text)
-		if !found {
-			return texts
-		}
-		texts, text = append(texts, span), after
+	spans, _ := privateSpans(text, depth{})
+	for _, span := range spans {
+		texts = append(texts, text[span.inFrom:span.inTo])
 	}
+	return texts
 }

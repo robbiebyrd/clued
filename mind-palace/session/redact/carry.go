@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// spans is how many private spans are open where the next string of a list
+// spans is how deep in private spans the place is where the next string of a list
 // begins: in the text from before an edit and in the one from after it, which
 // differ only among the lines of a patch.
-type spans struct{ before, after int }
+type spans struct{ before, after depth }
 
 // place is where a value stands in a record, which decides whether a private
 // span that an earlier string opened runs on in it. Value and lineText ask it
@@ -121,7 +121,7 @@ func (p place) maskPrivate(s string) string {
 
 // public reports a string at p that no private span touches, as almost all.
 func (p place) public(s string) bool {
-	return (p.open == nil || *p.open == spans{}) && !strings.Contains(s, openPrivate)
+	return (p.open == nil || *p.open == spans{}) && !hasOpenTag(s)
 }
 
 // keep is what is around the private spans of s, a string at p (keepPublic),
@@ -135,7 +135,7 @@ func (p place) keep(s string) (kept []string) {
 	case p.role == script:
 		return keepScript(s)
 	case p.open == nil:
-		kept, _ = keepPublic(s, 0)
+		kept, _ = keepPublic(s, depth{})
 	case p.role == line:
 		return p.open.keepLine(s)
 	default:
@@ -151,7 +151,7 @@ func (p place) keep(s string) (kept []string) {
 // closing tag of a removed line would end the span of the line added for it.
 func (o *spans) keepLine(s string) (kept []string) {
 	mark := ""
-	if s != "" && strings.IndexByte(` +-\`, s[0]) >= 0 {
+	if s != "" && strings.IndexByte(` +-\`, s[0]) >= 0 && !beginsWithTag(s) {
 		mark, s = s[:1], s[1:]
 	}
 	switch mark {
@@ -166,10 +166,20 @@ func (o *spans) keepLine(s string) (kept []string) {
 	return kept
 }
 
+// beginsWithTag reports a line without a sign whose first backslash is that of an
+// escaped tag.
+func beginsWithTag(s string) bool {
+	if s[0] != '\\' {
+		return false
+	}
+	t, found := nextTag(s, 0)
+	return found && t.From == 0
+}
+
 // keepBoth is keep for a line that is in both texts, and private when it is in
 // either. mark is what stands before it and stays.
 func (o *spans) keepBoth(mark, s string) (kept []string) {
-	kept, _ = keepPublic(s, max(o.before, o.after))
+	kept, _ = keepPublic(s, deeper(o.before, o.after))
 	_, o.before = keepPublic(s, o.before)
 	_, o.after = keepPublic(s, o.after)
 	kept[0] = mark + kept[0]
@@ -262,7 +272,7 @@ var patchHunk = regexp.MustCompile(`^@(?:@ ?)?`)
 func (p *patchReader) keep(line string) (kept []string) {
 	if header := p.header(line); header != "" {
 		// A name is a text of its own, as it is in agent_event.
-		kept, _ = keepPublic(line[len(header):], 0)
+		kept, _ = keepPublic(line[len(header):], depth{})
 		kept[0] = header + kept[0]
 		return kept
 	}
@@ -321,11 +331,12 @@ func (p *patchReader) header(line string) string {
 // which has no end. A patch in the script can hold the closing tag in a removed
 // line, and which of its strings is a patch only running it would tell.
 func keepScript(s string) []string {
-	before, _, found := strings.Cut(s, openPrivate)
-	if !found {
-		return []string{s}
+	for t := range PrivateTags(s) {
+		if !t.Close {
+			return []string{s[:t.From], ""}
+		}
 	}
-	return []string{before, ""}
+	return []string{s}
 }
 
 // Place is where a value stands in a record, for a reader that walks one as

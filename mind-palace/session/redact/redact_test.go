@@ -291,6 +291,10 @@ func TestManyPrivateTagsAreReadInLinearTime(t *testing.T) {
 		"in each other":  {strings.Repeat("<private>", n) + strings.Repeat("</private>", n) + "a", "[PRIVATE]a"},
 		"one by one":     {strings.Repeat("<private>a</private>", n), strings.Repeat("[PRIVATE]", n)},
 		"one never ends": {"<private>" + strings.Repeat("<private>a</private>", n), "[PRIVATE]"},
+		"escaped":        {strings.Repeat(`\u003cprivate\u003ea\u003c/private\u003e`, n/10), strings.Repeat("[PRIVATE]", n/10)},
+		"backslashes":    {strings.Repeat(`\`, n) + "private" + strings.Repeat(`\`, n) + `\74private\76`, strings.Repeat(`\`, n) + "private[PRIVATE]"},
+		"the word":       {strings.Repeat(`c/private\`, n), strings.Repeat(`c/private\`, n)},
+		"zeros":          {strings.Repeat(`\u{`+strings.Repeat("0", 100)+`private`, n/100), strings.Repeat(`\u{`+strings.Repeat("0", 100)+`private`, n/100)},
 	} {
 		start := time.Now()
 		got, _ := r.String(c.in)

@@ -107,10 +107,7 @@ func marker(texts ...string) string {
 	}
 }
 
-// The tags of a private span, as session/redact reads them.
 const (
-	openPrivate  = "<private>"
-	closePrivate = "</private>"
 	// privateMask stands where session/redact took a private span out.
 	privateMask = "[PRIVATE]"
 	// minPrivate is the least text of a private span that is looked for in an
@@ -126,26 +123,20 @@ const (
 // names a tag, and the reviewers would judge a plan that lacks its rest. The
 // answer quotes no text, only lines.
 func privateProblem(text string) string {
-	line, opened := 1, 0 // opened is the line of the open span, 0 without one
-	for i := 0; i < len(text); {
-		switch rest := text[i:]; {
-		case strings.HasPrefix(rest, openPrivate):
-			if opened > 0 {
-				return fmt.Sprintf("line %d opens a span inside the one that line %d opened", line, opened)
-			}
-			opened = line
-			i += len(openPrivate)
-		case strings.HasPrefix(rest, closePrivate):
-			if opened == 0 {
-				return fmt.Sprintf("line %d closes a span that nothing opened", line)
-			}
+	line, at := 1, 0
+	opened, escaped := 0, false // the line of the open span, 0 without one, and its tag
+	for tag := range redact.PrivateTags(text) {
+		line += strings.Count(text[at:tag.From], "\n")
+		at = tag.From
+		switch {
+		case !tag.Close && opened > 0:
+			return fmt.Sprintf("line %d opens a span inside the one that line %d opened", line, opened)
+		case !tag.Close:
+			opened, escaped = line, tag.Escaped
+		case opened == 0:
+			return fmt.Sprintf("line %d closes a span that nothing opened", line)
+		case !tag.Escaped || escaped: // else session/redact goes on, as in a span that has no end
 			opened = 0
-			i += len(closePrivate)
-		default:
-			if text[i] == '\n' {
-				line++
-			}
-			i++
 		}
 	}
 	if opened > 0 {

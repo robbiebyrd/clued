@@ -392,10 +392,26 @@ is stored as `[PRIVATE]`.
 | A span inside another | From the first opening tag to the closing tag that pairs with it, under one mark |
 | An opening tag that no closing tag pairs with | Everything from it to the end of the text |
 | A closing tag with no opening tag before it | Nothing: the tag and what is before it are stored |
+| `<private>`, closed only by a tag with escapes (below) | Everything from it to the end of the text |
 
-An opening tag also counts where a text only names it: the rest of such a
-prompt, command output or file is masked. Close the span, or write the tag in
-another way there. [Code sync](code-sync.md) masks a file by the same rules.
+A tag also counts when its signs are written as escapes, as in JSON or a
+script that is held in a text: `\u003cprivate\u003e`.
+
+| Sign | Is also read when written as |
+|---|---|
+| `<` | `\u003c`, `\u{3c}`, `\x3c`, `\74` or `\074` |
+| `>` | `\u003e`, `\u{3e}`, `\x3e`, `\76` or `\076` |
+| `/` of the closing tag | `\/`, `\u002f`, `\u{2f}`, `\x2f`, `\57` or `\057` |
+
+Each sign can be written in its own way, with small or capital letters in its
+number and with more than one backslash. The backslashes are masked with the
+tag. The word `private` must be in plain small letters: `\u0070rivate` is no
+tag, and neither are `&lt;private&gt;` and `%3Cprivate%3E`.
+
+An opening tag also counts where a text only names it, with escapes too: the
+rest of such a prompt, command output or file is masked. Close the span, or
+write the tag in another way there, such as `< private >`.
+[Code sync](code-sync.md) masks a file by the same rules.
 
 A text is one string of what the agent records, such as a prompt, a command
 or a tool's output. When a string leaves a span open, the span runs on, to its

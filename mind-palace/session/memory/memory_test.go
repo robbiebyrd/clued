@@ -165,6 +165,14 @@ func TestRememberStoresNotesHandoffsAndOnePinned(t *testing.T) {
 	if !p.Private || strings.Contains(p.Text, secret) {
 		t.Errorf("private note = %+v (secrets are masked even in private notes)", p)
 	}
+	// A private note keeps what its tags hold, however the tags are written.
+	for _, text := range []string{"a <private>kept</private> b", `a \u003cprivate\u003ekept\u003c/private\u003e b`, `a \x3cprivate>kept<\/private> b`} {
+		p, err := svc.Remember(ctx, "p", "note", text, true)
+		must(t, err)
+		if p.Text != "a kept b" {
+			t.Errorf("private note of %q = %q", text, p.Text)
+		}
+	}
 }
 
 type fakeHosted struct{ prompts int }
