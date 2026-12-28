@@ -240,6 +240,22 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 			}
 			return `{"unified_diff":"` + diff.String() + `"}`
 		}
+		if depth > 0 && rnd.IntN(8) == 0 { // the patch of a tool call, or the same text elsewhere
+			patch := `*** Begin Patch\n*** Update File: `
+			for range rnd.IntN(8) {
+				patch += []string{"", " ", "+", "-", "@@", "@@ ", "*** Add File: ", "*** Update File: ", "*** End Patch"}[rnd.IntN(9)] + unquote(str()) + []string{"", `\n`, `\r\n`}[min(rnd.IntN(8), 2)]
+			}
+			tool := []string{"apply_patch", "apply_patch", "apply_patch", "exec"}[rnd.IntN(4)]
+			fields := [][]string{
+				{`"name":"` + tool + `"`, `"input":"` + patch + `"`},
+				{`"tool_name":"` + tool + `"`, `"tool_input":{"command":"` + patch + `"}`},
+			}[rnd.IntN(2)]
+			if rnd.IntN(4) == 0 { // the last of them counts
+				fields = append(fields, []string{`"name":"exec"`, `"name":1`, `"name":"apply_patch"`}[rnd.IntN(3)])
+			}
+			rnd.Shuffle(len(fields), func(i, j int) { fields[i], fields[j] = fields[j], fields[i] })
+			return "{" + strings.Join(fields, ",") + "}"
+		}
 		switch n := rnd.IntN(6); {
 		case n < 2 && depth > 0:
 			for range rnd.IntN(6) {
@@ -289,6 +305,8 @@ func TestLongTextsAreMaskedInLinearTime(t *testing.T) {
 		"objects with such a key":   "[" + many(func(int) string { return `{"<private>":1},` }) + "0]",
 		"a diff in a span":          `{"unified_diff":"+<private>\n` + many(func(int) string { return `+a\n` }) + `"}`,
 		"a diff before a span":      `{"unified_diff":"` + many(func(int) string { return `+a\n` }) + `+<private>"}`,
+		"a patch in a span":         `{"input":"*** Begin Patch\n*** Add File: a\n+<private>\n` + many(func(int) string { return `+a\n` }) + `","name":"apply_patch"}`,
+		"many patches":              "[" + many(func(int) string { return `{"name":"apply_patch","input":"<private>"},` }) + "0]",
 		"unclosed spans":            `{"a":"` + many(func(int) string { return `<private>a\n` }) + `"}`,
 		"escapes":                   `{"a":"` + many(func(int) string { return `\\n\"` }) + madeUpToken + `"}`,
 		"spaces after strings":      "[" + many(func(int) string { return `"a"      ,` }) + "0]",

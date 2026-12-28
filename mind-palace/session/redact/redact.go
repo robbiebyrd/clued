@@ -258,7 +258,7 @@ func (r *Redactor) object(x map[string]any, at place, fired map[string]bool) map
 		if masked, ok := renamed[k]; ok {
 			name = masked
 		}
-		out[name] = r.walk(e, at.field(k), fired)
+		out[name] = r.walk(e, at.fieldOf(x, k), fired)
 	}
 	return out
 }

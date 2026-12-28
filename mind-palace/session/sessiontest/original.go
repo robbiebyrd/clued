@@ -231,6 +231,8 @@ func secretIsInNeitherCopy(t *testing.T, s session.Store) {
 			`{ "command":["a","[PRIVATE]","[PRIVATE]","[PRIVATE] d"], "content":[{ "text":"[PRIVATE]", "id":"i" },{ "id":"j", "text":"[PRIVATE]" }], "z":"e" }`},
 		"in a diff whose removed line closes the span": {`{ "changes":{ "/a":{ "unified_diff":"@@ -1,2 +1,3 @@\n <private>\n-SECRET</private>\n+SECRET\n+SECRET</private> b\n", "type":"update" } } }`,
 			`{ "changes":{ "/a":{ "unified_diff":"@@ -1,2 +1,3 @@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE] b\n", "type":"update" } } }`},
+		"in a patch whose removed line closes the span": {`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "name":"apply_patch", "input":"*** Begin Patch\n*** Update File: a\n@@\n <private>\n-SECRET</private>\n+SECRET\n+SECRET</private> b\n*** End Patch\n" } }`,
+			`{ "type":"response_item", "payload":{ "type":"custom_tool_call", "name":"apply_patch", "input":"*** Begin Patch\n*** Update File: a\n@@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE] b\n*** End Patch\n" } }`},
 		"in a value written over": {`{ "a":"SECRET", "b":{"SECRET":1}, "a":"kept", "b":2 }`, `{ "a":"MASK", "b":{"MASK":1}, "a":"kept", "b":2 }`},
 		"beside half a character": {`{ "a":"\ud800", "b":"\udc00 SECRET" }`, "{ \"a\":\"\\ud800\", \"b\":\"\ufffd MASK\" }"},
 		"beside damaged UTF-8":    {"{ \"a\":\"\xff SECRET\" }", ""},

@@ -13,15 +13,16 @@ type spans struct{ before, after int }
 // place is where a value stands in a record, which decides whether a private
 // span that an earlier string opened runs on in it. Value and lineText ask it
 // for every string, so that a line and its original text are masked alike. It
-// is known from what is around the value alone: in a text, the fields that
-// follow are not read yet.
+// is known from what is around the value, and of the fields beside it only from
+// the name of a tool (toolOf): in a text, those that follow are not read yet.
 //
 // A span is carried from item to item of a list, never from field to field of
 // an object: fields have no order, and one can be an id or a type. The strings
 // carried through are the items themselves, the field "text" of the items that
 // are objects (the content blocks of a message or a tool's result), and, in a
 // structuredPatch, the lines of all its hunks. A unified_diff is such lines in
-// one string; nothing runs on into it or out of it.
+// one string, and the input of Codex's tool apply_patch is a patch with those of
+// several files; nothing runs on into either or out of it.
 type place struct {
 	role role
 	open *spans // of the list, nil where nothing is carried
@@ -37,7 +38,9 @@ const (
 	hunk
 	lines // the lines of a hunk
 	line
-	diff // a unified_diff, the lines of all hunks of one file in one string
+	diff       // a unified_diff, the lines of all hunks of one file in one string
+	patchInput // what apply_patch is called with, in the event of a hook
+	patchText  // the patch in it, or in the call of a rollout
 )
 
 // items is the place of each item of a list that stands at p.
@@ -51,9 +54,36 @@ func (p place) items() place {
 	return place{item, &spans{}}
 }
 
+// patchTool is the tool of Codex whose input is a patch, and toolOf the field
+// that names the tool beside the one with key, which holds the input of a call:
+// in a rollout {"name": …, "input": …}, in the event of a hook {"tool_name": …,
+// "tool_input": {"command": …}}. It is "" for every other key.
+const patchTool = "apply_patch"
+
+func toolOf(key string) string {
+	switch key {
+	case "input":
+		return "name"
+	case "tool_input":
+		return "tool_name"
+	}
+	return ""
+}
+
+// fieldOf is field for the value under key in x, an object that stands at p.
+func (p place) fieldOf(x map[string]any, key string) place {
+	tool := toolOf(key)
+	return p.field(key, tool != "" && x[tool] == patchTool)
+}
+
 // field is the place of the value under key in an object that stands at p.
-func (p place) field(key string) place {
+// patches says that toolOf(key) is patchTool there.
+func (p place) field(key string, patches bool) place {
 	switch {
+	case patches && key == "input", p.role == patchInput && key == "command":
+		return place{role: patchText}
+	case patches:
+		return place{role: patchInput}
 	case key == "structuredPatch":
 		return place{role: patch}
 	case key == "unified_diff": // of a file that Codex changed
@@ -87,6 +117,8 @@ func (p place) keep(s string) (kept []string) {
 	switch {
 	case p.role == diff:
 		return keepDiff(s)
+	case p.role == patchText:
+		return keepPatch(s)
 	case p.open == nil:
 		kept, _ = keepPublic(s, 0)
 	case p.role == line:
@@ -112,13 +144,41 @@ func (o *spans) keepLine(s string) (kept []string) {
 		kept, o.before = keepPublic(s, o.before)
 	case "+":
 		kept, o.after = keepPublic(s, o.after)
-	default: // in both texts, and private when it is in either
-		kept, _ = keepPublic(s, max(o.before, o.after))
-		_, o.before = keepPublic(s, o.before)
-		_, o.after = keepPublic(s, o.after)
+	default:
+		return o.keepBoth(mark, s)
 	}
 	kept[0] = mark + kept[0]
 	return kept
+}
+
+// keepBoth is keep for a line that is in both texts, and private when it is in
+// either. mark is what stands before it and stays.
+func (o *spans) keepBoth(mark, s string) (kept []string) {
+	kept, _ = keepPublic(s, max(o.before, o.after))
+	_, o.before = keepPublic(s, o.before)
+	_, o.after = keepPublic(s, o.after)
+	kept[0] = mark + kept[0]
+	return kept
+}
+
+// keepLines is keep for a text whose lines are each read by keep. The line
+// breaks stay.
+func keepLines(s string, keep func(line string) []string) (kept []string) {
+	var part strings.Builder // what follows the last private span
+	for line := range strings.Lines(s) {
+		line, ended := strings.CutSuffix(line, "\n")
+		for i, public := range keep(line) {
+			if i > 0 {
+				kept = append(kept, part.String())
+				part.Reset()
+			}
+			part.WriteString(public)
+		}
+		if ended {
+			part.WriteByte('\n')
+		}
+	}
+	return append(kept, part.String())
 }
 
 // hunkHeader is what begins a hunk of a unified diff. A line of the file can
@@ -129,29 +189,117 @@ var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(?: |$)`
 // (keepLine), and the line breaks and the headers of the hunks stay, so that the
 // diff still parses. What looks like the header of a file is read as a removed
 // or an added line: Codex writes none, and "--- a" can be the removed "-- a".
-func keepDiff(s string) (kept []string) {
-	var (
-		open spans
-		part strings.Builder // what follows the last private span
-	)
-	for line := range strings.Lines(s) {
-		line, ended := strings.CutSuffix(line, "\n")
+func keepDiff(s string) []string {
+	var open spans
+	return keepLines(s, func(line string) []string {
 		header := strings.TrimSuffix(hunkHeader.FindString(line), " ")
-		part.WriteString(header)
-		if line = line[len(header):]; line != "" || header == "" {
-			for i, public := range open.keepLine(line) {
-				if i > 0 {
-					kept = append(kept, part.String())
-					part.Reset()
-				}
-				part.WriteString(public)
-			}
+		if header != "" && header == line {
+			return []string{line}
 		}
-		if ended {
-			part.WriteByte('\n')
+		kept := open.keepLine(line[len(header):])
+		kept[0] = header + kept[0]
+		return kept
+	})
+}
+
+// keepPatch is keep for a patch in Codex's own format (*** Begin Patch). What
+// it takes for a header, a line of a file or neither is what codex.ParsePatch
+// does, so that the masked patch has the same files, hunks and lines.
+func keepPatch(s string) []string {
+	var p patchReader
+	return keepLines(s, func(line string) []string {
+		line, windows := strings.CutSuffix(line, "\r")
+		kept := p.keep(line)
+		if windows {
+			kept[len(kept)-1] += "\r"
+		}
+		return kept
+	})
+}
+
+// patchReader reads the lines of a patch in order.
+type patchReader struct {
+	open   spans // of the file that the line belongs to
+	begun  bool  // between *** Begin Patch and *** End Patch
+	update bool  // in the part of a file that is changed
+	inHunk bool  // after a line of that file, where a header is not indented
+}
+
+// updateFile begins the part of a file that is changed, and patchHeaders are
+// all headers with a text after them. A span ends with the part of its file.
+const updateFile = "*** Update File: "
+
+var patchHeaders = []struct {
+	text string
+	file bool // it begins the part of a file
+}{
+	{updateFile, true}, {"*** Add File: ", true}, {"*** Delete File: ", true},
+	{"*** Move to: ", false}, {"*** End of File", false}, {"*** Environment ID:", false},
+}
+
+// patchHunk is what begins a hunk; codex.ParsePatch reads a single @ as the sign
+// of an unchanged line.
+var patchHunk = regexp.MustCompile(`^@(?:@ ?)?`)
+
+// keep is what is public of a line. The lines of a file that is changed are
+// read as those of a diff are; in the part of a new file, and around the patch,
+// there is one text. A blank line stays: it has no sign that could.
+func (p *patchReader) keep(line string) (kept []string) {
+	if header := p.header(line); header != "" {
+		// A name is a text of its own, as it is in agent_event.
+		kept, _ = keepPublic(line[len(header):], 0)
+		kept[0] = header + kept[0]
+		return kept
+	}
+	if line == "" || !p.update && strings.TrimSpace(line) == "" {
+		return []string{line}
+	}
+	if line[0] == '@' { // what follows @@ is a line that stands above the hunk
+		p.inHunk = !strings.HasPrefix(line, "@@")
+		mark := patchHunk.FindString(line)
+		if mark == line {
+			return []string{line}
+		}
+		return p.open.keepBoth(mark, line[len(mark):])
+	}
+	if p.update {
+		p.inHunk = true
+		return p.open.keepLine(line)
+	}
+	text := strings.TrimPrefix(line, "+")
+	return p.open.keepBoth(line[:len(line)-len(text)], text)
+}
+
+// header is what a line that is none of a file begins with, "" for any other.
+func (p *patchReader) header(line string) string {
+	const begin, end = "*** Begin Patch", "*** End Patch"
+	text, from := line, 0
+	if !p.inHunk {
+		text = strings.TrimSpace(line)
+		from = strings.Index(line, text)
+	}
+	switch trimmed := strings.TrimSpace(text); {
+	case !strings.HasPrefix(text, "*** "):
+		return ""
+	case !p.begun:
+		if trimmed != begin {
+			return ""
+		}
+		p.begun = true
+		return line
+	case trimmed == end:
+		p.begun, p.update, p.inHunk = false, false, false
+		return line
+	}
+	for _, h := range patchHeaders {
+		if strings.HasPrefix(text, h.text) {
+			if h.file {
+				p.open, p.update, p.inHunk = spans{}, h.text == updateFile, false
+			}
+			return line[:from+len(h.text)]
 		}
 	}
-	return append(kept, part.String())
+	return ""
 }
 
 // Place is where a value stands in a record, for a reader that walks one as
@@ -163,8 +311,8 @@ type Place struct{ at place }
 // Items is the place of each item of a list at p.
 func (p Place) Items() Place { return Place{p.at.items()} }
 
-// Field is the place of the value under key in an object at p.
-func (p Place) Field(key string) Place { return Place{p.at.field(key)} }
+// Field is the place of the value under key in x, an object at p.
+func (p Place) Field(x map[string]any, key string) Place { return Place{p.at.fieldOf(x, key)} }
 
 // Text is the string s at p.
 func (p Place) Text(s string) Text {

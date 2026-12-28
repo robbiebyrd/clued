@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 )
 
 // Every case is masked as a value and as the text that says the same: a span
@@ -193,6 +195,216 @@ func TestNoOtherTextIsReadAsADiff(t *testing.T) {
 	const want = "@@ -1,2 +1,2 @@\n [PRIVATE]\n+a\n"
 	if !reflect.DeepEqual(got, any(map[string]any{"diff": want, "unified_diff": []any{want}})) {
 		t.Errorf("got %q", got)
+	}
+}
+
+// patchForms are the two ways in which Codex records the patch of an edit: the
+// tool call of a rollout line and the event of a hook. PATCH stands for it.
+var patchForms = map[string]string{
+	"rollout": `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c1","name":"apply_patch","input":PATCH}}`,
+	"hook":    `{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":PATCH},"tool_use_id":"c1"}`,
+	// The order of the fields is none of JSON's.
+	"rollout, name last": `{"payload":{"input":PATCH,"name":"apply_patch"}}`,
+	"hook, name last":    `{"tool_input":{"command":PATCH},"tool_name":"apply_patch"}`,
+}
+
+func inForm(t *testing.T, form, patch string) string {
+	t.Helper()
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(form, "PATCH", string(raw), 1)
+}
+
+func TestPrivateSpanInACodexPatch(t *testing.T) {
+	r, _ := New([]string{`corp-[0-9]+`})
+	for name, c := range map[string]struct{ patch, want string }{
+		"a removed closing tag": {
+			"*** Update File: a\n@@\n <private>\n-s1</private>\n+s2\n+s3</private>\n b\n",
+			"*** Update File: a\n@@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE]\n b\n",
+		},
+		"a removed opening tag": {
+			"*** Update File: a\n@@\n-<private>\n+a\n s1\n-</private>\n b\n",
+			"*** Update File: a\n@@\n-[PRIVATE]\n+a\n [PRIVATE]\n-[PRIVATE]\n b\n",
+		},
+		"the hunks of a file": {
+			"*** Update File: a\n@@\n a <private>s1\n+s2\n@@\n-s3</private>\n+s4</private> corp-1\n*** End of File\n",
+			"*** Update File: a\n@@\n a [PRIVATE]\n+[PRIVATE]\n@@\n-[PRIVATE]\n+[PRIVATE] [REDACTED:pattern-1]\n*** End of File\n",
+		},
+		"the text of a header is an unchanged line": {
+			"*** Update File: a\n@@ <private>s1\n-s2</private>\n+s3\n@@ -s4</private>\n b\n@@ c\n+d\n",
+			"*** Update File: a\n@@ [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n@@ [PRIVATE]\n b\n@@ c\n+d\n",
+		},
+		"no file runs on into the next": {
+			"*** Update File: a\n*** Move to: b\n@@\n+<private>\n*** Delete File: c\n*** Add File: d\n+a\n+<private>s1\n+s2\n*** Update File: e\n@@\n-a\n+b\n",
+			"*** Update File: a\n*** Move to: b\n@@\n+[PRIVATE]\n*** Delete File: c\n*** Add File: d\n+a\n+[PRIVATE]\n+[PRIVATE]\n*** Update File: e\n@@\n-a\n+b\n",
+		},
+		"a new file": {
+			"*** Add File: a\n+<private>\n+-s1\n++s2</private>\n+b\n",
+			"*** Add File: a\n+[PRIVATE]\n+[PRIVATE]\n+[PRIVATE]\n+b\n",
+		},
+		"a line without a sign in a new file": {
+			"*** Add File: a\n+<private>\n-s1\n s2</private>\n+b\n",
+			"*** Add File: a\n+[PRIVATE]\n[PRIVATE]\n[PRIVATE]\n+b\n",
+		},
+		"blank lines": {
+			"*** Update File: a\n\n@@\n+<private>\n\n+\n+</private>\n\n",
+			"*** Update File: a\n\n@@\n+[PRIVATE]\n\n+[PRIVATE]\n+[PRIVATE]\n\n",
+		},
+		"lines that only look like a header": {
+			"*** Update File: a\n@@\n+<private>\n *** Update File: s1\n+*** End Patch s2\n*** s3\n",
+			"*** Update File: a\n@@\n+[PRIVATE]\n [PRIVATE]\n+[PRIVATE]\n[PRIVATE]\n",
+		},
+		"a span in the name of a file": {
+			"*** Update File: a/<private>s1</private>/b\n*** Move to: <private>s2\n@@\n+c\n",
+			"*** Update File: a/[PRIVATE]/b\n*** Move to: [PRIVATE]\n@@\n+c\n",
+		},
+		"Windows line ends": {
+			"*** Update File: a\r\n@@\r\n <private>\r\n-s1</private>\r\n\r\n+s2\r\n",
+			"*** Update File: a\r\n@@\r\n [PRIVATE]\r\n-[PRIVATE]\r\n\r\n+[PRIVATE]\r\n",
+		},
+		"a span within a line": {"*** Update File: a\n@@\n-a <private>s1</private> b\n+c\n", "*** Update File: a\n@@\n-a [PRIVATE] b\n+c\n"},
+		"a closing tag alone":  {"*** Update File: a\n@@\n-a</private>\n+b\n", "*** Update File: a\n@@\n-a</private>\n+b\n"},
+	} {
+		for form, record := range patchForms {
+			for _, end := range []string{"*** End Patch", "*** End Patch\n", ""} { // the last is cut off
+				text := inForm(t, record, "*** Begin Patch\n"+c.patch+end)
+				want := inForm(t, record, "*** Begin Patch\n"+c.want+end)
+				got := sameAsValue(t, r, text)
+				if !reflect.DeepEqual(decoded(t, got), decoded(t, want)) {
+					t.Errorf("%s, %s: masked = %s\nwant %s", name, form, got, want)
+				}
+				if again := sameAsValue(t, r, got); again != got {
+					t.Errorf("%s, %s: masked again = %s", name, form, again)
+				}
+			}
+		}
+	}
+}
+
+// Text around a patch is no part of a file, and what looks like a header in it
+// is none.
+func TestTextAroundACodexPatchIsOneText(t *testing.T) {
+	r, _ := New(nil)
+	const (
+		patch = "a <private>s1\n*** Update File: s2\n-s3\n*** Begin Patch\n*** Add File: a\n+b <private>\n*** End Patch\n*** Add File: s4\n+s5</private>\nc"
+		want  = "a [PRIVATE]\n[PRIVATE]\n[PRIVATE]\n*** Begin Patch\n*** Add File: a\n+b [PRIVATE]\n*** End Patch\n[PRIVATE]\n+[PRIVATE]\nc"
+	)
+	got, _ := r.Value(map[string]any{"name": "apply_patch", "input": patch})
+	if input := got.(map[string]any)["input"]; input != want {
+		t.Errorf("got  %q\nwant %q", input, want)
+	}
+}
+
+// The masked patch has the files, hunks and lines of the original, whatever is
+// in it, also when its end is cut off.
+func TestAMaskedCodexPatchParsesAsTheOriginal(t *testing.T) {
+	r, _ := New(nil)
+	rnd := rand.New(rand.NewPCG(1, 2))
+	starts := []string{" ", "+", "-", " ", "+", "-", "", "@@", "@@ ", "@", " *** ", "x", "\\",
+		"*** Update File: ", "*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", " *** Add File: ", " *** Update File: ", "*** End of File", " *** End Patch", "*** End Patch", "*** Environment ID: "}
+	parts := []string{openPrivate, openPrivate, closePrivate, "a", "b", " ", "+"}
+	// shape is what is left of the operations without the texts of the lines.
+	shape := func(patch string) string {
+		ops, err := codex.ParsePatch(patch)
+		var b strings.Builder
+		for _, op := range ops {
+			path := func(p string) string { return strings.Join(place{}.keep(p), privateMark) }
+			fmt.Fprintf(&b, "%s %q %q %d", op.Op, path(op.From), path(op.Path), strings.Count(op.New, "\n"))
+			for _, h := range op.Hunks {
+				fmt.Fprintf(&b, " %d-%d+%d %d", len(h.Before), len(h.Removed), len(h.Added), len(h.After))
+			}
+			b.WriteByte('\n')
+		}
+		return fmt.Sprint(b.String(), err != nil)
+	}
+	whole, masks := 0, 0
+	for range 20_000 {
+		patch := "*** Begin Patch\n*** Update File: a\n"
+		for range rnd.IntN(9) {
+			from := len(starts)
+			if rnd.IntN(3) > 0 {
+				from = 6 // most lines are of a file
+			}
+			patch += starts[rnd.IntN(from)]
+			for range rnd.IntN(3) {
+				patch += parts[rnd.IntN(len(parts))]
+			}
+			patch += []string{"\n", "\n", "\n", "\r\n"}[rnd.IntN(4)]
+		}
+		patch += []string{"*** End Patch", "*** End Patch\n", ""}[rnd.IntN(3)]
+		got, _ := r.Value(map[string]any{"name": "apply_patch", "input": patch})
+		masked := got.(map[string]any)["input"].(string)
+		if strings.Count(masked, "\n") != strings.Count(patch, "\n") {
+			t.Fatalf("%q\nbecame %q: other lines", patch, masked)
+		}
+		if _, err := codex.ParsePatch(patch); err != nil && err.Error() != "patch: no *** End Patch" {
+			continue // read up to the first wrong line, which can be masked
+		}
+		if a, b := shape(patch), shape(masked); a != b {
+			t.Fatalf("%q\nbecame %q\nparsed %s\nnow    %s", patch, masked, a, b)
+		}
+		whole++
+		if masked != patch {
+			masks++
+		}
+	}
+	if whole < 2_000 || masks < 800 {
+		t.Errorf("only %d patches that parse, %d of them masked", whole, masks)
+	}
+}
+
+// The patch of an update is masked as the same lines are in a unified diff.
+func TestCodexPatchIsMaskedAsItsDiffIs(t *testing.T) {
+	r, _ := New(nil)
+	rnd := rand.New(rand.NewPCG(1, 2))
+	parts := []string{openPrivate, closePrivate, "a", "b", " ", "-", "+", "@@"}
+	for range 5_000 {
+		lines := ""
+		for range rnd.IntN(8) {
+			lines += []string{" ", "+", "-"}[rnd.IntN(3)]
+			for range rnd.IntN(4) {
+				lines += parts[rnd.IntN(len(parts))]
+			}
+			lines += "\n"
+		}
+		const head = "*** Begin Patch\n*** Update File: a\n@@\n"
+		got, _ := r.Value(map[string]any{"unified_diff": lines, "name": "apply_patch", "input": head + lines + "*** End Patch"})
+		m := got.(map[string]any)
+		if want := head + m["unified_diff"].(string) + "*** End Patch"; m["input"] != want {
+			t.Fatalf("%q\nbecame %q\nwant   %q", lines, m["input"], want)
+		}
+	}
+}
+
+// Only the input of the tool call is read as a patch, by the name beside it.
+func TestNoOtherTextIsReadAsACodexPatch(t *testing.T) {
+	r, _ := New(nil)
+	const (
+		patch = "*** Begin Patch\n*** Update File: a\n@@\n <private>\n-s1</private>\n+a\n*** End Patch"
+		want  = "*** Begin Patch\n*** Update File: a\n@@\n [PRIVATE]\n+a\n*** End Patch"
+	)
+	for name, form := range map[string]string{
+		"a shell command":         `{"tool_name":"Bash","tool_input":{"command":PATCH}}`,
+		"a heredoc":               `{"tool_name":"shell","tool_input":{"command":["bash","-lc",PATCH]}}`,
+		"a script":                `{"type":"custom_tool_call","name":"exec","input":PATCH}`,
+		"no name":                 `{"input":PATCH,"tool_input":{"command":PATCH}}`,
+		"another field":           `{"name":"apply_patch","output":PATCH,"tool_name":"apply_patch","tool_response":PATCH}`,
+		"another field, input":    `{"tool_name":"apply_patch","tool_input":{"description":PATCH},"command":PATCH}`,
+		"the name of the other":   `{"tool_name":"apply_patch","input":PATCH}`,
+		"the name further out":    `{"name":"apply_patch","a":{"input":PATCH}}`,
+		"the name further in":     `{"name":["apply_patch"],"a":{"name":"apply_patch"},"input":PATCH}`,
+		"a name written over":     `{"name":"apply_patch","input":PATCH,"name":"exec"}`,
+		"a name that is no text":  `{"name":"apply_patch","input":PATCH,"name":{"name":"x"}}`,
+		"a list":                  `{"name":"apply_patch","input":[PATCH],"tool_name":"apply_patch","tool_input":[{"command":PATCH}]}`,
+		"a name of the next item": `[{"name":"apply_patch"},{"input":PATCH}]`,
+	} {
+		quote := func(s string) string { return inForm(t, "PATCH", s) }
+		got := sameAsValue(t, r, strings.ReplaceAll(form, "PATCH", quote(patch)))
+		if want := strings.ReplaceAll(form, "PATCH", quote(want)); !reflect.DeepEqual(decoded(t, got), decoded(t, want)) {
+			t.Errorf("%s: masked = %s\nwant %s", name, got, want)
+		}
 	}
 }
 

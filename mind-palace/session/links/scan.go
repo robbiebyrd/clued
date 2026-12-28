@@ -147,11 +147,11 @@ func (s *Scanner) texts(raw json.RawMessage) *text {
 			for _, name := range names {
 				if s, ok := v[name].(string); ok && (name == "key" || name == "identifier") {
 					b.WriteString(`"` + name + `":"`)
-					b.add(at.Field(name).Text(s))
+					b.add(at.Field(v, name).Text(s))
 					b.WriteString(`"` + "\n")
 					continue
 				}
-				walk(v[name], at.Field(name))
+				walk(v[name], at.Field(v, name))
 			}
 		}
 	}
