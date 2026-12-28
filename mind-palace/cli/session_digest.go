@@ -12,6 +12,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/digest"
+	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 )
 
@@ -113,10 +114,10 @@ runs the engine: "claude" pipes the prompt to
 prints the report and the prompt for another tool and stores nothing. The
 digest is stored as a memory record of kind "digest" (search_memory,
 get_digest, the prime report's MEMORY section), once per finished period:
-a past day is answered from the store unless --force, today is always
-regenerated. A range digest is built from its days' digests, generating
-the missing ones first. --show prints the stored digest and generates
-nothing.`,
+a past day is answered from the store unless --force, which replaces the
+stored digest of the period; today is always regenerated. A range digest
+is built from its days' digests, generating the missing ones first.
+--show prints the stored digest and generates nothing.`,
 		Args: cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -167,6 +168,7 @@ nothing.`,
 			}
 			return nil
 		}
+		svc.Store = memory.Watch(store, a.memoryChanged)
 		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{}, model, force)
 		if err != nil {
 			if errors.Is(err, digest.ErrNoSessions) {
@@ -181,7 +183,7 @@ nothing.`,
 	f := c.Flags()
 	f.StringVar(&engine, "engine", "claude", "claude (run the Claude Code CLI) or none (print the report and the prompt)")
 	f.StringVar(&model, "model", "", "model the engine uses (its default when empty)")
-	f.BoolVar(&force, "force", false, "regenerate a stored digest")
+	f.BoolVar(&force, "force", false, "write the digest again and replace the stored one of the period")
 	f.BoolVar(&show, "show", false, "print the stored digest of the period and generate nothing")
 	f.StringSliceVar(&include, "include", nil, "activity kinds the report shows, comma-separated (default user,response,bash,edit,thinking,task)")
 	f.StringVar(&opts.ProjectPath, "project-path", "", "only sessions whose project path matches this regular expression")

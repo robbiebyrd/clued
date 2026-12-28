@@ -385,7 +385,7 @@ const toolSchemas = `{
     }
   },
   "forget_memory": {
-    "description": "Delete this project's memory records by id or text regex. A dry run listing them unless dry_run is false. Sessions are kept.",
+    "description": "Delete this project's memory records and the account's digests (all projects) by id or text regex. A dry run listing them unless dry_run is false. Sessions are kept.",
     "inputSchema": {
       "properties": {
         "dry_run": {
@@ -1776,6 +1776,29 @@ func TestForgetMemoryDryRunDefault(t *testing.T) {
 		}
 		if res := call(t, cs, "forget_memory", obj{"project": "p"}); !res.IsError {
 			t.Error("forget_memory without ids or pattern must fail")
+		}
+	})
+}
+
+func TestForgetMemoryRemovesADigestBySearchedID(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		st := seeded(t)
+		must(t, st.InsertHookEvent(context.Background(), session.Doc{"hook_event_name": session.MemoryEventName, "account_id": account, "created_at": time.Date(2020, 1, 3, 0, 0, 0, 0, time.UTC),
+			"memory": session.Doc{"kind": "digest", "file": "digest/2020-01-02.md", "text": "A quiet day.", "hash": "h-digest-2020", "scope": "day", "from": "2020-01-02", "to": "2020-01-02", "day": "2020-01-02"}}))
+		cs := connectClient(t, newTools(st, session.Config{}).Server(), nil)
+		hits := okJSON[[]obj](t, call(t, cs, "search_memory", obj{"pattern": "a quiet day"}))
+		if len(hits) != 1 || hits[0]["id"] != "digest/2020-01-02" {
+			t.Fatalf("search = %v", hits)
+		}
+		gone := okJSON[obj](t, call(t, cs, "forget_memory", obj{"ids": []any{hits[0]["id"]}, "project": "p", "dry_run": false}))
+		if len(gone["records"].([]any)) != 1 {
+			t.Errorf("forget = %v", gone)
+		}
+		if hits := okJSON[[]obj](t, call(t, cs, "search_memory", obj{"pattern": "a quiet day"})); len(hits) != 0 {
+			t.Errorf("still found: %v", hits)
+		}
+		if res := call(t, cs, "get_digest", obj{"day": "2020-01-02"}); res.IsError || strings.Contains(text(t, res), "quiet") {
+			t.Errorf("get_digest = %v", res)
 		}
 	})
 }

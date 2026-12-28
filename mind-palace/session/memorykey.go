@@ -45,6 +45,21 @@ func MemoryProjectKey(gitOrigin, projectPath string) string {
 	return ""
 }
 
+// MemoryRecordID is the id a stored memory record is named by, in a search and
+// in a forget: its memory.id, or for a digest, which is stored without one,
+// its file without ".md" (digest/<day>, digest/<from>..<to>). The digests of
+// one period share it. It is "" for a record of claude-remember.
+func MemoryRecordID(mem Doc) string {
+	if id, _ := mem.String("id"); id != "" {
+		return id
+	}
+	if kind, _ := mem.String("kind"); kind != "digest" {
+		return ""
+	}
+	file, _ := mem.String("file")
+	return strings.TrimSuffix(file, ".md")
+}
+
 // splitOrigin separates a git origin into host and path: URLs (ssh://,
 // https://, git://, file://), the scp-like [user@]host:path form and bare
 // paths.

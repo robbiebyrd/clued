@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/digest"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/summary"
 )
@@ -149,7 +150,7 @@ type Note struct {
 func noteOf(ev session.Doc) Note {
 	mem := ev.Map("memory")
 	str := func(k string) string { v, _ := mem.String(k); return v }
-	n := Note{ID: str("id"), Kind: str("kind"), Project: str("project"), Day: str("day"), Text: str("text"), Engine: str("engine"), Model: str("model"), Hash: str("hash")}
+	n := Note{ID: session.MemoryRecordID(mem), Kind: str("kind"), Project: str("project"), Day: str("day"), Text: str("text"), Engine: str("engine"), Model: str("model"), Hash: str("hash")}
 	n.SessionID, _ = ev.String("session_id")
 	n.CostUSD, _ = mem["cost_usd"].(float64)
 	n.Private, _ = mem["private"].(bool)
@@ -240,10 +241,11 @@ func (s *Service) Remember(ctx context.Context, project, kind, text string, priv
 	return noteOf(ev), nil
 }
 
-// Forget deletes the project's native records whose id is one of ids or
-// whose text matches pattern (a case-insensitive regular expression),
-// private ones included; with dryRun it only lists them. One of ids and
-// pattern is required.
+// Forget deletes the project's native records and the account's digests
+// (session/digest; a digest covers every project and names none) whose id is
+// one of ids or whose text matches pattern (a case-insensitive regular
+// expression), private ones included; with dryRun it only lists them. One of
+// ids and pattern is required.
 func (s *Service) Forget(ctx context.Context, project string, ids []string, pattern string, dryRun bool) ([]Note, error) {
 	if len(ids) == 0 && pattern == "" {
 		return nil, errors.New("name ids or a pattern")
@@ -259,6 +261,11 @@ func (s *Service) Forget(ctx context.Context, project string, ids []string, patt
 	if err != nil {
 		return nil, err
 	}
+	digests, err := s.records(ctx, "", true, digest.Kind)
+	if err != nil {
+		return nil, err
+	}
+	events = append(events, digests...)
 	want := map[string]bool{}
 	for _, id := range ids {
 		want[id] = true
