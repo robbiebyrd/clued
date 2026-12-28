@@ -22,9 +22,10 @@ import (
 // the tool, the ids, how the call ended and, of a command, its summary, which has
 // numbers alone.
 //
-// A string of the line can hold JSON or a program and spell the tag with escapes.
-// The span then shows only in what is made of the string, and where it runs is
-// not known: all texts of such an activity are blanked.
+// A tag written with escapes is read where it stands (redact.PrivateTag). One that
+// shows only in what is made of the line, as when a letter of its word is an
+// escape too, is a span of which nobody knows where it runs: all texts of such an
+// activity are blanked.
 //
 // The secrets of the line are masked with r, nil for the built-in rules, before
 // the texts are taken from it: a text is the start, a line or the file's name of
@@ -41,15 +42,13 @@ func HidePrivate(activity, whole session.Doc, r *capture.Redactor) {
 		line, found = masked, found || len(fired) > 0
 	}
 	unknown := false
-	if found || capture.SpellsPrivate(line) {
+	if found {
 		r := agentline.OfDoc(session.Doc{"agent": whole["agent"], "seq": whole["seq"], "line": line})
 		unknown = decodesPrivate(r)
-		if found {
-			readAnew(a, d, r, isClaudeCode(whole))
-		}
+		readAnew(a, d, r, isClaudeCode(whole))
 	}
-	// The words of the user and the agent are decoded by nobody: an escape in
-	// them is text.
+	// The words of the user and the agent are decoded by nobody: a tag in them
+	// stands where the readers of an activity look for it themselves.
 	switch a["kind"] {
 	case ActivityUser, ActivityResponse, ActivityThinking:
 	default:
@@ -91,12 +90,12 @@ func readAnew(a, d session.Doc, r agentline.Record, claudeCode bool) {
 }
 
 // decodesPrivate reports whether the record of a line without private spans has
-// an opening tag all the same: the adapter decoded a string that spells it.
+// an opening tag all the same: the adapter decoded a string, or put two together.
 func decodesPrivate(r agentline.Record) bool {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	return enc.Encode(r) != nil || strings.Contains(b.String(), "<private>")
+	return enc.Encode(r) != nil || capture.SpellsPrivate(b.String())
 }
 
 func spellsPrivate(d session.Doc, fields []string) bool {

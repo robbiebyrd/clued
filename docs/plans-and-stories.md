@@ -270,7 +270,7 @@ holds, the flag changes nothing. No setting turns it on.
 | In the text | Becomes |
 |---|---|
 | A credential that a built-in rule knows: an API key that starts with `sk-`, an AWS access key id, a JWT, a GitHub or Slack token, a PEM private key, the login in an address | `[REDACTED:<rule>]` |
-| A private span, `<private>…</private>` | `[PRIVATE]` |
+| A private span, `<private>…</private>`, also with [tags written as escapes](session-capture.md#private-spans) | `[PRIVATE]` |
 | A match of one of your [`redactPatterns`](session-capture.md#configuration) | `[REDACTED:pattern-<n>]` |
 
 - Masking finds credentials, **not business secrets**. A customer's name or an
@@ -279,7 +279,8 @@ holds, the flag changes nothing. No setting turns it on.
 - Private tags must pair up. A plan or a focus with a span that is never
   closed, a span inside another, or a closing tag alone is not sent: the
   command stops and names the line. That also happens to a plan that only
-  names the opening tag, so write the tag in another way there.
+  names the opening tag, so write the tag in another way there. An escape such
+  as `\u003cprivate\u003e` is a tag too, but it does not close a `<private>`.
 - These rules always apply to a review, whatever `redactAtCapture` says. When
   one of your patterns is invalid, or the config file can not be read, nothing
   is sent.

@@ -379,6 +379,24 @@ func TestNothingUnmaskedReachesAReviewer(t *testing.T) {
 	}
 }
 
+// Tags written with escapes pair up as the others do, and hide what is between
+// them.
+func TestEscapedPrivateTagsOfAPlan(t *testing.T) {
+	in := input
+	in.Content = "Plan.\nSend `{\"a\":\"\\u003cprivate\\u003ethe merger with Initech\\u003c/private\\u003e\"}` to it.\n" +
+		"<private>codename \\u003c/private\\u003e Bluebird</private>\nMore.\n"
+	p, err := BuildPrompt(in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(p.Text, "Initech") || strings.Contains(p.Text, "Bluebird") || !strings.Contains(p.Text, "Send `{\"a\":\"[PRIVATE]\"}` to it.\n[PRIVATE]\nMore.") {
+		t.Errorf("the prompt is %s", p.Text)
+	}
+	if got := p.maskAnswer("It names the merger with Initech."); got != "It names [PRIVATE]." {
+		t.Errorf("an answer is %q", got)
+	}
+}
+
 // Tags that do not pair up do not say what the user meant to hide, so such a
 // text is not sent at all. session/redact alone would send what is before a
 // closing tag without an opening one, and take the rest of a plan that only
@@ -389,6 +407,9 @@ func TestPrivateTagsThatDoNotPairUpStopTheSend(t *testing.T) {
 		{"only named", "", "Plan.\nA `<private>` tag hides text.\nMore.\n", "line 2"},
 		{"nested", "", "Plan.\n<private>the merger <private>with</private> Initech</private>\n", "line 2"},
 		{"closed twice", "", "Plan.\n\n<private>the merger</private> with Initech</private>\n", "line 3"},
+		{"never closed, escaped", "", "Plan.\n\\u003cprivate\\u003ethe merger\nwith Initech\nMore.\n", "line 2"},
+		{"closed twice, escaped", "", "Plan.\n\n<private>the merger</private> with Initech<\\/private>\n", "line 3"},
+		{"closed by an escaped tag alone", "", "Plan.\n<private>the merger\\u003c/private\\u003e with Initech\n", "line 2"},
 		{"open in the focus", "<private>open", "The start.\nA </private> tag, and the end.", "the focus"},
 	} {
 		in := input
