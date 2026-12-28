@@ -90,6 +90,9 @@ type Options struct {
 	// WithoutPrivate leaves out what a private span holds, as the report in a
 	// prompt does.
 	WithoutPrivate bool
+	// clean drops the private spans of a text and masks its secrets. Prompt
+	// sets it; without it the report's texts are not masked.
+	clean func(string) string
 }
 
 // Report is the activity report of a period.
@@ -177,6 +180,9 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		if opts.WithoutPrivate {
 			sr.stripPrivate()
 		}
+		if opts.clean != nil {
+			sr.mask(opts.clean)
+		}
 		rep.Sessions = append(rep.Sessions, sr)
 	}
 	sort.SliceStable(rep.Sessions, func(i, j int) bool { return rep.Sessions[i].Start.Before(rep.Sessions[j].Start) })
@@ -195,6 +201,18 @@ func (s *SessionReport) stripPrivate() {
 	for i := range s.Rows {
 		row := &s.Rows[i]
 		row.Label, row.Detail, row.Returned = redact.StripPrivate(row.Label), redact.StripPrivate(row.Detail), redact.StripPrivate(row.Returned)
+	}
+}
+
+// mask cleans the texts of the session before Markdown cuts them: no rule knows
+// a secret by its start. Markdown puts a row's text on one line, in which a rule
+// can find what it did not across two, so that line is cleaned too.
+func (s *SessionReport) mask(clean func(string) string) {
+	s.Title, s.ProjectPath, s.GitOrigin = clean(s.Title), clean(s.ProjectPath), clean(s.GitOrigin)
+	line := func(text string) string { return clean(strings.Join(strings.Fields(clean(text)), " ")) }
+	for i := range s.Rows {
+		row := &s.Rows[i]
+		row.Label, row.Detail, row.Returned = line(row.Label), line(row.Detail), line(row.Returned)
 	}
 }
 

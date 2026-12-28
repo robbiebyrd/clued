@@ -2418,6 +2418,8 @@ tokens, with a warning past 300,000). A Codex call that starts a sub-agent
 returns only its name, so the last message the sub-agent sent in the period
 stands there instead. The report in the prompt has no `<private>` spans, which
 are removed as for a session's note (section 5), nor has the digest that is stored;
+the built-in redaction rules plus `redactPatterns` mask both, and the stored digests
+in the prompt of a range, whether or not `redactAtCapture` is on;
 `session report` shows the texts as they were captured. The prompt is `templates/daily.md`
 (or `templates/range.md`, which wraps each day's stored digest in
 `<day date="…">`) of `mind-palace/session/digest`, overridden by a file of

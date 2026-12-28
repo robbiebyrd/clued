@@ -104,7 +104,11 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   old one stays in the store and `search_memory` still finds it.
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
-  to the prompt and to the note, whether or not `redactAtCapture` is on.
+  to the prompt and to the stored text of the notes, the roll-ups and the
+  digests, whether or not `redactAtCapture` is on. Older versions did not mask
+  the digests: with `redactAtCapture` off, one that they wrote can hold a key.
+  It is masked when it goes into the prompt of a range. `session report` shows
+  the texts as they were captured.
 - `CLUED_MEMORY=off` in the environment a session starts with keeps that
   session out of memory (the capture records `memory: off` on it).
 - `memory.exclude` (path globs, the `excludePaths` syntax) keeps whole

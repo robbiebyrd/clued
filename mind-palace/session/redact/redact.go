@@ -176,6 +176,16 @@ func New(extra []string) (r *Redactor, errs []error) {
 	return &Redactor{rules: rules}, errs
 }
 
+// OrBuiltin is r, or the redactor of the built-in rules alone when r is nil. What
+// always masks (the notes, the roll-ups and the digests of memory) takes its
+// redactor from here; elsewhere a nil one masks nothing (see AtCapture).
+func OrBuiltin(r *Redactor) *Redactor {
+	if r == nil {
+		r, _ = New(nil)
+	}
+	return r
+}
+
 // AtCapture is the redactor of what cfg captures, nil when it masks nothing,
 // and what is wrong with its patterns.
 func AtCapture(cfg session.Config) (r *Redactor, errs []error) {
