@@ -525,6 +525,7 @@ func parseDoc(k, rel, nameID string, data []byte) (*model.Document, []string) {
 // configured kinds and removes the invalid ones from mem, each as a
 // problem event. A link to a document the repository does not hold is not
 // a reason to skip one: the server may hold it, and the file is reviewed.
+// Neither is a part a design lacks: the plan is incomplete, not malformed.
 func validateDocs(ctx context.Context, snap *docsSnapshot, mem store.Store, event func(DocsEvent)) error {
 	p, err := service.NewPalace(snap.cfg, mem, nil)
 	if err != nil {
@@ -555,7 +556,7 @@ func validateDocs(ctx context.Context, snap *docsSnapshot, mem store.Store, even
 			}
 			var problems []string
 			for _, pr := range vr.Problems {
-				if !strings.HasPrefix(pr, "/links/") {
+				if !strings.HasPrefix(pr, "/links/") && !strings.HasPrefix(pr, service.MissingPartPrefix) {
 					problems = append(problems, pr)
 				}
 			}

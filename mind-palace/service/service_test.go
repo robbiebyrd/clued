@@ -684,7 +684,7 @@ func TestTimestampsNormalisedOnWrite(t *testing.T) {
 	s, _, fs := newService(t)
 	p := create(t, s, "create-dsgn.json")
 	// Write a file by hand with non-canonical timestamps and legacy completed: "".
-	doc := "---\nid: " + p.ID() + "\ntitle: Plan service design\ntype: dsgn\nstatus: pending\npriority: \"1\"\ncreated: 2026-01-01T00:00:00Z\nupdated: \"2026-01-01T02:00:00.5+02:00\"\ncompleted: \"\"\n---\n\n# Plan service design\n"
+	doc := "---\nid: " + p.ID() + "\ntitle: Plan service design\ntype: dsgn\nstatus: pending\npriority: \"1\"\ncreated: 2026-01-01T00:00:00Z\nupdated: \"2026-01-01T02:00:00.5+02:00\"\ncompleted: \"\"\n---\n\n" + p.Content
 	if err := os.WriteFile(fs.AbsPath(kind.Plan, p.Path), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}

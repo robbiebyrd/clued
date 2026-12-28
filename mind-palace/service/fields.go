@@ -59,9 +59,49 @@ func (s *Service) SetType(ctx context.Context, identifier, typ string) (*model.D
 	if !ok {
 		return nil, newErr(KindBadRequest, "unknown %s type %q (known: %s)", s.kind.Name, typ, strings.Join(s.cfg.TypeNames(), ", "))
 	}
-	d.FrontMatter.Type = t
+	if err := s.changeType(d, t); err != nil {
+		return nil, err
+	}
 	d.Path = s.pathFor(d, "")
 	return s.save(ctx, d, "setType", events.ActionUpdated)
+}
+
+// changeType gives d the type t (a type's name), unless its content lacks a
+// part that t requires. The type it already has is not checked again, so a
+// design written before the rule stays editable.
+func (s *Service) changeType(d *model.Document, t string) error {
+	if t == d.FrontMatter.Type {
+		return nil
+	}
+	if missing := s.missingParts(t, d.Content); len(missing) > 0 {
+		problems := make([]string, len(missing))
+		for i, part := range missing {
+			problems[i] = s.missingPartProblem(t, part)
+		}
+		return &Error{Kind: KindValidation, Message: fmt.Sprintf("%s %s cannot become %s: it lacks %s", s.kind.Name, d.ID(), t, strings.Join(missing, ", ")), Problems: problems}
+	}
+	d.FrontMatter.Type = t
+	return nil
+}
+
+// missingParts lists the parts the creation schema requires of type t that
+// content does not hold: the part's heading with text under it.
+func (s *Service) missingParts(t, content string) []string {
+	var missing []string
+	for _, part := range s.validator.RequiredParts(t) {
+		if h, ok := s.kind.PartHeadings[part]; ok && !markdown.HasText(content, h) {
+			missing = append(missing, part)
+		}
+	}
+	return missing
+}
+
+// MissingPartPrefix starts the problems Validate reports for the parts a
+// document lacks. Such a document is incomplete, not malformed.
+const MissingPartPrefix = "/content/design/"
+
+func (s *Service) missingPartProblem(t, part string) string {
+	return fmt.Sprintf("%s%s: a %s %s needs %s: no text under the heading \"## %s\"", MissingPartPrefix, part, t, s.kind.Name, part, s.kind.PartHeadings[part])
 }
 
 // forced marks ctx with store.WithForce when force is set, so a store that
@@ -268,7 +308,9 @@ func (s *Service) PatchFrontMatter(ctx context.Context, identifier string, patch
 			if !ok {
 				return nil, newErr(KindBadRequest, "unknown %s type %v", s.kind.Name, v)
 			}
-			d.FrontMatter.Type = t
+			if err := s.changeType(d, t); err != nil {
+				return nil, err
+			}
 		case "status":
 			str, _ := v.(string)
 			if _, err := s.applyStatus(ctx, d, str, force); err != nil {
