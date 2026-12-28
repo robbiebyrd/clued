@@ -119,13 +119,7 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-func (s *Service) redactor() *redact.Redactor {
-	if s.Redact != nil {
-		return s.Redact
-	}
-	r, _ := redact.New(nil)
-	return r
-}
+func (s *Service) redactor() *redact.Redactor { return redact.OrBuiltin(s.Redact) }
 
 // clean drops private spans and masks secrets.
 func (s *Service) clean(text string) string {

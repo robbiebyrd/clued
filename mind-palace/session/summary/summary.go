@@ -100,14 +100,6 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-func (s *Service) redactor() *redact.Redactor {
-	if s.Redact != nil {
-		return s.Redact
-	}
-	r, _ := redact.New(nil)
-	return r
-}
-
 func (s *Service) minPrompts() int {
 	if s.MinPrompts > 0 {
 		return s.MinPrompts
@@ -286,8 +278,7 @@ func (s *Service) Eligible(ctx context.Context, sessionID string) error {
 
 // clean drops private spans and masks secrets.
 func (s *Service) clean(text string) string {
-	text = redact.StripPrivate(text)
-	text, _ = s.redactor().String(text)
+	text, _ = redact.OrBuiltin(s.Redact).String(redact.StripPrivate(text))
 	return text
 }
 

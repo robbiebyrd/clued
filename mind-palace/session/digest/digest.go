@@ -154,6 +154,8 @@ type Service struct {
 	// Query answers the activity queries the report is built from; its
 	// Store and AccountID are the service's.
 	Query *query.Service
+	// Redact masks the prompt and the digest; nil means the built-in rules.
+	Redact *redact.Redactor
 	// TemplateDir holds prompt templates that override the built-in ones
 	// (daily.md, range.md); empty means the built-in ones only.
 	TemplateDir string
@@ -166,6 +168,12 @@ func (s *Service) now() time.Time {
 		return s.Now()
 	}
 	return time.Now()
+}
+
+// clean drops private spans and masks secrets.
+func (s *Service) clean(text string) string {
+	text, _ = redact.OrBuiltin(s.Redact).String(redact.StripPrivate(text))
+	return text
 }
 
 // Cached returns the stored digest of the period, or nil.
@@ -206,15 +214,15 @@ func digestOf(ev session.Doc) Digest {
 
 // Prompt renders the period's prompt: the daily template over the
 // report, or the range template over the days' digests, without what a private
-// span holds.
+// span holds and with the secrets masked.
 func (s *Service) Prompt(ctx context.Context, p Period, opts Options) (prompt string, rep Report, err error) {
 	if p.IsDay() {
-		opts.WithoutPrivate = true
+		opts.WithoutPrivate, opts.clean = true, s.clean
 		rep, err = Build(ctx, s.Query, p, opts)
 		if err != nil {
 			return "", rep, err
 		}
-		prompt, err = s.render("daily.md", map[string]any{"Day": p.FirstDay(), "Report": rep.Markdown()})
+		prompt, err = s.render("daily.md", map[string]any{"Day": p.FirstDay(), "Report": s.clean(rep.Markdown())})
 		return prompt, rep, err
 	}
 	var days []map[string]string
@@ -225,7 +233,7 @@ func (s *Service) Prompt(ctx context.Context, p Period, opts Options) (prompt st
 			return "", rep, err
 		}
 		if d != nil {
-			days = append(days, map[string]string{"Day": day, "Text": redact.StripPrivate(d.Text)})
+			days = append(days, map[string]string{"Day": day, "Text": s.clean(d.Text)})
 		}
 	}
 	prompt, err = s.render("range.md", map[string]any{"From": p.FirstDay(), "To": p.LastDay(), "Days": days})
@@ -294,7 +302,7 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 	if err != nil {
 		return Digest{}, err
 	}
-	if text = strings.TrimSpace(redact.StripPrivate(text)); text == "" {
+	if text = strings.TrimSpace(s.clean(text)); text == "" {
 		return Digest{}, fmt.Errorf("%s returned an empty digest", engine.Name())
 	}
 	d := Digest{Scope: ScopeDay, From: p.FirstDay(), To: p.LastDay(), Text: text, Engine: engine.Name(), Model: model, CostUSD: cost, ReportTokens: rep.Tokens, CreatedAt: s.now()}

@@ -145,3 +145,35 @@ func TestSessionDigestRunsTheEngineOnceAndShowsTheCache(t *testing.T) {
 		t.Errorf("search-memory: %+v", r)
 	}
 }
+
+// TestSessionDigestMasksWithTheConfiguredPatterns: the digest takes the
+// config's redactPatterns, as the notes do, with capture masking off.
+func TestSessionDigestMasksWithTheConfiguredPatterns(t *testing.T) {
+	st := seedDigestSessions(t)
+	key := "sk-" + "TESTFAKE" + strings.Repeat("0a", 10) // made up
+	if err := st.SetSessionMeta(context.Background(), testAccount, "d1", session.Doc{"title": "Use " + key + " in project-heron"}); err != nil {
+		t.Fatal(err)
+	}
+	sessionEnv(t, st)
+	t.Setenv("CLUED_REDACT_AT_CAPTURE", "")
+	cfg := memoryConfig(t, `{}, "redactAtCapture": false, "redactPatterns": ["project-heron"]`)
+	bin := t.TempDir()
+	prompt := filepath.Join(bin, "prompt")
+	script := "#!/bin/sh\ncat > \"" + prompt + "\"\nprintf '%s\\n' '{\"type\":\"result\",\"result\":\"Used " + key + " in project-heron.\",\"total_cost_usd\":0}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	r := exec(t, t.TempDir(), "session", "--config", cfg, "digest", "--day", "2026-10-13")
+	if r.code != 0 {
+		t.Fatalf("digest: %+v", r)
+	}
+	if seen := string(mustRead(t, prompt)); !strings.Contains(seen, "title: Use [REDACTED:api-key] in [REDACTED:pattern-1]") {
+		t.Errorf("the prompt: %s", seen)
+	}
+	r = exec(t, t.TempDir(), "session", "--config", cfg, "digest", "--day", "2026-10-13", "--show")
+	if r.code != 0 || result(t, r)["text"] != "Used [REDACTED:api-key] in [REDACTED:pattern-1]." {
+		t.Errorf("the stored digest: %+v", r)
+	}
+}

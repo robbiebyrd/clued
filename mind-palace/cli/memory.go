@@ -112,15 +112,22 @@ func (a *App) memoryChanged(deleted bool) {
 	}
 }
 
+// memoryRedactor is what masks the notes, the roll-ups and the digests, whether
+// or not capture masks: the built-in rules and the config's redactPatterns.
+func memoryRedactor(cfg session.Config) *redact.Redactor {
+	r, errs := redact.New(cfg.RedactPatterns)
+	for _, err := range errs {
+		log.Printf("clued: %v", err)
+	}
+	return r
+}
+
 // memoryService builds the memory service over the store with the
 // config's limits; built-in and configured redaction always apply.
 func (a *App) memoryService(store session.Store, engine string) *memory.Service {
 	cfg := a.sessionConfig()
 	account := session.AccountIDFor(cfg)
-	r, errs := redact.New(cfg.RedactPatterns)
-	for _, err := range errs {
-		log.Printf("clued: %v", err)
-	}
+	r := memoryRedactor(cfg)
 	dir := a.memoryDir()
 	sum := &summary.Service{
 		Store: store, AccountID: account, Redact: r, TemplateDir: dir,

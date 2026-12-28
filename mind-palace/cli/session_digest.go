@@ -191,7 +191,7 @@ nothing.`,
 }
 
 // digestService builds the digest service over the store, with the
-// account and the template override directory of the config.
+// account, the redaction and the template override directory of the config.
 func (a *App) digestService(store session.Store) *digest.Service {
 	cfg := a.sessionConfig()
 	account := session.AccountIDFor(cfg)
@@ -199,6 +199,7 @@ func (a *App) digestService(store session.Store) *digest.Service {
 		Store:       store,
 		AccountID:   account,
 		Query:       &query.Service{Store: store, AccountID: account, Prices: cfg.ModelPrices},
+		Redact:      memoryRedactor(cfg),
 		TemplateDir: filepath.Join(cfg.Dir(), "digest"),
 	}
 }
