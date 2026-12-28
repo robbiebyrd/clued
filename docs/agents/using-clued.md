@@ -98,6 +98,7 @@ are CLI subcommands (`mind-palace plan|story set-due-date|add-tag|…`).
 | `clued-context` | Answers a question about the working tree, git state, open pull requests, project config files, toolchain or what clued captured, through the context collector rather than ad-hoc shell commands | you |
 | `clued-remember` | Writes the handoff note for the next session on this project: what was done, what is half-done, what to do next | you or the user |
 | `clued-link` | Asks the user which tickets, pull requests, documents and designs the session is about, and links them to it | you or the user |
+| `clued-brainstorm` | Interviews the user from an idea to a complete design, one question at a time, and saves it as a plan of type `dsgn` (`drft` while it is incomplete); given a draft's id, continues it | you or the user, when an idea has no design yet and no other brainstorming skill leads the task |
 | `plan-storage` | Routes a design (a plan of type `dsgn`) or an implementation plan through the `mind-palace` tools instead of files under `docs/superpowers/` | you, whenever you write or read a plan |
 | `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only), offers the block in `AGENTS.md` or `CLAUDE.md` | the user only |
 | `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, takes the block out of `AGENTS.md` or `CLAUDE.md`, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
@@ -131,6 +132,7 @@ tools behave the same unless this table says otherwise.
 |---|---|
 | `plan-storage` | Works; it uses only the tools |
 | `clued-remember` | Works through `remember` |
+| `clued-brainstorm` | Works through the tools; its fallback commands need `CLAUDE_PLUGIN_ROOT`, as in the next row. Give `session_links` the `session_id` |
 | `clued-prime`, `clued-context` | Work once you set `CLAUDE_PLUGIN_ROOT` in each command to the plugin's folder (`~/.codex/plugins/cache/clued/clued/<version>`); without that use `prime_context` and `render_context` |
 | `clued-setup`, `clued-uninstall` | Written for Claude Code; Codex uses them only when the user asks. The user's guide for Codex is [clued in Codex](../codex.md) |
 
