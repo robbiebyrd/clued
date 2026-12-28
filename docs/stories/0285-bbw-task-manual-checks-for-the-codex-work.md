@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-26T15:44:29.683Z"
+updated: "2026-12-28T15:38:51.664Z"
 tags:
   - codex
   - manual
@@ -23,8 +23,14 @@ links:
     - ["0266-xho", "depends"]
     - ["0283-hqm", "depends"]
     - ["0282-j9o", "depends"]
+    - ["0337-cr8", "depends"]
+    - ["0339-sve", "depends"]
+    - ["0341-yad", "depends"]
+    - ["0342-egj", "depends"]
+    - ["0343-9tu", "depends"]
   plans:
     - ["0033-tlp", "included"]
+    - ["0069-8a8", "included"]
 progress:
   "1":
     status: pending
@@ -81,6 +87,10 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] (clued PR 140) On clued.cloud, two accounts keep their own sessions: with an access token of each of two accounts, `~/clued-backup/check-fix.sh` (on the machine that runs Clued Cloud) ends with `RESULT: OK, the fix works.`; both tokens are revoked afterwards
 - [ ] [MANUAL] (0233-2so) One session in the Codex extension of an editor, with `codexCapture` on: `docs/codex.md` says whether it is recorded
 - [ ] [MANUAL] (0180-sxn) On macOS, a `claude -p` started with only the settings `otlp-settings --on` wrote reaches the daemon over HTTPS with the CA in the login keychain, and fails the handshake without it
+- [ ] [MANUAL] (0337-cr8, 0343-9tu) Plan review by each API reviewer: with a key that you stored yourself with `mind-palace plan review-key set <provider>`, `mind-palace plan review <a design> --reviewer openai`, then `anthropic`, then `gemini`, each returns a valid review, and the `gemini` review shows a cost
+- [ ] [MANUAL] (0337-cr8) Plan review across agents: started from Codex, `claude` and `anthropic` each return a valid review; started from Claude Code, `openai` does
+- [ ] [MANUAL] (0339-sve, 0342-egj) In a live `/clued:clued-brainstorm` session, the review step asks whether `codex` or `claude` may read the repository in a message apart from the send, takes no answer as a no, and passes the `digest` of the dry run in `--expect`
+- [ ] [MANUAL] (0341-yad) A login from the environment with a real key: with an empty `CLAUDE_CONFIG_DIR` and `ANTHROPIC_API_KEY` set, `mind-palace plan reviewers` shows `claude` as `ready` with a notice that names the variable and no value, and one review succeeds
 
 ## Work Log
 
@@ -89,3 +99,5 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 ### 2026-12-26T06:17:24.170Z - 2026-12-26: the masked session is checked: scripts/verify-codex.sh (0233-2so) restores one and continues it with the real Codex. New here: the check of the Codex extension of an editor.
 
 ### 2026-12-26T15:44:29.683Z - 2026-12-26: the macOS check of 0180-sxn moved here.
+
+### 2026-12-28T15:38:51.664Z - 2026-12-28: Robbie asked to move the manual checks of the plan review work (plan 0069-8a8) here and to complete its stories. Added: a review by each API reviewer with a stored key (0337-cr8, 0343-9tu), the runs across agents (0337-cr8), a live session of the brainstorming skill (0339-sve, 0342-egj), and a login from the environment with a real key (0341-yad). A key never passes through an agent: store it in your own terminal with mind-palace plan review-key set.
