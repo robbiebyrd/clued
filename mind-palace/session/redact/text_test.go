@@ -222,6 +222,7 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 		b.WriteByte('"')
 		return b.String()
 	}
+	unquote := func(s string) string { return s[1 : len(s)-1] }
 	space := func() string { return []string{"", "", " ", "\n\t"}[rnd.IntN(4)] }
 	var value func(depth int) string
 	value = func(depth int) string {
@@ -231,6 +232,13 @@ func TestTextIsMaskedAsValueIs(t *testing.T) {
 				items = append(items, `{"text":`+str()+`,"lines":[`+str()+`,"+`+str()[1:]+`,"-`+str()[1:]+`],"id":`+value(depth-1)+`}`)
 			}
 			return []string{"", `{"structuredPatch":`}[len(items)%2] + "[" + strings.Join(items, ",") + "]" + []string{"", "}"}[len(items)%2]
+		}
+		if depth > 0 && rnd.IntN(8) == 0 { // a diff
+			var diff strings.Builder
+			for range rnd.IntN(6) {
+				diff.WriteString([]string{"", " ", "+", "-", "@@ -1,2 +3 @@", "@@ -1 +1 @@ "}[rnd.IntN(6)] + unquote(str()) + []string{"", `\n`}[min(rnd.IntN(6), 1)])
+			}
+			return `{"unified_diff":"` + diff.String() + `"}`
 		}
 		switch n := rnd.IntN(6); {
 		case n < 2 && depth > 0:
@@ -279,6 +287,8 @@ func TestLongTextsAreMaskedInLinearTime(t *testing.T) {
 	for name, text := range map[string]string{
 		"keys that become one":      "{" + many(func(i int) string { return fmt.Sprintf(`"<private>%d":1,`, i) }) + `"":0}`,
 		"objects with such a key":   "[" + many(func(int) string { return `{"<private>":1},` }) + "0]",
+		"a diff in a span":          `{"unified_diff":"+<private>\n` + many(func(int) string { return `+a\n` }) + `"}`,
+		"a diff before a span":      `{"unified_diff":"` + many(func(int) string { return `+a\n` }) + `+<private>"}`,
 		"unclosed spans":            `{"a":"` + many(func(int) string { return `<private>a\n` }) + `"}`,
 		"escapes":                   `{"a":"` + many(func(int) string { return `\\n\"` }) + madeUpToken + `"}`,
 		"spaces after strings":      "[" + many(func(int) string { return `"a"      ,` }) + "0]",

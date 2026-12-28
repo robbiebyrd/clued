@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -91,6 +92,107 @@ func TestPrivateSpanOverSeveralStrings(t *testing.T) {
 				t.Errorf("the rules that fired are %q", fired)
 			}
 		})
+	}
+}
+
+// Codex records an edit as one text, a unified diff. It is masked as the same
+// edit is when it is recorded line by line.
+func TestPrivateSpanInAUnifiedDiff(t *testing.T) {
+	r, _ := New([]string{`corp-[0-9]+`})
+	for name, c := range map[string]struct{ diff, want string }{
+		"a removed closing tag": {
+			"@@ -1,4 +1,5 @@\n <private>\n-s1</private>\n+s2\n+s3</private>\n a\n",
+			"@@ -1,4 +1,5 @@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE]\n a\n",
+		},
+		"an added closing tag": {
+			"@@ -1,3 +1,3 @@\n <private>\n+s1</private>\n-s2\n+a\n s3\n",
+			"@@ -1,3 +1,3 @@\n [PRIVATE]\n+[PRIVATE]\n-[PRIVATE]\n+a\n [PRIVATE]\n",
+		},
+		"a removed opening tag": {
+			"@@ -1,3 +1,2 @@\n-<private>\n+a\n s1\n-</private>\n b\n",
+			"@@ -1,3 +1,2 @@\n-[PRIVATE]\n+a\n [PRIVATE]\n-[PRIVATE]\n b\n",
+		},
+		"the hunks of a file": {
+			"@@ -1 +1,2 @@\n a <private>s1\n+s2\n@@ -9,2 +10,2 @@\n-s3</private>\n+s4</private> corp-1\n b\n",
+			"@@ -1 +1,2 @@\n a [PRIVATE]\n+[PRIVATE]\n@@ -9,2 +10,2 @@\n-[PRIVATE]\n+[PRIVATE] [REDACTED:pattern-1]\n b\n",
+		},
+		"the text of a header is an unchanged line": {
+			"@@ -1 +1 @@ a <private>s1\n-s2\n+s3\n@@ -9 +9 @@ -s4</private><private>\n s5</private>\n@@ -19 +19 @@ b\n+c\n",
+			"@@ -1 +1 @@ a [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n@@ -9 +9 @@ [PRIVATE][PRIVATE]\n [PRIVATE]\n@@ -19 +19 @@ b\n+c\n",
+		},
+		"what only begins as a header": {
+			"@@ -1 +1 @@\n+<private>\n@@ s1 @@\n@@ -1 +1 @@s2\n",
+			"@@ -1 +1 @@\n+[PRIVATE]\n[PRIVATE]\n[PRIVATE]\n",
+		},
+		"lines that look like those of a file": {
+			"@@ -1,2 +1,2 @@\n <private>\n--- s1</private>\n+++ s2\n",
+			"@@ -1,2 +1,2 @@\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n",
+		},
+		"no newline at the end": {
+			"@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+<private>s1\n\\ No newline at end of file\n",
+			"@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+[PRIVATE]\n\\[PRIVATE]\n",
+		},
+		"a diff that is cut off":  {"@@ -1 +1,2 @@\n+<private>\n+s1", "@@ -1 +1,2 @@\n+[PRIVATE]\n+[PRIVATE]"},
+		"a span within a line":    {"@@ -1 +1 @@\n-a <private>s1</private> b\n+c\n", "@@ -1 +1 @@\n-a [PRIVATE] b\n+c\n"},
+		"a closing tag alone":     {"@@ -1 +1 @@\n-a</private>\n+b\n", "@@ -1 +1 @@\n-a</private>\n+b\n"},
+		"a moved file, unchanged": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Nothing runs on into the diff of the other file.
+			text := func(diff string) string {
+				raw, err := json.Marshal(map[string]any{"changes": map[string]any{
+					"/a": map[string]any{"type": "update", "unified_diff": diff, "move_path": "/c"},
+					"/b": map[string]any{"type": "update", "unified_diff": "@@ -1 +1 @@\n-kept\n+kept\n", "move_path": nil},
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			got := sameAsValue(t, r, text(c.diff))
+			if !reflect.DeepEqual(decoded(t, got), decoded(t, text(c.want))) {
+				t.Errorf("masked = %s\nwant     %s", got, text(c.want))
+			}
+			if again := sameAsValue(t, r, got); again != got {
+				t.Errorf("masked again = %s", again)
+			}
+		})
+	}
+}
+
+// The two ways to record an edit are masked alike, whatever its lines are.
+func TestUnifiedDiffIsMaskedAsItsLinesAre(t *testing.T) {
+	r, _ := New(nil)
+	rnd := rand.New(rand.NewPCG(1, 2))
+	parts := []string{openPrivate, closePrivate, "a", "b", " ", "-", "+", "@@"}
+	for range 5_000 {
+		diff, lines := "", []any{}
+		for range rnd.IntN(8) {
+			line := []string{" ", "+", "-", `\`}[rnd.IntN(4)]
+			for range rnd.IntN(4) {
+				line += parts[rnd.IntN(len(parts))]
+			}
+			diff, lines = diff+line+"\n", append(lines, line)
+		}
+		got, _ := r.Value(map[string]any{"unified_diff": diff, "structuredPatch": []any{map[string]any{"lines": lines}}})
+		want := ""
+		for _, line := range got.(map[string]any)["structuredPatch"].([]any)[0].(map[string]any)["lines"].([]any) {
+			want += line.(string) + "\n"
+		}
+		if masked := got.(map[string]any)["unified_diff"]; masked != want {
+			t.Fatalf("%q\nbecame %q\nwant   %q", diff, masked, want)
+		}
+	}
+}
+
+// Only the field that Codex writes a diff to is read as one.
+func TestNoOtherTextIsReadAsADiff(t *testing.T) {
+	r, _ := New(nil)
+	const diff = "@@ -1,2 +1,2 @@\n <private>\n-s1</private>\n+a\n"
+	got, _ := r.Value(map[string]any{"diff": diff, "unified_diff": []any{diff}})
+	const want = "@@ -1,2 +1,2 @@\n [PRIVATE]\n+a\n"
+	if !reflect.DeepEqual(got, any(map[string]any{"diff": want, "unified_diff": []any{want}})) {
+		t.Errorf("got %q", got)
 	}
 }
 

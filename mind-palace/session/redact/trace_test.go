@@ -62,11 +62,12 @@ func TestHiddenIsWhatValueMasks(t *testing.T) {
 			extra = append(extra, patterns[rnd.IntN(len(patterns))])
 		}
 		r, _ := New(extra)
-		// The parts as the strings of a list and as the lines of an edit: a span
-		// runs on from one into the next.
+		// The parts as the strings of a list and as the lines of an edit, also of
+		// one that is a single text: a span runs on from one into the next.
 		half := b.Len() / 2
 		list := []any{b.String()[:half], b.String()[half:]}
-		lists := map[string]any{"a": list, "structuredPatch": []any{map[string]any{"lines": []any{"-" + list[0].(string), "+" + list[1].(string), " x"}}}}
+		lists := map[string]any{"a": list, "structuredPatch": []any{map[string]any{"lines": []any{"-" + list[0].(string), "+" + list[1].(string), " x"}}},
+			"unified_diff": "@@ -1 +1 @@\n-" + list[0].(string) + "\n+" + list[1].(string) + "\n x\n"}
 		want, _ := r.Value(lists)
 		var walk func(v, want any, at Place)
 		walk = func(v, want any, at Place) {

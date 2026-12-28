@@ -1,6 +1,9 @@
 package redact
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // spans is how many private spans are open where the next string of a list
 // begins: in the text from before an edit and in the one from after it, which
@@ -17,7 +20,8 @@ type spans struct{ before, after int }
 // an object: fields have no order, and one can be an id or a type. The strings
 // carried through are the items themselves, the field "text" of the items that
 // are objects (the content blocks of a message or a tool's result), and, in a
-// structuredPatch, the lines of all its hunks.
+// structuredPatch, the lines of all its hunks. A unified_diff is such lines in
+// one string; nothing runs on into it or out of it.
 type place struct {
 	role role
 	open *spans // of the list, nil where nothing is carried
@@ -33,6 +37,7 @@ const (
 	hunk
 	lines // the lines of a hunk
 	line
+	diff // a unified_diff, the lines of all hunks of one file in one string
 )
 
 // items is the place of each item of a list that stands at p.
@@ -51,6 +56,8 @@ func (p place) field(key string) place {
 	switch {
 	case key == "structuredPatch":
 		return place{role: patch}
+	case key == "unified_diff": // of a file that Codex changed
+		return place{role: diff}
 	case p.role == hunk && key == "lines":
 		return place{lines, p.open}
 	case p.role == item && key == "text":
@@ -78,6 +85,8 @@ func (p place) public(s string) bool {
 // and notes what s leaves open.
 func (p place) keep(s string) (kept []string) {
 	switch {
+	case p.role == diff:
+		return keepDiff(s)
 	case p.open == nil:
 		kept, _ = keepPublic(s, 0)
 	case p.role == line:
@@ -110,6 +119,39 @@ func (o *spans) keepLine(s string) (kept []string) {
 	}
 	kept[0] = mark + kept[0]
 	return kept
+}
+
+// hunkHeader is what begins a hunk of a unified diff. A line of the file can
+// follow it, which stands above the hunk; Codex writes none.
+var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(?: |$)`)
+
+// keepDiff is keep for a unified diff: each line is read as one of a patch
+// (keepLine), and the line breaks and the headers of the hunks stay, so that the
+// diff still parses. What looks like the header of a file is read as a removed
+// or an added line: Codex writes none, and "--- a" can be the removed "-- a".
+func keepDiff(s string) (kept []string) {
+	var (
+		open spans
+		part strings.Builder // what follows the last private span
+	)
+	for line := range strings.Lines(s) {
+		line, ended := strings.CutSuffix(line, "\n")
+		header := strings.TrimSuffix(hunkHeader.FindString(line), " ")
+		part.WriteString(header)
+		if line = line[len(header):]; line != "" || header == "" {
+			for i, public := range open.keepLine(line) {
+				if i > 0 {
+					kept = append(kept, part.String())
+					part.Reset()
+				}
+				part.WriteString(public)
+			}
+		}
+		if ended {
+			part.WriteByte('\n')
+		}
+	}
+	return append(kept, part.String())
 }
 
 // Place is where a value stands in a record, for a reader that walks one as
