@@ -254,7 +254,7 @@ func configuredTimeout(cfg session.Config) time.Duration {
 }
 
 // checkReviewers asks all reviewers at once whether they can be used, since
-// one may run its CLI for that. It contacts nobody.
+// one may run its CLI for that. It sends nothing of a plan.
 func checkReviewers(ctx context.Context, all []planreview.Reviewer) []planreview.Availability {
 	out := make([]planreview.Availability, len(all))
 	var wg sync.WaitGroup
@@ -292,7 +292,7 @@ func readyReviewers(ctx context.Context, all []planreview.Reviewer) string {
 func (kc *kindCommands) planReviewersCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reviewers",
-		Short: "List the reviewers of `plan review` and whether each is ready; contacts nobody",
+		Short: "List the reviewers of `plan review` and whether each is ready; sends nothing of a plan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := kc.sessionConfig()

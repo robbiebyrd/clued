@@ -126,7 +126,7 @@ Offer a review of the plan by other AI models, once the design is whole. A `drft
 
 ### Offer
 
-Run `plan reviewers`. It contacts nobody. Offer the reviewers whose `state` is `ready`, each with its `company`, several at once if the user wants, and "no review" as the last choice. Say which ones are `preselected`: the user's saved choice, never a yes.
+Run `plan reviewers`. It sends nothing of the plan. Offer the reviewers whose `state` is `ready`, each with its `company`, several at once if the user wants, and "no review" as the last choice. Say which ones are `preselected`: the user's saved choice, never a yes.
 
 Recommend one from another company than your own model, since a model of the same company shares more of your blind spots:
 

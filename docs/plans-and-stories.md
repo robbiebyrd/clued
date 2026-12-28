@@ -145,7 +145,7 @@ of type `dsgn`, or a draft of one (`drft`).
 [reviewers](#who-receives-what) and at the dry run before you send anything.
 
 ```bash
-mind-palace plan reviewers                             # who is ready; contacts nobody
+mind-palace plan reviewers                             # who is ready; nothing of a plan is sent
 mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
 mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
 mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run

@@ -42,6 +42,9 @@ type fakeAnswer struct {
 type fakeConfig struct {
 	// SignedIn is what the login check says.
 	SignedIn bool
+	// Expired is a login of agy whose token has run out: without the network
+	// agy says that it is not signed in.
+	Expired bool
 	// Status replaces the output of the login check.
 	Status string
 	// StatusCode replaces the exit code of agy's login check, and StatusHang
@@ -200,7 +203,7 @@ func fakeModels(cfg fakeConfig) int {
 		time.Sleep(time.Minute)
 	case cfg.Status != "":
 		fmt.Fprintln(os.Stderr, cfg.Status)
-	case !cfg.SignedIn:
+	case !cfg.SignedIn, cfg.Expired && os.Getenv("HTTPS_PROXY") == noNetwork:
 		fmt.Fprintln(os.Stderr, "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.")
 		return 1
 	case os.Getenv("HTTPS_PROXY") == noNetwork:

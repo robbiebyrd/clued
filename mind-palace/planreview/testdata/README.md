@@ -569,6 +569,14 @@ How it fails when a control is missing:
   says so in 0.4 to 0.5 s; with one it waits 10 s and says `timed out waiting for
   available models`, exit 1. The adapter's `Check` does this and takes 3 s of
   waiting for a login. Before a review it runs `agy models` with the network.
+- **A login whose token ran out looks like no login.** The token lasts an
+  hour. Seen 80 minutes after the last use: with the proxy that is not there,
+  `agy models` said `Please sign in`, exit 1, at once; the log had `loaded
+  unified token … expired=true`. With the network it listed the models, exit
+  0, and wrote a new token; after that the offline call waited again. So
+  after an offline `Please sign in` the adapter's `Check` asks once more with
+  the network. That reaches Google and sends no prompt. With no network at
+  all it can not tell the two apart, and says so.
 - **Where the login is.** It was found only with `SSH_CONNECTION` or
   `SSH_CLIENT` set, in a file in `~/.gemini/antigravity-cli`. Without them the
   log tries the system keyring, and `agy` is not signed in. So a login made

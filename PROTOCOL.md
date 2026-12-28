@@ -4800,7 +4800,8 @@ run with the same `--focus` and `--repository` would send. `bytes` is the size o
 {"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "repository": false, "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
 ```
 
-`plan reviewers` contacts nobody and exits 0:
+`plan reviewers` sends nothing of any plan and exits 0. It contacts nobody,
+but for `antigravity` in one case (below):
 
 ```json
 {"ok": true, "result": {"reviewers": [
@@ -4843,8 +4844,11 @@ file beside a temporary folder can be read, or none in it, Codex is
 deny every file, command, URL and MCP server and set `toolPermission` to
 `strict`; an `agy` that does not know one of these settings ends before the
 plan is sent. `plan reviewers` looks for its login with `agy models` and a proxy
-that is not there, which takes up to 3 s and contacts nobody; `plan review`
-runs `agy models` with the network before it sends the plan, and removes the
+that is not there, which takes up to 3 s and contacts nobody. Only when `agy`
+then says that it is not signed in, which it also says of a login whose token
+ran out after an hour, does it run `agy models` once more with the network:
+that reaches Google and sends nothing of a plan. `plan review` runs `agy
+models` with the network before it sends the plan, and removes the
 conversation that `agy` saved.
 `state` is `ready`,
 `not_installed`, `no_key`, `no_login` or `not_confined`, whose `fix` is a text

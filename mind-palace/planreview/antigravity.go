@@ -94,21 +94,31 @@ func antigravityModels(ctx context.Context, env []string) (cliResult, error) {
 	return runCLI(ctx, antigravityCLI, tmp, env, "", "--log-file", filepath.Join(tmp, "agy.log"), "models")
 }
 
-// Check contacts nobody. agy has no command that tells of a login offline,
-// and where the login is kept differs (testdata/README.md), so `agy models`
-// runs without a network: with no login it says so before it needs one. Any
-// sign that it went looking for the network means that there is a login.
-// Review asks again, with the network, before it sends the plan.
+// Check asks `agy models` without a network first: agy has no command that
+// tells of a login offline, and where the login is kept differs
+// (testdata/README.md). Any sign that it went looking for the network means
+// that there is a login, and then nobody was contacted. "Please sign in" is
+// no proof of the opposite: the token of a login lasts an hour, and without a
+// network agy can not renew it and says the same. Only after that answer
+// does Check ask once more with the network, which reaches Google and sends
+// nothing of a plan. Review asks again before it sends the plan.
 func (antigravityReviewer) Check(ctx context.Context) Availability {
 	if _, err := findCLI(antigravityCLI); err != nil {
 		return Availability{State: StateNotInstalled, Reason: err.Error()}
 	}
+	env := childEnv(os.Environ())
 	wait, cancel := context.WithTimeout(ctx, antigravityCheckWait)
 	defer cancel()
-	res, err := antigravityModels(wait, offline(childEnv(os.Environ())))
+	res, err := antigravityModels(wait, offline(env))
 	switch {
 	case err == nil && res.noLogin():
-		return Availability{State: StateNoLogin, Reason: "Antigravity is not signed in", Fix: antigravityLoginFix}
+		switch err := antigravitySignedIn(ctx, env, ""); {
+		case err == nil:
+			return Availability{State: StateReady, Notice: antigravityNotice}
+		case errors.Is(err, ErrUnauthorized):
+			return Availability{State: StateNoLogin, Reason: "Antigravity is not signed in", Fix: antigravityLoginFix}
+		}
+		return Availability{State: StateNoLogin, Reason: "Antigravity is not signed in, or Google was not reached to renew its login, which lasts an hour"}
 	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil,
 		err == nil && (res.code == 0 || containsAny(string(res.stderr), "timed out waiting for available models")):
 		return Availability{State: StateReady, Notice: antigravityNotice}

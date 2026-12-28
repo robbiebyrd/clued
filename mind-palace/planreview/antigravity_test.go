@@ -131,6 +131,39 @@ func TestAntigravityCheck(t *testing.T) {
 	}
 }
 
+// The token of a login lasts an hour. Without the network agy can not renew
+// it and says "Please sign in", as it does without a login: only then is it
+// asked once more, with the network.
+func TestAntigravityCheckOfALoginThatHasRunOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg   fakeConfig
+		ready bool
+	}{
+		"run out":       {fakeConfig{SignedIn: true, Expired: true}, true},
+		"not signed in": {fakeConfig{}, false},
+	} {
+		dir := fakeCLI(t, NameAntigravity, tc.cfg)
+		a := antigravityReviewer{}.Check(t.Context())
+		if a.Ready() != tc.ready || !tc.ready && (a.State != StateNoLogin || a.Fix != "agy login") {
+			t.Errorf("%s: %+v", name, a)
+		}
+		asked := calls(t, dir)
+		if len(asked) != 2 {
+			t.Fatalf("%s: %d calls", name, len(asked))
+		}
+		for i, c := range asked {
+			if v, _ := c.env("HTTPS_PROXY"); (v == noNetwork) != (i == 0) || !slices.Contains(c.Args, "models") {
+				t.Errorf("%s: call %d, %q, with the proxy %q", name, i, c.Args, v)
+			}
+		}
+	}
+	// A login that is found without the network: nobody else is asked.
+	dir := fakeCLI(t, NameAntigravity, fakeConfig{SignedIn: true})
+	if a := (antigravityReviewer{}).Check(t.Context()); !a.Ready() || len(calls(t, dir)) != 1 {
+		t.Errorf("%+v, %d calls", a, len(calls(t, dir)))
+	}
+}
+
 // With a login the real agy waits for the network that it does not get.
 func TestAntigravityCheckDoesNotWaitForTheNetwork(t *testing.T) {
 	fakeCLI(t, NameAntigravity, fakeConfig{StatusHang: true})
