@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -395,20 +396,53 @@ func TestPlanReviewTimeout(t *testing.T) {
 	e := newReviewEnv(t)
 	near := func(got, want time.Duration) bool { return got <= want && got > want-30*time.Second }
 	for _, tc := range []struct {
-		config string
-		args   []string
-		want   time.Duration
+		config        string
+		args          []string
+		codex, gemini time.Duration
 	}{
-		{`{}`, nil, 5 * time.Minute},
-		{`{"planReview": {"timeoutSeconds": 1200}}`, nil, 20 * time.Minute},
-		{`{"planReview": {"timeoutSeconds": 1200}}`, []string{"--timeout", "40m"}, 40 * time.Minute},
+		{`{}`, nil, 5 * time.Minute, 15 * time.Minute},
+		{`{"planReview": {"timeoutSeconds": 0}}`, nil, 5 * time.Minute, 15 * time.Minute},
+		// The number that was the default is a set value like any other.
+		{`{"planReview": {"timeoutSeconds": 300}}`, nil, 5 * time.Minute, 5 * time.Minute},
+		{`{"planReview": {"timeoutSeconds": 1200}}`, nil, 20 * time.Minute, 20 * time.Minute},
+		{`{"planReview": {"timeoutSeconds": 1200}}`, []string{"--timeout", "40m"}, 40 * time.Minute, 40 * time.Minute},
+		{`{}`, []string{"--timeout", "2m"}, 2 * time.Minute, 2 * time.Minute},
 	} {
 		e.writeConfig(t, tc.config)
-		codex := &fakeReviewer{name: planreview.NameCodex}
-		r := e.run(t, "", []*fakeReviewer{codex}, append([]string{"review", e.plan, "--reviewer", "codex"}, tc.args...)...)
-		if r.code != 0 || len(codex.timeouts) != 1 || !near(codex.timeouts[0], tc.want) {
-			t.Errorf("%s %v: timeouts %v, want %v (%+v)", tc.config, tc.args, codex.timeouts, tc.want, r)
+		codex, gemini := &fakeReviewer{name: planreview.NameCodex}, &fakeReviewer{name: planreview.NameGemini}
+		all := []*fakeReviewer{codex, gemini}
+		r := e.run(t, "", all, append([]string{"review", e.plan, "--reviewer", "codex", "--reviewer", "gemini:some-model"}, tc.args...)...)
+		if r.code != 0 || len(codex.timeouts) != 1 || !near(codex.timeouts[0], tc.codex) {
+			t.Errorf("%s %v: codex has %v, want %v (%+v)", tc.config, tc.args, codex.timeouts, tc.codex, r)
 		}
+		if len(gemini.timeouts) != 1 || !near(gemini.timeouts[0], tc.gemini) {
+			t.Errorf("%s %v: gemini has %v, want %v", tc.config, tc.args, gemini.timeouts, tc.gemini)
+		}
+		if tc.args != nil {
+			continue
+		}
+		// The list shows what applies without --timeout.
+		var shown []any
+		for _, v := range result(t, e.run(t, "", all, "reviewers"))["reviewers"].([]any) {
+			shown = append(shown, v.(map[string]any)["timeout_seconds"])
+		}
+		if want := []any{tc.codex.Seconds(), tc.gemini.Seconds()}; !reflect.DeepEqual(shown, want) {
+			t.Errorf("%s: plan reviewers shows %v, want %v", tc.config, shown, want)
+		}
+	}
+}
+
+func TestPlanReviewCostOfGemini(t *testing.T) {
+	e := newReviewEnv(t)
+	gemini := &fakeReviewer{name: planreview.NameGemini}
+	reviews := reviewsOf(t, e.run(t, "", []*fakeReviewer{gemini}, "review", e.plan, "--reviewer", "gemini:gemini-4-neon", "--reviewer", "gemini:gemini-9-unknown"))
+	// A million tokens each of input, cache reads, cache writes and output.
+	got, _ := reviews[0]["cost_usd"].(float64)
+	if want := 3 + 0.15 + 3.75 + 15; math.Abs(got-want) > 1e-9 {
+		t.Errorf("gemini-4-neon costs %v, want %v", got, want)
+	}
+	if got, shown := reviews[1]["cost_usd"]; shown {
+		t.Errorf("a model without a price costs %v", got)
 	}
 }
 
@@ -475,10 +509,10 @@ func TestPlanReviewers(t *testing.T) {
 	noCalls(t, reviewers...)
 	want := map[string]any{
 		"reviewers": []any{
-			map[string]any{"name": "codex", "company": "Company of codex", "kind": "cli", "state": "not_installed", "reason": "no codex", "fix": "install it", "preselected": false},
-			map[string]any{"name": "openai", "company": "Company of openai", "kind": "api", "state": "ready", "preselected": true, "key_source": "config.json"},
-			map[string]any{"name": "gemini", "company": "Company of gemini", "kind": "api", "state": "ready", "notice": "unpaid tier", "preselected": false, "key_source": "GEMINI_API_KEY"},
-			map[string]any{"name": "anthropic", "company": "Company of anthropic", "kind": "api", "state": "no_key", "preselected": false},
+			map[string]any{"name": "codex", "timeout_seconds": 300.0, "company": "Company of codex", "kind": "cli", "state": "not_installed", "reason": "no codex", "fix": "install it", "preselected": false},
+			map[string]any{"name": "openai", "timeout_seconds": 300.0, "company": "Company of openai", "kind": "api", "state": "ready", "preselected": true, "key_source": "config.json"},
+			map[string]any{"name": "gemini", "timeout_seconds": 900.0, "company": "Company of gemini", "kind": "api", "state": "ready", "notice": "unpaid tier", "preselected": false, "key_source": "GEMINI_API_KEY"},
+			map[string]any{"name": "anthropic", "timeout_seconds": 300.0, "company": "Company of anthropic", "kind": "api", "state": "no_key", "preselected": false},
 		},
 		"unknown_preselected": []any{"nobody"},
 	}

@@ -16,7 +16,8 @@ import (
 	"time"
 )
 
-// DefaultTimeout is how long a reviewer may take when Options does not say.
+// DefaultTimeout is how long a reviewer may take that has no limit of its own
+// (TimeLimit), when Options does not say.
 const DefaultTimeout = 5 * time.Minute
 
 const (
@@ -131,7 +132,7 @@ type Input struct {
 // Options sets how Run works.
 type Options struct {
 	// Timeout is the time each reviewer has, a second try included; zero means
-	// DefaultTimeout.
+	// each reviewer's own (TimeLimit).
 	Timeout time.Duration
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
@@ -213,12 +214,11 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	if opts.Expect != "" && opts.Expect != digest {
 		return Result{}, ErrChanged
 	}
-	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
 	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: digest, Masked: prompt.Masked, Reviews: make([]Review, len(reviewers))}
 	var wg sync.WaitGroup
 	for i, r := range reviewers {
 		wg.Go(func() {
-			res.Reviews[i] = review(ctx, r, reqs[i], timeout)
+			res.Reviews[i] = review(ctx, r, reqs[i], TimeLimit(r.Name(), opts.Timeout))
 		})
 	}
 	wg.Wait()

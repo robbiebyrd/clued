@@ -164,6 +164,32 @@ func TestCostOfOpenAIModels(t *testing.T) {
 	}
 }
 
+// The rows of Google's pricing page: input, output, cached input.
+func TestCostOfGeminiModels(t *testing.T) {
+	for model, row := range map[string][3]float64{
+		"gemini-4-carbon":   {4, 20, 0.20},
+		"gemini-4-neon":     {3, 15, 0.15},
+		"gemini-4-hydrogen": {1.50, 7.50, 0.075},
+		"gemini-helium":     {1.50, 7.50, 0.075},
+	} {
+		p, ok := PriceFor(model, nil)
+		if !ok || p.LongPrompt != nil {
+			t.Errorf("%s: priced %v, %+v", model, ok, p)
+		}
+		for i, total := range []UsageTotal{{InputTokens: 1e6}, {OutputTokens: 1e6}, {CacheReadInputTokens: 1e6}} {
+			if got := total.Cost(p); math.Abs(got-row[i]) > 1e-9 {
+				t.Errorf("%s: %+v costs %v, want %v", model, total, got, row[i])
+			}
+		}
+	}
+	// Models of the page that are not in the table, and a name that only starts alike.
+	for _, model := range []string{"gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-4-live", "gemini-4-neon-next"} {
+		if p, ok := PriceFor(model, nil); ok {
+			t.Errorf("%s is priced as %+v", model, p)
+		}
+	}
+}
+
 // The config's price format: the keys it always had, and the later ones.
 func TestModelPriceJSON(t *testing.T) {
 	var p ModelPrice

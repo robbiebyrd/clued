@@ -21,16 +21,13 @@ type PlanReview struct {
 	Reviewers []string `json:"reviewers"`
 	// Models maps a reviewer to the model it uses instead of its default.
 	Models map[string]string `json:"models"`
-	// TimeoutSeconds is the time limit of each reviewer;
-	// DefaultPlanReviewTimeoutSeconds when unset or not positive.
+	// TimeoutSeconds is the time limit of every reviewer; 0, also for a value
+	// that is not positive, when none is set and each reviewer has its own.
 	TimeoutSeconds int `json:"timeoutSeconds"`
 	// Keys are the stored API keys by provider. Read one with Key, which
 	// knows the provider's own variable too.
 	Keys PlanReviewKeys `json:"keys"`
 }
-
-// DefaultPlanReviewTimeoutSeconds is the time limit of one reviewer.
-const DefaultPlanReviewTimeoutSeconds = 300
 
 // The variables that override the block. Reviewers is comma-separated
 // (codex,gemini), models comma-separated reviewer=model pairs
@@ -130,9 +127,7 @@ func (p PlanReview) resolved() PlanReview {
 	if n, err := strconv.Atoi(os.Getenv(PlanReviewTimeoutEnv)); err == nil && n > 0 {
 		p.TimeoutSeconds = n
 	}
-	if p.TimeoutSeconds <= 0 {
-		p.TimeoutSeconds = DefaultPlanReviewTimeoutSeconds
-	}
+	p.TimeoutSeconds = max(p.TimeoutSeconds, 0)
 	if p.Keys == nil {
 		p.Keys = PlanReviewKeys{}
 	}

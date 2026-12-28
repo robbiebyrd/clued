@@ -20,12 +20,16 @@ func TestOnlyDesignsAreReviewed(t *testing.T) {
 
 func TestKind(t *testing.T) {
 	for name, want := range map[string]string{
-		NameCodex: KindCLI, NameClaude: KindCLI, NameGeminiCLI: KindCLI, NameAntigravity: KindCLI,
-		NameOpenAI: KindAPI, NameGemini: KindAPI, NameAnthropic: KindAPI, "other": "",
+		NameCodex: KindCLI, NameClaude: KindCLI, NameAntigravity: KindCLI,
+		NameOpenAI: KindAPI, NameGemini: KindAPI, NameAnthropic: KindAPI, "gemini-cli": "", "other": "",
 	} {
 		if got := Kind(name); got != want {
 			t.Errorf("Kind(%s) = %q, want %q", name, got, want)
 		}
+	}
+	// A dropped name is as unknown as any other.
+	if _, err := Find(All(Settings{}), "gemini-cli"); err == nil || !strings.Contains(err.Error(), "unknown reviewer") {
+		t.Errorf("gemini-cli: %v", err)
 	}
 	for _, r := range All(Settings{}) {
 		if Kind(r.Name()) == "" {

@@ -18,7 +18,7 @@ const fakeKey = "FAKE-stored-key-0329"
 
 func TestPlanReviewDefaults(t *testing.T) {
 	cleanEnv(t)
-	want := PlanReview{Reviewers: []string{}, Models: map[string]string{}, TimeoutSeconds: 300, Keys: PlanReviewKeys{}}
+	want := PlanReview{Reviewers: []string{}, Models: map[string]string{}, Keys: PlanReviewKeys{}}
 	for name, body := range map[string]string{
 		"no block":     `{}`,
 		"empty block":  `{"planReview":{}}`,
@@ -36,8 +36,25 @@ func TestPlanReviewDefaults(t *testing.T) {
 		t.Errorf("no file: PlanReview = %+v", got)
 	}
 	raw, err := json.Marshal(want)
-	if err != nil || string(raw) != `{"reviewers":[],"models":{},"timeoutSeconds":300,"keys":{}}` {
+	if err != nil || string(raw) != `{"reviewers":[],"models":{},"timeoutSeconds":0,"keys":{}}` {
 		t.Errorf("default block = %s, %v", raw, err)
+	}
+}
+
+// A set limit is told from none, also when it is the number that was once the
+// default.
+func TestPlanReviewTimeoutSetOrNot(t *testing.T) {
+	cleanEnv(t)
+	unset := writeConfig(t, t.TempDir(), "config.json", `{}`)
+	set := writeConfig(t, t.TempDir(), "config.json", `{"planReview":{"timeoutSeconds":300}}`)
+	if got := LoadConfig(set).PlanReview.TimeoutSeconds; got != 300 {
+		t.Errorf("set to 300: %d", got)
+	}
+	for v, want := range map[string]int{"": 0, "0": 0, "-1": 0, "soon": 0, "300": 300} {
+		t.Setenv(PlanReviewTimeoutEnv, v)
+		if got := LoadConfig(unset).PlanReview.TimeoutSeconds; got != want {
+			t.Errorf("the variable %q: %d, want %d", v, got, want)
+		}
 	}
 }
 

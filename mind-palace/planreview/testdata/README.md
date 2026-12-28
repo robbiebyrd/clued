@@ -2,8 +2,7 @@
 
 Tried on 2026-12-27 on Linux x86_64 with **codex-cli 0.179.0** and **Claude
 Code 2.1.358**, and on 2026-12-28 with **Antigravity CLI (`agy`) 1.6.4**, which
-has [a section of its own](#antigravity-cli-164). Gemini CLI (`gemini`) was not
-installed, so nothing here describes it (see the end). The recordings are
+has [a section of its own](#antigravity-cli-164). The recordings are
 redacted: no account, machine path, host, key, session id or request id is
 left, ids are numbered placeholders, `<repo>` and `<scratch>` stand for
 folders, and the plan is cut to a marker. The check
@@ -518,10 +517,3 @@ the good answers is made up.
 | From inside Codex: what is stopped, and what is approved? | The network. The user allows network, or a run outside the sandbox |
 | Antigravity: does `agy -p` finish without a terminal? | Yes, and without `-p` it takes the prompt from stdin |
 | Antigravity: can it be kept from running commands? | Yes, and from reading any file, by `--settings`; not by `--sandbox` or `--mode plan` |
-| Gemini CLI: does `gemini --approval-mode plan` answer without asking? | Not tried here: not installed |
-
-For a machine that has `gemini`, also: version; output, exit code and
-duration for a good answer, no login and an unknown model; where answer, model
-and usage are; whether the schema above is accepted;
-whether the prompt can come from stdin; how to see a login offline; and which
-files outside the repository it reads.

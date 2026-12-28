@@ -453,7 +453,7 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		OTLPCertDir:          filepath.Join(dir, "otlp-tls"),
 		CodeSyncMaxFileBytes: DefaultCodeSyncMaxFileBytes,
 		Memory:               MemoryConfig{Engine: "extract", Model: "haiku", MaxRunsPerDay: 20, MinPrompts: 2, BudgetTokens: 1500},
-		PlanReview:           PlanReview{Reviewers: []string{}, Models: map[string]string{}, TimeoutSeconds: 300, Keys: PlanReviewKeys{}},
+		PlanReview:           PlanReview{Reviewers: []string{}, Models: map[string]string{}, Keys: PlanReviewKeys{}},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("LoadConfig = %+v\nwant        %+v", cfg, want)

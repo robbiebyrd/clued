@@ -586,7 +586,7 @@ func TestFind(t *testing.T) {
 }
 
 func TestAllKeepsTheListingOrder(t *testing.T) {
-	order := []string{NameCodex, NameClaude, NameGeminiCLI, NameAntigravity, NameOpenAI, NameGemini, NameAnthropic}
+	order := []string{NameCodex, NameClaude, NameAntigravity, NameOpenAI, NameGemini, NameAnthropic}
 	last := -1
 	for _, r := range All(Settings{}) {
 		at := slices.Index(order, r.Name())
@@ -594,6 +594,21 @@ func TestAllKeepsTheListingOrder(t *testing.T) {
 			t.Errorf("%s is unknown or out of order", r.Name())
 		}
 		last = at
+	}
+}
+
+func TestTimeLimit(t *testing.T) {
+	for _, r := range All(Settings{}) {
+		want := 5 * time.Minute
+		if r.Name() == NameGemini {
+			want = 15 * time.Minute
+		}
+		if got := TimeLimit(r.Name(), 0); got != want {
+			t.Errorf("%s has %s, want %s", r.Name(), got, want)
+		}
+		if got := TimeLimit(r.Name(), time.Minute); got != time.Minute {
+			t.Errorf("%s has %s where a minute was set", r.Name(), got)
+		}
 	}
 }
 

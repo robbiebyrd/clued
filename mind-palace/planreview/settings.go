@@ -5,13 +5,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Names of the reviewers, in the order they are listed.
 const (
 	NameCodex       = "codex"
 	NameClaude      = "claude"
-	NameGeminiCLI   = "gemini-cli"
 	NameAntigravity = "antigravity"
 	NameOpenAI      = "openai"
 	NameGemini      = "gemini"
@@ -27,12 +27,24 @@ const (
 // Kind is the kind of the reviewer with this name, "" for an unknown name.
 func Kind(name string) string {
 	switch name {
-	case NameCodex, NameClaude, NameGeminiCLI, NameAntigravity:
+	case NameCodex, NameClaude, NameAntigravity:
 		return KindCLI
 	case NameOpenAI, NameGemini, NameAnthropic:
 		return KindAPI
 	}
 	return ""
+}
+
+// TimeLimit is how long the reviewer with this name may take: the set limit,
+// else the reviewer's own.
+func TimeLimit(name string, set time.Duration) time.Duration {
+	if set > 0 {
+		return set
+	}
+	if name == NameGemini {
+		return geminiTimeout
+	}
+	return DefaultTimeout
 }
 
 // Companies that a reviewer sends the plan to, as shown to the user.

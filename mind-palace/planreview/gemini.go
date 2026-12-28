@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 const (
@@ -23,6 +24,12 @@ const (
 	geminiNotice = "On the unpaid tier of the Gemini API, Google may use what is sent to improve its products, " +
 		"and human reviewers may read it: do not send confidential text there. " +
 		"With a key of a project that has active billing, Google does not use it to improve its products."
+
+	// geminiTimeout leaves a hard prompt the time to be thought through.
+	// Google's guide to long answers advises 15 to 20 minutes for a stream, and
+	// gives a request that is not streamed, as this one, 10 minutes at Google
+	// (aistudio.google.com/docs/long-decode, checked 2026-12-28).
+	geminiTimeout = 15 * time.Minute
 
 	geminiBase   = "https://generativelanguage.googleapis.com"
 	geminiKeyEnv = "GEMINI_API_KEY"

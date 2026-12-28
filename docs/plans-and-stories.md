@@ -173,8 +173,6 @@ is still open.
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
 | `anthropic` | Anthropic | `ANTHROPIC_API_KEY`, or the stored key `anthropic` | Only the text that is sent | `claude-opus-5-6` |
 
-`gemini-cli` is a planned name and is not available yet.
-
 The text is clued's instructions to the reviewer, your `--focus` and the plan
 without its front matter. Masking covers only this text. What `codex` or
 `claude` reads in a file is not masked and can go to its company, so choose
@@ -252,20 +250,23 @@ goes.
 |---|---|---|
 | `planReview.reviewers` | `CLUED_PLAN_REVIEW_REVIEWERS` (`codex,openai`) | The reviewers marked as preselected when a review is offered. The command itself always needs `--reviewer` |
 | `planReview.models` | `CLUED_PLAN_REVIEW_MODELS` (`codex=<model>,claude=<model>`) | The model of a reviewer in place of its default; `--reviewer name:model` wins over it |
-| `planReview.timeoutSeconds` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | The time limit of each reviewer, 300 by default; `--timeout 10m` wins over it |
+| `planReview.timeoutSeconds` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | The time limit of every reviewer; unset, each has its own ([time and cost](#time-and-cost)). `--timeout 10m` wins over it |
 
 ### Time and cost
 
-The reviewers run at the same time, each with its own limit of 5 minutes by
-default, so a review takes as long as its slowest reviewer. `codex` and
+The reviewers run at the same time, each with its own limit: 15 minutes
+for `gemini`, which can think for long on a hard prompt, and 5 minutes for the
+others, unless you set another. `plan reviewers` shows it as `timeout_seconds`. A review
+takes as long as its slowest reviewer. `codex` and
 `claude` spend from your subscription or key, the API reviewers from the key's
 account. An answer that is not in the asked format is asked for once more,
 within the same limit, and that costs tokens too.
 
 The result has the tokens of each review when the reviewer reports them, and
 `cost_usd`, an estimate and not a bill, only when clued's price table knows
-the model. The built-in table has no Gemini model;
-[`modelPrices`](session-capture.md#configuration) adds one.
+the model. Of Google's models the built-in table has `gemini-4-carbon`,
+`gemini-4-neon`, `gemini-4-hydrogen` and `gemini-helium`;
+[`modelPrices`](session-capture.md#configuration) adds others.
 
 ### The result
 

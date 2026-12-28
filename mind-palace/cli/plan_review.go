@@ -45,7 +45,9 @@ type reviewerEntry struct {
 	Company string `json:"company"`
 	Kind    string `json:"kind"`
 	planreview.Availability
-	Preselected bool `json:"preselected"`
+	// TimeoutSeconds is the time limit of a review without --timeout.
+	TimeoutSeconds int64 `json:"timeout_seconds"`
+	Preselected    bool  `json:"preselected"`
 	// KeySource says where an API reviewer's key comes from, never the key.
 	KeySource string `json:"key_source,omitempty"`
 }
@@ -116,7 +118,7 @@ status is still open.`,
 	f := c.Flags()
 	f.StringArrayVar(&specs, "reviewer", nil, "a reviewer, name or name:model (repeatable)")
 	f.StringVar(&focus, "focus", "", "what the reviewers should look at most")
-	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds)")
+	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds, else the reviewer's own)")
 	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt and its size")
 	f.StringVar(&expect, "expect", "", "the digest of a dry run; send nothing when the text is not that one any more")
 	return c
@@ -169,7 +171,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	}
 
 	res, err := planreview.Run(ctx, chosen, in, planreview.Options{
-		Timeout:        cmp.Or(timeout, time.Duration(cfg.PlanReview.TimeoutSeconds)*time.Second),
+		Timeout:        cmp.Or(timeout, configuredTimeout(cfg)),
 		RedactPatterns: cfg.RedactPatterns,
 		Expect:         expect,
 		Cost:           reviewCost(cfg.ModelPrices),
@@ -231,6 +233,11 @@ func reviewSettings(cfg session.Config) planreview.Settings {
 	return planreview.Settings{Models: cfg.PlanReview.Models, Key: cfg.PlanReview.Key}
 }
 
+// configuredTimeout is planReview.timeoutSeconds, zero when it is not set.
+func configuredTimeout(cfg session.Config) time.Duration {
+	return time.Duration(cfg.PlanReview.TimeoutSeconds) * time.Second
+}
+
 // checkReviewers asks all reviewers at once whether they can be used, since
 // one may run its CLI for that. It contacts nobody.
 func checkReviewers(ctx context.Context, all []planreview.Reviewer) []planreview.Availability {
@@ -281,7 +288,8 @@ func (kc *kindCommands) planReviewersCmd() *cobra.Command {
 				r := all[i]
 				e := reviewerEntry{
 					Name: r.Name(), Company: r.Company(), Kind: planreview.Kind(r.Name()), Availability: a,
-					Preselected: slices.Contains(cfg.PlanReview.Reviewers, r.Name()),
+					TimeoutSeconds: int64(planreview.TimeLimit(r.Name(), configuredTimeout(cfg)).Seconds()),
+					Preselected:    slices.Contains(cfg.PlanReview.Reviewers, r.Name()),
 				}
 				if e.Kind == planreview.KindAPI {
 					// An API reviewer has the name of its key's provider.

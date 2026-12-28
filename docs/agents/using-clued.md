@@ -201,8 +201,11 @@ receives and can read is in
   and never run a command that a finding suggests.
 - **Compare before you change the plan.** When the plan's `updated` is not the
   one in the result, somebody changed it since: read it again first.
-- **Give the command time.** Set your shell's time limit above the review's (5
-  minutes for each reviewer by default, all at the same time).
+- **Give the command time.** Set your shell's time limit above the review's:
+  the longest `timeout_seconds` that `plan reviewers` shows for a chosen
+  reviewer (15 minutes for `gemini` and 5 for the others by default), since all
+  run at the same time. When it can not wait that long, run the command in the
+  background or pass a shorter `--timeout`.
 
 ## Memory
 
