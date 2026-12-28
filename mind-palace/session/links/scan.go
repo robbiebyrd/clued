@@ -22,7 +22,9 @@ const (
 // Scanner finds the artifacts that a hook event names. It reads what tells
 // that the session is about one, and not all that passes by: the prompts, the
 // shell commands and MCP and fetch calls that ran, and the answer of a call
-// that created something. Files, search results and pages read are left out.
+// that created something. Files, search results and pages read are left out,
+// and so are the private spans of every text: they are removed before the text
+// is clipped or searched.
 type Scanner struct {
 	// Projects are the ticket projects (ACME of ACME-123) whose keys count.
 	// Without any, every key counts that is not a known other name (UTF-8).
@@ -67,7 +69,7 @@ var (
 func (s *Scanner) tool(t *agenthook.Tool) []Link {
 	switch t.Kind {
 	case agenthook.ToolShell:
-		command := clip(t.Command)
+		command := clip(redact.StripPrivate(t.Command))
 		found := addressesIn(command, SourceCommand)
 		if aboutWork.MatchString(command) {
 			found = append(found, s.tickets(withoutAddresses(command), SourceCommand)...)
@@ -83,8 +85,10 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 		var args map[string]any
 		if json.Unmarshal(t.Input, &args) == nil {
 			for name, v := range args {
-				if key, ok := v.(string); ok && ticketArg.MatchString(name) && ticketKey.MatchString(key) {
-					found = append(found, s.tickets(key, SourceTool)...)
+				if text, ok := v.(string); ok && ticketArg.MatchString(name) {
+					if key := redact.StripPrivate(text); ticketKey.MatchString(key) {
+						found = append(found, s.tickets(key, SourceTool)...)
+					}
 				}
 			}
 		}
@@ -105,11 +109,13 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 }
 
 // texts is a JSON value as text to look for addresses in: the strings of it,
-// decoded, each on a line, and the value itself for its keys.
+// decoded and without their private spans, each on a line, a ticket's key with
+// its name. As in masking, a span ends with its string. A value that is no JSON
+// is one text.
 func texts(raw json.RawMessage) string {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
-		return string(raw)
+		return redact.StripPrivate(string(raw))
 	}
 	var b strings.Builder
 	var walk func(v any)
@@ -119,7 +125,7 @@ func texts(raw json.RawMessage) string {
 		}
 		switch v := v.(type) {
 		case string:
-			b.WriteString(v)
+			b.WriteString(redact.StripPrivate(v))
 			b.WriteByte('\n')
 		case []any:
 			for _, e := range v {
@@ -133,7 +139,7 @@ func texts(raw json.RawMessage) string {
 			slices.Sort(names)
 			for _, name := range names {
 				if s, ok := v[name].(string); ok && (name == "key" || name == "identifier") {
-					b.WriteString(`"` + name + `":"` + s + `"` + "\n")
+					b.WriteString(`"` + name + `":"` + redact.StripPrivate(s) + `"` + "\n")
 					continue
 				}
 				walk(v[name])

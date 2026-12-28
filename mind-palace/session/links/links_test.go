@@ -136,6 +136,65 @@ func TestEvent(t *testing.T) {
 	}
 }
 
+// Nothing inside a private span becomes a link, in any text the scanner reads,
+// and what stands in clear beside the span still does.
+func TestEventLeavesOutPrivateSpans(t *testing.T) {
+	const (
+		hidden = "https://github.com/acme/hidden/pull/7 HID-12"
+		span   = "<private>" + hidden + "</private>"
+		nested = "<private>a <private>b</private> " + hidden + "</private>"
+		open   = "<private>" + hidden
+		seen   = "https://github.com/o/r/pull/1"
+	)
+	long := "<private>" + strings.Repeat("x ", maxScan) + hidden + "</private> "
+	event := func(tool agenthook.Tool) *agenthook.Event {
+		return &agenthook.Event{Kind: agenthook.KindToolPost, Tool: &tool}
+	}
+	shell := func(command string, output any) *agenthook.Event {
+		return event(agenthook.Tool{Kind: agenthook.ToolShell, Command: command, Output: raw(output)})
+	}
+	fetch := func(in json.RawMessage) *agenthook.Event {
+		return event(agenthook.Tool{Kind: agenthook.ToolFetch, Input: in})
+	}
+	mcp := func(name string, in, out json.RawMessage) *agenthook.Event {
+		return event(agenthook.Tool{Kind: agenthook.ToolMCP, MCP: &agenthook.MCPCall{Server: "x", Tool: name}, Input: in, Output: out})
+	}
+	object := func(name, text string) json.RawMessage { return raw(map[string]any{name: text}) }
+	none := raw(map[string]any{})
+	for name, c := range map[string]struct {
+		ev   *agenthook.Event
+		want string
+	}{
+		"a command":                     {shell("git commit -m '"+span+" ACME-1'", ""), "ACME-1/command"},
+		"a command, nested":             {shell("git commit -m '"+nested+" ACME-1'", ""), "ACME-1/command"},
+		"a command, unclosed":           {shell("git commit -m 'ACME-1 "+open+"'", ""), "ACME-1/command"},
+		"a command, long span":          {shell("git commit -m '"+long+"ACME-1'", ""), "ACME-1/command"},
+		"a command, private work":       {shell("<private>git commit</private> ACME-1", ""), ""},
+		"what a command made":           {shell("gh pr create", map[string]any{"stdout": span + " " + seen}), "o/r#1/command"},
+		"what a command made, unclosed": {shell("gh pr create", map[string]any{"stdout": seen + " " + open}), "o/r#1/command"},
+		"what a command made, as text":  {shell("gh pr create", span+" "+seen), "o/r#1/command"},
+		"a fetch":                       {fetch(raw(map[string]any{"prompt": span, "url": seen})), "o/r#1/tool"},
+		"a fetch, nested":               {fetch(object("prompt", nested+" "+seen)), "o/r#1/tool"},
+		"a fetch, long span":            {fetch(object("prompt", long+seen)), "o/r#1/tool"},
+		"a fetch, list":                 {fetch(raw(map[string]any{"urls": []string{span, seen}})), "o/r#1/tool"},
+		"a fetch, unclosed":             {fetch(raw(map[string]any{"a": open, "url": seen})), "o/r#1/tool"},
+		"a fetch, no JSON":              {fetch(json.RawMessage(seen + " " + span)), "o/r#1/tool"},
+		"an MCP input":                  {mcp("addComment", object("body", span+" "+seen), none), "o/r#1/tool"},
+		"an MCP input, key":             {mcp("addComment", object("key", span+" "+seen), none), "o/r#1/tool"},
+		"an MCP ticket":                 {mcp("getIssue", object("issueKey", "<private>HID-12</private>"), none), ""},
+		"an MCP ticket and a span":      {mcp("getIssue", object("issueKey", "ACME-1<private>HID-12</private>"), none), "ACME-1/tool"},
+		"an MCP result":                 {mcp("create_pull_request", none, object("text", span+" "+seen)), "o/r#1/tool"},
+		"an MCP result, unclosed":       {mcp("create_pull_request", none, object("text", seen+" "+open)), "o/r#1/tool"},
+		"an MCP result, key":            {mcp("createIssue", none, object("key", "<private>HID-12</private>")), ""},
+		"an MCP result, key in a text":  {mcp("createIssue", none, object("text", `{"key":"ACME-1"} <private>{"key":"HID-12"}</private>`)), "ACME-1/tool"},
+		"an MCP result, no JSON":        {mcp("createIssue", none, json.RawMessage(`"key":"ACME-1" <private>"key":"HID-12" `+hidden)), "ACME-1/tool"},
+	} {
+		if got := names((&Scanner{}).Event(c.ev)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestScannerFor(t *testing.T) {
 	off := false
 	if ScannerFor(session.Config{CaptureLinks: &off}) != nil || ScannerFor(session.Config{CaptureContent: &off}) != nil {

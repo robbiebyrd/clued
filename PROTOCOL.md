@@ -2154,9 +2154,13 @@ replay of the write-ahead log) the detection reads:
 
 | Event | What is read |
 |---|---|
-| A prompt | Addresses and ticket keys; `<private>…</private>` spans are left out |
+| A prompt | Addresses and ticket keys |
 | A shell command that ran | Addresses in it; ticket keys only in a command about work (`git checkout`, `switch`, `branch`, `commit`, `worktree` and `push`, `gh pr`, `glab mr`, `jira`, `acli`); the addresses that `gh pr\|issue create` and `glab mr\|issue create` print |
 | A fetch or MCP call that ran | Addresses in its input, and a ticket key in an argument named for an issue or ticket; from the output only what a creating tool made |
+
+Every one of these texts is read without its `<private>…</private>` spans,
+also with `redactAtCapture` off. A text is one string of the event, and a span
+that is not closed runs to the end of its string.
 
 Files, search results and the pages read are not looked at. Known are the
 addresses of Jira, Linear, GitHub, GitLab, Bitbucket, Confluence, Google
