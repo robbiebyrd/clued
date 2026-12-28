@@ -143,9 +143,11 @@ const (
 
 // privateProblem says what is wrong with the private tags of text: a span
 // opened inside another, one that is never closed, or a closing tag alone.
-// session/redact masks a span to its first closing tag, and one without a
-// closing tag to the end of its line, so the rest of such a span would be
-// sent. The answer quotes no text, only lines.
+// session/redact would mask such a text to the closing tag that pairs with the
+// first opening one, or to its end, but the user may have meant to hide more,
+// such as what is before a closing tag alone, or less, where the text only
+// names a tag, and the reviewers would judge a plan that lacks its rest. The
+// answer quotes no text, only lines.
 func privateProblem(text string) string {
 	line, opened := 1, 0 // opened is the line of the open span, 0 without one
 	for i := 0; i < len(text); {
@@ -173,33 +175,6 @@ func privateProblem(text string) string {
 		return fmt.Sprintf("the span that line %d opens is never closed", opened)
 	}
 	return ""
-}
-
-// privateTexts returns what the private spans of s hold, read as
-// session/redact masks them: up to the closing tag, and to the end of the
-// line once no closing tag follows.
-func privateTexts(s string) []string {
-	var texts []string
-	closed := true // a closing tag may follow
-	for {
-		_, rest, found := strings.Cut(s, openPrivate)
-		if !found {
-			return texts
-		}
-		if closed {
-			if span, after, ok := strings.Cut(rest, closePrivate); ok {
-				texts, s = append(texts, span), after
-				continue
-			}
-			closed = false
-		}
-		line, after, more := strings.Cut(rest, "\n")
-		texts = append(texts, line)
-		if !more {
-			return texts
-		}
-		s = after
-	}
 }
 
 // betweenWords matches what strings.Fields takes for white space, which is
@@ -232,7 +207,7 @@ func privateMatchers(redactor *redact.Redactor, texts ...string) []*regexp.Regex
 		}
 	}
 	for _, text := range texts {
-		for _, span := range privateTexts(text) {
+		for _, span := range redact.PrivateTexts(text) {
 			both(span)
 			for line := range strings.Lines(span) {
 				both(line)

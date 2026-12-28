@@ -195,32 +195,9 @@ func apply(rules []Rule, s string) (string, []string) {
 	return s, fired
 }
 
-// maskPrivate replaces each <private>…</private> span of s with [PRIVATE]; an
-// unclosed one runs to the end of its line. It reads s once: a regular
-// expression looks for the closing tag up to the end of the text again at
-// every unclosed one.
-func maskPrivate(s string) string {
-	var b strings.Builder
-	closed := true // a closing tag may follow
-	for {
-		before, rest, found := strings.Cut(s, openPrivate)
-		b.WriteString(before)
-		if !found {
-			return b.String()
-		}
-		b.WriteString("[PRIVATE]")
-		if closed {
-			if _, s, closed = strings.Cut(rest, closePrivate); closed {
-				continue
-			}
-		}
-		line := strings.IndexByte(rest, '\n')
-		if line < 0 {
-			return b.String()
-		}
-		s = rest[line:]
-	}
-}
+// maskPrivate replaces each private span of s with [PRIVATE], one mark for a
+// span and those inside it.
+func maskPrivate(s string) string { return replacePrivate(s, "[PRIVATE]") }
 
 // Value masks every string in a JSON-shaped value (maps, slices, strings)
 // and returns a copy with the masked strings, and the sorted names of the
@@ -329,39 +306,71 @@ const (
 	closePrivate = "</private>"
 )
 
-// StripPrivate removes every <private>…</private> span from text, tags
-// included. Spans nest: the text stays private until every opened span is
-// closed, and an unclosed span drops the rest of the text. Memory runs it
-// before anything reaches an engine or the store.
+// cutPrivate cuts s around its first private span, which runs from the first
+// opening tag to the closing tag that pairs with it, or to the end of s when
+// none does: spans nest. A closing tag that no opening tag precedes is text.
+// It reads s once, up to the end of the span: a search for the next tag of one
+// kind would read the rest of s again at every tag of the other kind.
+func cutPrivate(s string) (before, span, after string, found bool) {
+	before, rest, found := strings.Cut(s, openPrivate)
+	if !found {
+		return s, "", "", false
+	}
+	for i, depth := 0, 1; ; {
+		next := strings.IndexByte(rest[i:], '<')
+		if next < 0 {
+			return before, rest, "", true
+		}
+		i += next
+		switch {
+		case strings.HasPrefix(rest[i:], openPrivate):
+			depth++
+			i += len(openPrivate)
+		case strings.HasPrefix(rest[i:], closePrivate):
+			depth--
+			if depth == 0 {
+				return before, rest[:i], rest[i+len(closePrivate):], true
+			}
+			i += len(closePrivate)
+		default:
+			i++
+		}
+	}
+}
+
+// replacePrivate puts mark in the place of each private span of s.
+func replacePrivate(s, mark string) string {
+	var b strings.Builder
+	for {
+		before, _, after, found := cutPrivate(s)
+		b.WriteString(before)
+		if !found {
+			return b.String()
+		}
+		b.WriteString(mark)
+		s = after
+	}
+}
+
+// StripPrivate removes every private span from text, tags included, where
+// String puts a mark. Memory runs it before anything reaches an engine or the
+// store.
 func StripPrivate(text string) string {
 	if !strings.Contains(text, openPrivate) {
 		return text
 	}
-	var b strings.Builder
-	depth := 0
-	for len(text) > 0 {
-		open := strings.Index(text, openPrivate)
-		if depth == 0 {
-			if open < 0 {
-				b.WriteString(text)
-				break
-			}
-			b.WriteString(text[:open])
-			text = text[open+len(openPrivate):]
-			depth = 1
-			continue
+	return replacePrivate(text, "")
+}
+
+// PrivateTexts returns what each private span of text holds, without its own
+// tags but with those of the spans inside it.
+func PrivateTexts(text string) []string {
+	var texts []string
+	for {
+		_, span, after, found := cutPrivate(text)
+		if !found {
+			return texts
 		}
-		end := strings.Index(text, closePrivate)
-		if end < 0 {
-			break // unclosed: the rest is private
-		}
-		if open >= 0 && open < end {
-			depth++
-			text = text[open+len(openPrivate):]
-			continue
-		}
-		depth--
-		text = text[end+len(closePrivate):]
+		texts, text = append(texts, span), after
 	}
-	return b.String()
 }

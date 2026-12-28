@@ -134,6 +134,49 @@ func TestNoStoredDocumentHoldsASeededSecret(t *testing.T) {
 	}
 }
 
+// What is between an opening tag and the closing tag that pairs with it, or the
+// end of the text, reaches no part of the store.
+func TestNestedAndUnclosedPrivateSpansAreNotStored(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	store, err := redact.FromConfig(memsession.New(), session.Config{RedactAtCapture: &on})
+	must(t, err)
+	const (
+		sid  = "s1"
+		text = "open <private>hidden1 <private>hidden2</private> hidden3\nhidden4</private> between <private>hidden5\nhidden6"
+		want = "open [PRIVATE] between [PRIVATE]"
+	)
+	line := map[string]any{"type": "user", "cwd": "/repo", "message": map[string]any{"role": "user", "content": text}}
+	original, err := json.Marshal(line)
+	must(t, err)
+	must(t, store.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: account, Cwd: "/repo"}))
+	must(t, store.SetSessionMeta(ctx, account, sid, session.Doc{"title": text}))
+	must(t, store.InsertHookEvent(ctx, session.Doc{"session_id": sid, "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": text}}))
+	must(t, store.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, AccountID: account, Seq: 1, Line: line, Original: string(original)}}))
+	must(t, store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, AccountID: account, SubagentID: "a", Seq: 1, Line: line}))
+	must(t, store.UpsertBlob(ctx, session.Blob{SessionID: sid, AccountID: account, BlobType: "tool-result", Name: "t.txt", Content: text, Encoding: "utf8"}))
+
+	full, err := store.FullSession(ctx, account, sid)
+	must(t, err)
+	lines, err := store.TranscriptLines(ctx, session.LineQuery{AccountID: account, SessionID: sid})
+	must(t, err)
+	subs, err := store.SubagentLines(ctx, account, sid, "a")
+	must(t, err)
+	blobs, err := store.Blobs(ctx, account, sid)
+	must(t, err)
+	events, _ := full["hook_events"].([]session.Doc)
+	for name, stored := range map[string]any{"session": full, "transcript line": lines, "subagent line": subs, "blob": blobs, "hook event": events} {
+		raw, err := json.Marshal(session.JSONTimes(stored))
+		must(t, err)
+		if strings.Contains(string(raw), "hidden") {
+			t.Errorf("%s: private text is stored: %s", name, raw)
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s: no %q in %s", name, want, raw)
+		}
+	}
+}
+
 func TestWithoutRedactAtCaptureTheStoreHoldsTheOriginals(t *testing.T) {
 	store, err := redact.FromConfig(memsession.New(), session.Config{})
 	must(t, err)

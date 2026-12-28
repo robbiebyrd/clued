@@ -226,7 +226,7 @@ func secretIsInNeitherCopy(t *testing.T, s session.Store) {
 			`{ "n":1.0, "payload":{ "arguments":"{\"cmd\":\"a\\nMASK\\u000aMASK %0AMASK\"}" } }`},
 		"in keys": {`{ "payload":{ "SECRETb":{"SECRET":"SECRET"}, "a\\nSECRET":1, "SECRETa":2, "MASK":3 } }`,
 			`{ "payload":{ "MASK (3)":{"MASK":"MASK"}, "a\\nMASK":1, "MASK (2)":2, "MASK":3 } }`},
-		"in private spans":        {`{ "a":"<private>SECRET</private> b <private>SECRET\nc", "<private>1":1, "<private>2":2 }`, `{ "a":"[PRIVATE] b [PRIVATE]\nc", "[PRIVATE]":1, "[PRIVATE] (2)":2 }`},
+		"in private spans":        {`{ "a":"<private>SECRET</private> b <private>SECRET\nc", "<private>1":1, "<private>2":2 }`, `{ "a":"[PRIVATE] b [PRIVATE]", "[PRIVATE]":1, "[PRIVATE] (2)":2 }`},
 		"in a value written over": {`{ "a":"SECRET", "b":{"SECRET":1}, "a":"kept", "b":2 }`, `{ "a":"MASK", "b":{"MASK":1}, "a":"kept", "b":2 }`},
 		"beside half a character": {`{ "a":"\ud800", "b":"\udc00 SECRET" }`, "{ \"a\":\"\\ud800\", \"b\":\"\ufffd MASK\" }"},
 		"beside damaged UTF-8":    {"{ \"a\":\"\xff SECRET\" }", ""},
