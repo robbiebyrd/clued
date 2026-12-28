@@ -93,9 +93,10 @@ of your redactPatterns are taken out. The rest leaves this machine for each
 reviewer's company.
 
 Do a dry run first: --dry-run with the same flags contacts nobody and prints
-the exact text, who would get it, and a digest of both. A run sends nothing
-without that digest in --expect, nor when the text, a reviewer, its model,
---repository or --unconfined is not what the dry run showed.
+the exact text, who would get it, the folder that --repository opens, and a
+digest of all that. A run sends nothing without that digest in --expect, nor
+when the plan, the text, a reviewer, its model, the cloud or gateway that gets
+the text, that folder or --unconfined is not what the dry run showed.
 
 A reviewer of kind cli gets that text alone and starts in an empty folder. With
 --repository it starts in the repository, for this run, and can read every file
@@ -187,7 +188,7 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	}
 
 	if dry {
-		preview, err := planreview.DryRun(chosen, in, opts)
+		preview, err := planreview.DryRun(ctx, chosen, in, opts)
 		if err != nil {
 			return kc.badRequest(err.Error())
 		}

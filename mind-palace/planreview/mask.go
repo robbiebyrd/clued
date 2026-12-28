@@ -37,6 +37,8 @@ type Prompt struct {
 	// spans held; Run masks the answers with both.
 	redactor *redact.Redactor
 	private  []*regexp.Regexp
+	// folders are what hideFolders takes out of an answer; Run sets them.
+	folders []string
 }
 
 // What the prompt says of the repository. Every reviewer of a run gets the same

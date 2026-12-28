@@ -471,13 +471,19 @@ federation (both CLIs), the keys of Claude Platform on AWS and on Google Cloud,
 and other sources of the AWS credential chain. Codex takes Bedrock and other
 providers from `config.toml`, which `--ignore-user-config` leaves unread.
 
-Not handled: `ANTHROPIC_BASE_URL` and the base URL variables of the clouds
-stay, so a gateway gets the text as it does from the user's own Claude Code,
-and the notice does not say so. A user whose cloud or `apiKeyHelper` is only
+`ANTHROPIC_BASE_URL` stays for `claude`, and `OPENAI_BASE_URL`, whose name is
+in the program of the pinned version, for `codex`, so a gateway gets the text
+as it does from the user's own CLI. The notice does not say so; the dry run
+shows the host as `gateway`, and its digest binds the whole address. Either is
+removed when its value holds a login. That Codex really follows
+`OPENAI_BASE_URL` was not tried.
+
+Not handled: the base URL variables of the clouds stay, and are neither shown
+nor bound. A user whose cloud or `apiKeyHelper` is only
 in the settings of Claude Code has no login for a review. A provider that the
 adapter does not know is named in the notice as `apiProvider` has it. The
-company of the `claude` reviewer stays `Anthropic` in the result also when a
-cloud gets the text; only the notice names the cloud.
+company of the `claude` reviewer stays `Anthropic` also when a cloud gets the
+text; the notice names the cloud, and so does `provider` in a dry run.
 
 Not observed: a review through any cloud or gateway, `ANTHROPIC_PROFILE` with
 a profile on disk, a managed settings file (which `--restricted` may still

@@ -240,6 +240,11 @@ func (codexReviewer) Check(ctx context.Context) Availability {
 	return Availability{State: StateReady, Notice: notice}
 }
 
+// destination is OpenAI, by way of the gateway that the environment names.
+func (codexReviewer) destination(context.Context) destination {
+	return destination{baseURL: childVariable("OPENAI_BASE_URL")}
+}
+
 func (r codexReviewer) Review(ctx context.Context, req Request) (Answer, error) {
 	model := r.settings.model(NameCodex, req.Model, codexDefaultModel)
 	failed := Answer{Model: model}

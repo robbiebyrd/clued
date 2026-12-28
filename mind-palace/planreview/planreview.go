@@ -127,6 +127,10 @@ type Request struct {
 	// Model is the model to ask. Run always sets it, to Reviewer.Model, which
 	// is what the digest binds; empty means the same one.
 	Model string
+	// Provider is who gets the text in place of the reviewer's company, as the
+	// user confirmed it; empty for the company itself. A reviewer that finds
+	// another one when it starts sends nothing.
+	Provider string
 	// Schema is the JSON Schema of the answer.
 	Schema []byte
 }
@@ -158,8 +162,8 @@ type Options struct {
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
 	// Expect is the digest of the DryRun that the user agreed to. When the
-	// text, a reviewer, its model, the access to the repository or Unconfined
-	// is another one, Run contacts nobody and returns ErrChanged; without a
+	// plan, the text, a reviewer, its model, who gets the text, the folder of
+	// the repository or Unconfined is another one, Run contacts nobody and returns ErrChanged; without a
 	// digest it does the same and returns ErrNoDryRun.
 	Expect string
 	// Cost returns what the tokens of a review cost in US dollars, and false
@@ -230,13 +234,15 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	if len(reviewers) == 0 {
 		return Result{}, errors.New("no reviewer was chosen")
 	}
-	bound, reqs, err := prepare(reviewers, in, opts)
-	switch {
-	case err != nil:
+	prompt, err := BuildPrompt(in, opts.RedactPatterns)
+	if err != nil {
 		return Result{}, err
-	case opts.Expect == "":
+	}
+	if opts.Expect == "" {
 		return Result{}, ErrNoDryRun
-	case opts.Expect != bound.Digest:
+	}
+	bound, reqs := bind(ctx, prompt, reviewers, in, opts)
+	if opts.Expect != bound.Digest {
 		return Result{}, ErrChanged
 	}
 	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: bound.Digest, Masked: bound.Masked, Repository: bound.Repository, Unconfined: bound.Unconfined, Reviews: make([]Review, len(reviewers))}
@@ -262,14 +268,15 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 
 // mask masks what the reviewer wrote, as the prompt was masked. A reviewer
 // that reads files can quote a secret or a private span, and its answer is
-// printed and may be saved in the plan.
+// printed and may be saved in the plan. The folder of the repository is taken
+// out too.
 func (r *Review) mask(p Prompt) {
-	text := func(s *string) { *s = p.maskAnswer(*s) }
+	text := func(s *string) { *s = p.hideFolders(p.maskAnswer(*s)) }
 	for _, s := range []*string{&r.Reason, &r.Summary} {
 		text(s)
 	}
 	if r.Answer != "" {
-		r.Answer = p.maskAnswerText(r.Answer)
+		r.Answer = p.hideFolders(p.maskAnswerText(r.Answer))
 	}
 	for i := range r.Findings {
 		f := &r.Findings[i]

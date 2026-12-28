@@ -11,7 +11,7 @@ import (
 // confirmed is opts with the digest of a dry run, as the user confirms it.
 func confirmed(t *testing.T, reviewers []Reviewer, in Input, opts Options) Options {
 	t.Helper()
-	preview, err := DryRun(reviewers, in, opts)
+	preview, err := DryRun(t.Context(), reviewers, in, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +100,11 @@ func TestDigestIsStable(t *testing.T) {
 	if !IsDigest(same) {
 		t.Errorf("%q has not the form of a digest", same)
 	}
-	// What neither the text nor a flag says does not count.
-	elsewhere := input
-	elsewhere.Dir, elsewhere.Updated = "/other", "2027-01-01T00:00:00Z"
-	if digest(input) != same || digest(elsewhere) != same {
-		t.Error("the same text, the folder or the time changed the digest")
+	// The time of the last change does not count: the text does.
+	later := input
+	later.Updated = "2027-01-01T00:00:00Z"
+	if digest(input) != same || digest(later) != same {
+		t.Error("the same plan and text, or the time, changed the digest")
 	}
 }
 
@@ -126,28 +126,28 @@ func TestDigestPartsAreUnambiguous(t *testing.T) {
 // A dry run and a send can be of two versions of clued, so the form of the
 // digest does not change without another digestVersion.
 func TestDigestInput(t *testing.T) {
-	a, b := &fake{name: "a"}, &fake{name: "b"}
-	got := digestInput([]Reviewer{b, a, b}, []Request{
+	b := Recipient{Reviewer: "b", Company: "Fake"}
+	got := digestInput("0001-abc", []Recipient{b, {Reviewer: "a", Company: "Fake"}, b}, []destination{{}, {"Cloud", "http://g/"}, {}}, []Request{
 		{Prompt: "text", Model: "m"},
-		{Prompt: "text", Model: "m", Dir: "/repo", Unconfined: true},
+		{Prompt: "text", Model: "m", Dir: "/repo", Unconfined: true, Provider: "Cloud"},
 		{Prompt: "text", Model: "m"},
 	})
-	if want := "20:clued plan review v2" + "30:1:a4:Fake1:m4:true4:true4:text" + "32:1:b4:Fake1:m5:false5:false4:text"; got != want {
+	if want := "20:clued plan review v3" + "8:0001-abc" + "49:1:a4:Fake5:Cloud9:http://g/1:m5:/repo4:true4:text" + "31:1:b4:Fake0:0:1:m0:5:false4:text"; got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
 
 func TestDryRunNamesTheRecipients(t *testing.T) {
 	a, b := &fake{name: "a", model: "m-1", review: good}, &fake{name: "b", model: "m-2", review: good}
-	p, err := DryRun([]Reviewer{b, withModel{a, "m-3"}, a, b}, input, Options{Unconfined: true})
+	p, err := DryRun(t.Context(), []Reviewer{b, withModel{a, "m-3"}, a, b}, input, Options{Unconfined: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Recipient{{"a", "Fake", "m-1"}, {"a", "Fake", "m-3"}, {"b", "Fake", "m-2"}}
+	want := []Recipient{{Reviewer: "a", Company: "Fake", Model: "m-1"}, {Reviewer: "a", Company: "Fake", Model: "m-3"}, {Reviewer: "b", Company: "Fake", Model: "m-2"}}
 	if !slices.Equal(p.Recipients, want) || !p.Repository || !p.Unconfined || !IsDigest(p.Digest) {
 		t.Errorf("got %+v, want the recipients %+v", p, want)
 	}
-	p, err = DryRun(nil, input, Options{})
+	p, err = DryRun(t.Context(), nil, input, Options{})
 	if err != nil || p.Digest != "" || p.Recipients == nil || len(p.Recipients) != 0 || !strings.Contains(p.Text, "Do it.") {
 		t.Errorf("without a reviewer: %v, %+v", err, p)
 	}
