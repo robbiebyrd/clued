@@ -24,6 +24,11 @@ var (
 func cutForms(t *testing.T) map[string]recorded {
 	const claude, codex = session.AgentClaudeCode, session.AgentCodex
 	across := func(secret string) string { return "shown " + strings.Repeat("x", 280) + " " + secret + " end" }
+	// Of a command a prompt has less than the activity, so the text begins early
+	// and goes on past both cuts.
+	long := func(before, after string) any {
+		return map[string]any{"cmd": "shown " + strings.Repeat("x", 60) + " " + before + strings.Repeat("MADEUP ", 50) + after + " end"}
+	}
 	key := "cat > key.pem <<'EOF'\n" + madeUpPEM + "\nEOF\necho shown"
 	message := func(role, text string) string {
 		return jsonText(t, map[string]any{"type": role, "message": map[string]any{"role": role, "content": text}})
@@ -43,6 +48,8 @@ func cutForms(t *testing.T) map[string]recorded {
 		"a name in a reply":               {claude, []string{message("assistant", across(madeUpName))}, "shown"},
 		"a name of two lines":             {claude, []string{task, claudeResult(t, "MADEUP first\nof ours", "Error", true)}, "shown"},
 		"a name in a path":                {claude, []string{claudeCall(t, "Read", map[string]any{"file_path": "/r/clients/MADEUP.txt"})}, "Read"},
+		"a name in quotes, Codex":         {codex, []string{codexFunction(t, "exec_command", long(`password = "`, `of ours"`))}, "shown"},
+		"a name over two lines, Codex":    {codex, []string{codexFunction(t, "exec_command", long("token:\n  ", "of ours"))}, "shown"},
 	}
 }
 
@@ -51,7 +58,7 @@ func cutForms(t *testing.T) map[string]recorded {
 // rules read the whole line. What the timeline shows is what it shows of a
 // session that capture masked.
 func TestNoPartOfASecretReachesMemory(t *testing.T) {
-	masks, errs := redact.New([]string{`MADEUP-client-of-ours`, `MADEUP first\nof ours`, `clients/\w+`})
+	masks, errs := redact.New([]string{`MADEUP-client-of-ours`, `MADEUP first\nof ours`, `clients/\w+`, `password\s*=\s*"[^"]+"`, `token:\s+[\w ]+of ours`})
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}

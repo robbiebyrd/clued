@@ -87,6 +87,22 @@ func containsOne(s string, texts []string) bool {
 func (rule Rule) maskNear(s, mask string) (string, bool) {
 	var b strings.Builder
 	written := 0
+	rule.nearRuns(s, func(from, to int) {
+		if masked := rule.Re.ReplaceAllString(s[from:to], mask); masked != s[from:to] {
+			b.WriteString(s[written:from])
+			b.WriteString(masked)
+			written = to
+		}
+	})
+	if written == 0 {
+		return s, false
+	}
+	b.WriteString(s[written:])
+	return b.String(), true
+}
+
+// nearRuns calls visit with each run s[from:to] that maskNear has to mask.
+func (rule Rule) nearRuns(s string, visit func(from, to int)) {
 	next := make([]int, len(rule.has)) // where each text of has comes next
 	for i := range next {
 		next[i] = -1
@@ -118,18 +134,9 @@ func (rule Rule) maskNear(s, mask string) (string, bool) {
 		for to < len(s) && inRun(s[to]) {
 			to++
 		}
-		if masked := rule.Re.ReplaceAllString(s[from:to], mask); masked != s[from:to] {
-			b.WriteString(s[written:from])
-			b.WriteString(masked)
-			written = to
-		}
+		visit(from, to)
 		pos = to
 	}
-	if written == 0 {
-		return s, false
-	}
-	b.WriteString(s[written:])
-	return b.String(), true
 }
 
 // inWord reports whether \b takes c for a part of a word, and inRun whether a
@@ -222,6 +229,11 @@ func apply(rules []Rule, s string, p place) (string, []string) {
 	if masked := p.maskPrivate(s); masked != s {
 		s = masked
 		fired = append(fired, PrivateRule)
+	}
+	if p.holdsJSON() {
+		if edits, names, ok := nestedEdits(rules, s); ok {
+			return replace(s, edits), append(fired, names...)
+		}
 	}
 	for _, rule := range rules {
 		masked, matched := rule.mask(s)

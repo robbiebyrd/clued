@@ -337,7 +337,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
 | `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)). How tags that do not pair up are read: [Private spans](#private-spans). The name of a session's git branch is stored as it is; only the [link](#linked-artifacts) made from it obeys the rules |
-| `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
+| `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object: [What a pattern sees](#what-a-pattern-sees) |
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)). `/clued-setup` asks when Codex is installed |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored; restart the daemon after you change it |
@@ -381,6 +381,26 @@ SSE on port 8086).
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
 [Session ids in documents](plans-and-stories.md#session-ids-in-documents).
+
+### What a pattern sees
+
+A rule, built in or one of your `redactPatterns`, reads each string of a record
+on its own, as the record holds it. Some strings of a Codex session are JSON
+themselves, in which a quote is written `\"` and a line break `\n`: the arguments
+of a call, the input of a custom tool and, from older versions, the output of a
+command. When such a string is a JSON object, the rules read it as it is and also
+the text that each string in it stands for. So `password\s*=\s*"[^"]+"` finds
+`password = "…"` in a command of Codex as it does in one of Claude Code. Only the
+match is masked, and the string stays valid JSON unless a pattern also matches
+over the quote that ends one of its strings (`password.*`).
+
+| Not found, unless the pattern matches the text as it is written there | Why |
+|---|---|
+| A text with a quote or a line break in a script for Codex's tool `exec` | A script is JavaScript, which clued does not decode |
+| The same in JSON inside a shell command, or inside a string of the arguments | clued decodes only the arguments |
+| The same in arguments that are not valid JSON, also when a private span that is not closed takes their end | They are read as one text |
+| A match from one string of the arguments into the next | Each is a text of its own |
+| `^` or `$` at the start or end of a string of the arguments that has no escape in it | Such a string is read only as part of the arguments |
 
 ### Private spans
 

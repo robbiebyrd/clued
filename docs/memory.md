@@ -110,8 +110,11 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   a long text, so they mask each record whole, as
   [capture](session-capture.md#configuration) does, before the text is taken from
   it. A pattern of yours sees a text as the record holds it: one with a space in
-  it does not match across a line break, and in the arguments of a Codex call,
-  which are JSON in a string, a quote or a line break stands with its backslash.
+  it does not match across a line break. The arguments of a Codex call, which are
+  JSON in a string, are also read [as the texts they stand
+  for](session-capture.md#what-a-pattern-sees), so a pattern with a quote or a
+  line break matches there too. In a script for the tool `exec` a quote or a line
+  break can stand with its backslash, and there it does not match.
   `session report` and `get_activities` show the texts as they were captured.
 - Older versions masked a text after it was cut, and the digests not at all. With
   `redactAtCapture` off, a note, roll-up or digest that they wrote can hold the
