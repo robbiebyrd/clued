@@ -168,7 +168,7 @@ is still open.
 | Reviewer | Company that receives the text | Signs in with | Can read | Default model |
 |---|---|---|---|---|
 | `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold ([more](#when-codex-is-not-confined)) | `gpt-6.3-astra` |
-| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, or [Bedrock or Vertex](#a-login-in-the-environment) | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
+| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`. A [cloud](#a-login-in-the-environment) that is switched on gets the text in place of Anthropic | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
 | `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
 | `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
 | `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
@@ -205,18 +205,29 @@ For `gemini` the notice is about Google's terms:
 ### A login in the environment
 
 `codex` and `claude` use their stored login. With one, every variable that
-could sign them in another way is removed, so that a key or a cloud account in
-your shell does not pay for what your subscription covers.
+could sign them in at their company in another way is removed, so that a key
+in your shell does not pay for what your subscription covers. Without a stored
+login they keep the login variables of the table above.
 
-Without a stored login they keep the variables of the table above. When
-`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or `CLAUDE_CODE_USE_VERTEX`
-is on, `claude` also keeps the credentials of that cloud: the AWS access key,
-session token, Bedrock API key and `AWS_SHARED_CREDENTIALS_FILE`, or
-`GOOGLE_APPLICATION_CREDENTIALS`. The plan then goes to that cloud. The
-`notice` names the variables that a reviewer is given, never their values, and
-a value that the CLI repeats is taken out of the result. To use Bedrock or
-Vertex on a machine with a stored login, sign out of it first
-(`claude auth logout`).
+A cloud is another matter, because it decides who gets the plan. When
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX`
+or `CLAUDE_CODE_USE_FOUNDRY` is on, `claude` keeps that switch and the
+credentials of that cloud, with or without a stored login, as your own Claude
+Code does: the AWS access key, session token, Bedrock API key and
+`AWS_SHARED_CREDENTIALS_FILE`, or `GOOGLE_APPLICATION_CREDENTIALS`, or
+`ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`. The plan then
+goes to that cloud and not to Anthropic itself, and the `notice` says so. It
+says so too when the switch is in Claude Code's own `settings.json`, which
+clued can not switch off.
+
+The switch of any other provider, such as Claude Platform on AWS or on Google
+Cloud, and the variables of workload identity federation are removed:
+`claude` then reviews with its stored login, or is `no_login`.
+`ANTHROPIC_BASE_URL` stays, so a gateway that you set up gets the plan as it
+does from your own Claude Code; the `notice` does not mention it.
+
+The `notice` names the variables that a reviewer is given, never their
+values, and a value that the CLI repeats is taken out of the result.
 
 ### When Codex is not confined
 

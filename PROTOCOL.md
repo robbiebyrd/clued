@@ -4819,10 +4819,17 @@ without the variables of the environment that look like a secret by name or
 by value. Without a stored login it keeps those that sign it in, and its
 `notice` then names them, never a value: for `codex` `CODEX_API_KEY` and
 `CODEX_ACCESS_TOKEN`; for `claude` `ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`, and, with
-`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or
-`CLAUDE_CODE_USE_VERTEX` on, the credentials of that cloud. The text
-then goes to that cloud, which the `notice` says. One of them makes it `ready`. With a stored login all of them are removed. The
+`ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. One of them makes it
+`ready`; with a stored login they are removed. A cloud stays with or without
+a stored login, as in Claude Code itself: with `CLAUDE_CODE_USE_BEDROCK`,
+`CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` on, `claude` keeps that switch and the credentials
+of that cloud, the text goes to that cloud and not to Anthropic itself, and
+the `notice` says so. It says the same when Claude Code's own settings name
+another provider (`apiProvider` of `claude auth status`). Every other
+variable that starts with `CLAUDE_CODE_USE_`, and
+`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, are removed.
+The
 commands that Codex runs get only `HOME`, `PATH` and the like, and read
 nothing outside the folder it starts in but the system folders and Codex's own
 package. That is a permission profile, which `plan reviewers` and, before each

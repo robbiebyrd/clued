@@ -381,10 +381,14 @@ settings that were wrong on purpose.
 
 ## Logins in the environment
 
-A CLI without a stored login keeps the variables below and no other that looks
-like a secret. With a stored login all of them are removed, the switches of the
-clouds too: they win over the login. The names are from the public
-documentation, read on 2026-12-28. **None of this was observed with a real
+A CLI without a stored login keeps its own login variables below and no other
+that looks like a secret; with a stored login they are removed, so that no
+variable has another account pay than the user means. A cloud of Claude Code
+is kept with or without a stored login: it decides who gets the text, and in
+Claude Code its switch wins over every login
+([Authentication](https://code.claude.com/docs/en/authentication#authentication-precedence)).
+The names are from the public documentation, read on 2026-12-28, and each is
+in the program of the pinned version. **None of this was observed with a real
 token, key or cloud account.**
 
 | CLI | Variable | Kept | Page |
@@ -392,15 +396,19 @@ token, key or cloud account.**
 | `codex` | `CODEX_API_KEY` | without a stored login | [Environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables) |
 | `codex` | `CODEX_ACCESS_TOKEN` | the same | the same, and [Access tokens](https://learn.chatgpt.com/docs/enterprise/access-tokens), which shows it with `codex exec` |
 | `claude` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | without a stored login | [Authentication](https://code.claude.com/docs/en/authentication#authentication-precedence) |
-| `claude` | `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` | the same; each is a switch | [Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock) |
-| `claude` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_SHARED_CREDENTIALS_FILE` | with one of these two on | the same |
+| `claude` | `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` | when on; each is a switch | [Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock) |
+| `claude` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_SHARED_CREDENTIALS_FILE` | with one of these two on, or with `bedrock` or `mantle` in the settings | the same |
 | `claude` | `CLAUDE_CODE_SKIP_MANTLE_AUTH`, `CLAUDE_CODE_SKIP_BEDROCK_AUTH` | the same; settings for a gateway, whose names look like a secret | the same for the first, [Environment variables](https://code.claude.com/docs/en/env-vars) for the second |
-| `claude` | `CLAUDE_CODE_USE_VERTEX` | without a stored login; a switch | [Google Cloud's Agent Platform](https://code.claude.com/docs/en/google-vertex-ai) |
-| `claude` | `GOOGLE_APPLICATION_CREDENTIALS` | with that one on | the same |
-| `claude` | `CLAUDE_CODE_SKIP_VERTEX_AUTH` | with that one on | [Environment variables](https://code.claude.com/docs/en/env-vars) |
+| `claude` | `CLAUDE_CODE_USE_VERTEX` | when on; a switch | [Google Cloud's Agent Platform](https://code.claude.com/docs/en/google-vertex-ai) |
+| `claude` | `GOOGLE_APPLICATION_CREDENTIALS` | with that one on, or with `vertex` in the settings | the same |
+| `claude` | `CLAUDE_CODE_SKIP_VERTEX_AUTH` | the same | [Environment variables](https://code.claude.com/docs/en/env-vars) |
+| `claude` | `CLAUDE_CODE_USE_FOUNDRY` | when on; a switch | [Microsoft Foundry](https://code.claude.com/docs/en/microsoft-foundry) |
+| `claude` | `ANTHROPIC_FOUNDRY_API_KEY`, `ANTHROPIC_FOUNDRY_AUTH_TOKEN` | with that one on, or with `foundry` in the settings | the same |
+| `claude` | `CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | the same | In the program. Its row of [Environment variables](https://code.claude.com/docs/en/env-vars) was not read word for word |
 
-`AWS_PROFILE`, `AWS_REGION`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`
-and the like do not look like a secret and stay in any case.
+`AWS_PROFILE`, `AWS_REGION`, `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`,
+`ANTHROPIC_FOUNDRY_RESOURCE` and the like do not look like a secret and stay in
+any case.
 
 Seen on 2026-12-28 with the pinned versions, an empty `CLAUDE_CONFIG_DIR` or
 `CODEX_HOME`, and made-up values:
@@ -411,19 +419,51 @@ Seen on 2026-12-28 with the pinned versions, an empty `CLAUDE_CONFIG_DIR` or
   without all of them. It takes `1`, `true`, `yes` and `on` for a switch that
   is on, in any case and with spaces around it, and not `0`, `2`, `false` or
   `enabled`.
+- It also prints `apiProvider`: `firstParty` without a switch, and `bedrock`,
+  `mantle`, `vertex`, `foundry`, `anthropicAws` or `anthropicGoogleCloud` with
+  the switch of each; with three switches at once, `bedrock`.
+  `CLAUDE_CODE_USE_GATEWAY`, a made-up `CLAUDE_CODE_USE_A_LATER_CLOUD`,
+  `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` change nothing in its answer.
+- **A switch in `settings.json`.** With `{"env": {"CLAUDE_CODE_USE_BEDROCK":
+  "1"}}` in the config folder and no variable set, it says `loggedIn: true`
+  and `apiProvider` `bedrock`. So a cloud of the settings looks like a stored
+  login, and nothing in the environment switches it off. The adapter reads
+  `apiProvider` from the check that runs without any switch, names that cloud
+  in the notice, and keeps its credentials.
+- With `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` it says
+  `loggedIn: true` (`oauth_token`, `firstParty`) with no login stored.
 - With `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and its scopes it says `false`: only
   `claude auth login` uses them, so they are not kept.
 - `codex login status` says `Not logged in` (exit 1) with `CODEX_ACCESS_TOKEN`
   too, as with `CODEX_API_KEY`.
 
+Removed in every case, for the check and for the review:
+
+- Each variable whose name starts with `CLAUDE_CODE_USE_` and is not the
+  switch of a cloud of the table that is on: Claude Platform on AWS and on
+  Google Cloud, `CLAUDE_CODE_USE_GATEWAY`, and the switch of a later version.
+  With such a switch the text would go where no notice says. The price is
+  that `CLAUDE_CODE_USE_POWERSHELL_TOOL` and the like go too, which a review
+  with three read-only tools does not need.
+- `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`: workload
+  identity federation is not supported, and a user with it alone is
+  `no_login`.
+
 Not kept, although documented: the identity tokens of workload identity
-federation (both CLIs), the keys of Microsoft Foundry, Claude Platform on AWS
-and on Google Cloud, and other sources of the AWS credential chain. `claude
-auth status` says `loggedIn: true` with the switch of Foundry and with
-`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, which stay in
-the environment: such a user shows as `ready`, and a review that needs a
-removed variable fails. Codex takes Bedrock and other providers from
-`config.toml`, which `--ignore-user-config` leaves unread.
+federation (both CLIs), the keys of Claude Platform on AWS and on Google Cloud,
+and other sources of the AWS credential chain. Codex takes Bedrock and other
+providers from `config.toml`, which `--ignore-user-config` leaves unread.
+
+Not handled: `ANTHROPIC_BASE_URL` and the base URL variables of the clouds
+stay, so a gateway gets the text as it does from the user's own Claude Code,
+and the notice does not say so. A provider that the settings name and the
+adapter does not know is named in the notice as `apiProvider` has it. The
+company of the `claude` reviewer stays `Anthropic` in the result also when a
+cloud gets the text; only the notice names the cloud.
+
+Not observed: a review through any cloud or gateway, `ANTHROPIC_PROFILE` with
+a profile on disk, an `apiKeyHelper`, and an older Claude Code that prints no
+`apiProvider` (the adapter then names no cloud of the settings).
 
 ## Antigravity CLI 1.6.4
 
