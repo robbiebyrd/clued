@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -222,6 +223,61 @@ func TestNoPrivateLineOfAnEditIsStored(t *testing.T) {
 				t.Errorf("%s: no %q in %s", name, want, raw)
 			}
 		}
+	}
+}
+
+// The same for Codex, whose edit is a diff in one string: as an item, as the
+// event of the legacy mode, and as what is made of either line.
+func TestNoPrivateLineOfACodexEditIsStored(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	for name, line := range map[string]string{
+		"item":   `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"exec-1","status":"completed","stdout":"Success.","changes":CHANGES}}}`,
+		"legacy": `{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"exec-1","stdout":"Success.","success":true,"status":"completed","changes":CHANGES}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := strings.Replace(line, "CHANGES", `{"/repo/a.txt":{"type":"update","unified_diff":"@@ -1,5 +1,6 @@\n shown1\n <private>\n hidden1\n-hidden2</private>\n+hidden3\n+hidden4</private>\n shown2\n","move_path":null},`+
+				`"/repo/b.txt":{"type":"update","unified_diff":"@@ -7 +7 @@\n-shown3\n+shown4\n","move_path":null}}`, 1)
+			const want = "@@ -1,5 +1,6 @@\n shown1\n [PRIVATE]\n [PRIVATE]\n-[PRIVATE]\n+[PRIVATE]\n+[PRIVATE]\n shown2\n@@ -7 +7 @@\n-shown3\n+shown4\n"
+			var parsed any
+			must(t, json.Unmarshal([]byte(raw), &parsed))
+			inner := memsession.New()
+			store, err := redact.FromConfig(linestore.Wrap(inner), session.Config{RedactAtCapture: &on})
+			must(t, err)
+			must(t, store.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", Seq: 1, Line: parsed, Original: raw}}))
+			must(t, store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/repo", SubagentID: "a", Seq: 1, Line: parsed, Original: raw}))
+			original, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1"})
+			must(t, err)
+			subOriginal, err := store.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: "a"})
+			must(t, err)
+			stored := map[string]any{"original": original, "original of a subagent": subOriginal}
+			for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+				docs, err := inner.Unenriched(ctx, collection, enrichers.ToolResultDetailEnricher.Name, 0)
+				must(t, err)
+				if len(docs) != 1 {
+					t.Fatalf("%d %s", len(docs), collection)
+				}
+				detail, err := enrichers.ToolResultDetailEnricher.Enrich(ctx, docs[0], nil)
+				must(t, err)
+				stored[collection], stored["detail of "+collection] = docs[0], detail
+				d := detail.(enrichers.ToolResultDetail)
+				if d.LinesAdded != 3 || d.LinesRemoved != 2 || d.Diff != want {
+					t.Errorf("%s: %+v", collection, d)
+				}
+			}
+			for name, v := range stored {
+				raw, err := json.Marshal(session.JSONTimes(v))
+				must(t, err)
+				if strings.Contains(string(raw), "hidden") {
+					t.Errorf("%s: a private line is stored: %s", name, raw)
+				}
+				for _, shown := range []string{"shown1", "shown2", "shown3", "shown4", "+[PRIVATE]", "-[PRIVATE]"} {
+					if !strings.Contains(string(raw), shown) {
+						t.Errorf("%s: no %q in %s", name, shown, raw)
+					}
+				}
+			}
+		})
 	}
 }
 

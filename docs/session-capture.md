@@ -411,9 +411,16 @@ A span does not run on anywhere else, so put both tags into the same string
 there: from one field to another (the old and the new text of an edit), from a
 block's `text` to a tool's input or output, or from one message to the next. An
 edit inside a private part of a file is stored in clear when the opening tag
-is not among the lines recorded with it. In a diff that is recorded as one
-text, as Codex does, a removed closing tag also ends the span for the lines
-added after it.
+is not among the lines recorded with it.
+
+Codex records what an edit did to a file as one string, a diff
+(`unified_diff`). Its lines are read and masked as those of `structuredPatch`
+are, the headers of its parts (`@@ -1,2 +1,3 @@`) stay, and a span ends with
+the diff of its file. Codex also records the patch that the model wrote
+(`*** Begin Patch`), in the tool call and in the hook events. That is read as
+one plain text: a closing tag on a removed line also ends the span for the
+lines added after it, and these are stored in clear there. The same goes for a
+diff in any other text, such as the output of `git diff`.
 
 [Links](#linked-artifacts) are detected in the text without its private spans,
 also where a span runs on as above, and also with `redactAtCapture` off.
