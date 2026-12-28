@@ -109,7 +109,8 @@ it is about. It detects them in your prompts, in the commands and the fetch
 and MCP calls that run, in the branch name and in the pull request Claude
 Code records: addresses of Jira, Linear, GitHub, GitLab, Bitbucket,
 Confluence, Google Docs, Notion and Figma, and bare ticket keys such as
-`ACME-123`. Files and pages that are only read are left out.
+`ACME-123`. Files and pages that are only read are left out, and so is what
+stands in a [private span](#private-spans) of a prompt, a command or a call.
 
 `/clued-link` asks you for what is missing or wrong. You can also do it from
 a shell:
@@ -378,6 +379,9 @@ another way there. [Code sync](code-sync.md) masks a file by the same rules.
 A text is one string of what the agent records, such as a prompt, a command
 or a tool's output. A span ends with its string, so put both tags into the same
 one. A diff that Claude Code records line by line is one string for each line.
+
+[Links](#linked-artifacts) are detected in the text without its private spans,
+also with `redactAtCapture` off.
 
 ## Running the daemon by hand
 

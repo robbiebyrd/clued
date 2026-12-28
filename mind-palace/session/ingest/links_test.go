@@ -60,3 +60,33 @@ func TestReplayKeepsTheLinksOfAWaitingEvent(t *testing.T) {
 		t.Errorf("links = %+v", got)
 	}
 }
+
+func TestNoLinkComesFromAPrivateSpanOfACommand(t *testing.T) {
+	event := func() session.Doc {
+		return session.Doc{"session_id": "s1", "hook_event_name": "PostToolUse", "clued_agent": "claude-code", "tool_name": "Bash",
+			"tool_input":    map[string]any{"command": "git commit -m 'ACME-1 <private>https://github.com/acme/hidden/pull/7 HID-12</private>'"},
+			"tool_response": map[string]any{"stdout": ""}}
+	}
+	for name, store := range map[string]func(*testing.T, *fixture){
+		"as it comes": func(t *testing.T, f *fixture) { f.handle(t, event()) },
+		"replayed": func(t *testing.T, f *fixture) {
+			ev := event()
+			ev["created_at"] = "2026-03-04T05:06:07Z"
+			if err := f.svc.AppendWAL(ev); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.svc.FlushWAL(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.svc.Links = &links.Scanner{}
+			store(t, f)
+			if got := links.Of(sessionDoc(f.store, "s1")); len(got) != 1 || got[0].ID != "ACME-1" {
+				t.Errorf("links = %+v", got)
+			}
+		})
+	}
+}
