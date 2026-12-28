@@ -103,6 +103,88 @@ describe('Refresher', () => {
     expect(idle).toBe(true);
   });
 
+  describe('background requests', () => {
+    /** A task that records, per run, whether it was a background run; `hold` keeps a run going until released. */
+    function recorder() {
+      const runs: boolean[] = [];
+      let release: (() => void) | undefined;
+      let held = false;
+      const task = (background: boolean) => {
+        runs.push(background);
+        return held ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+      };
+      return {
+        task,
+        runs,
+        hold: () => (held = true),
+        release: async () => {
+          held = false;
+          release?.();
+          await vi.advanceTimersByTimeAsync(0);
+        },
+      };
+    }
+
+    it('a request is not a background one unless it says so', async () => {
+      const t = recorder();
+      const r = new Refresher(t.task, 300);
+      r.request();
+      await vi.advanceTimersByTimeAsync(300);
+      r.request(true);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(t.runs).toEqual([false, true]);
+    });
+
+    it('a run is a background run only when every request it answers was one', async () => {
+      const t = recorder();
+      const r = new Refresher(t.task, 300);
+      r.request(true);
+      r.request();
+      await vi.advanceTimersByTimeAsync(300);
+      r.request();
+      r.request(true);
+      await vi.advanceTimersByTimeAsync(300);
+      r.request(true);
+      r.request(true);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(t.runs).toEqual([false, false, true]);
+    });
+
+    it('the run after a run is a background run only when every request during it was one', async () => {
+      const t = recorder();
+      const r = new Refresher(t.task, 300);
+      t.hold();
+      r.request();
+      await vi.advanceTimersByTimeAsync(300);
+      r.request(true);
+      await t.release();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(t.runs).toEqual([false, true]);
+
+      t.hold();
+      r.request(true);
+      await vi.advanceTimersByTimeAsync(300);
+      r.request(true);
+      r.request();
+      await t.release();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(t.runs).toEqual([false, true, true, false]);
+    });
+
+    it('busy from a request until its run has ended', async () => {
+      const t = recorder();
+      const r = new Refresher(t.task, 300);
+      expect(r.busy).toBe(false);
+      t.hold();
+      r.request();
+      expect(r.busy).toBe(true);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(r.busy).toBe(true);
+      await t.release();
+      expect(r.busy).toBe(false);
+    });
+  });
+
   it('dispose cancels a pending run', async () => {
     const t = deferredTask();
     const r = new Refresher(t.task, 300);

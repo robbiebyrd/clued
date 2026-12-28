@@ -1,6 +1,6 @@
 // A minimal stand-in for the `vscode` module, enough to activate the
 // extension in vitest. Tests drive it through `stub`.
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 
 type Fn = (...args: any[]) => any;
 
@@ -73,6 +73,52 @@ export class FakePanel {
   }
 }
 
+type FileEvent = 'create' | 'change' | 'delete';
+
+/** A file watcher the extension created: the base folder and the pattern of its RelativePattern. */
+export interface FakeWatcher {
+  base: string;
+  pattern: string;
+  disposed: boolean;
+  listeners: Record<FileEvent, Fn[]>;
+}
+
+const escapeRe = (s: string) => s.replace(/[.+?^$()|[\]\\]/g, '\\$&');
+
+/** A glob as VSCode reads it, for what the extension's patterns use: `**`, `*` and `{a,b}`. */
+function globToRegExp(glob: string): RegExp {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    if (glob.startsWith('**/', i)) {
+      re += '(?:.*/)?';
+      i += 2;
+    } else if (glob.startsWith('**', i)) {
+      re += '.*';
+      i += 1;
+    } else if (glob[i] === '*') {
+      re += '[^/]*';
+    } else if (glob[i] === '{') {
+      const end = glob.indexOf('}', i);
+      re += `(?:${glob.slice(i + 1, end).split(',').map(escapeRe).join('|')})`;
+      i = end;
+    } else {
+      re += escapeRe(glob[i]!);
+    }
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/**
+ * Whether a watcher sees a path. VSCode matches a RelativePattern "on file
+ * paths relative to the base path": a path outside the base never matches,
+ * and what is left after the base is matched against the pattern.
+ */
+function sees(w: FakeWatcher, path: string): boolean {
+  const rel = relative(w.base, path);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false;
+  return globToRegExp(w.pattern).test(rel.split(sep).join('/'));
+}
+
 export const stub = {
   folders: [] as { name: string; uri: { fsPath: string; scheme: string } }[],
   trusted: true,
@@ -98,6 +144,15 @@ export const stub = {
   failOpen: false,
   panels: [] as FakePanel[],
   external: [] as string[],
+  /** The options of every progress the extension showed. */
+  progress: [] as unknown[],
+  watchers: [] as FakeWatcher[],
+  /** A file event, delivered to every live watcher whose pattern matches the path; returns how many got it. */
+  fileEvent(event: FileEvent, path: string): number {
+    const hit = this.watchers.filter((w) => !w.disposed && sees(w, path));
+    for (const w of hit) for (const l of w.listeners[event]) l({ fsPath: path });
+    return hit.length;
+  },
   reset() {
     this.folders = [];
     this.trusted = true;
@@ -113,6 +168,8 @@ export const stub = {
     this.failOpen = false;
     this.panels = [];
     this.external = [];
+    this.progress = [];
+    this.watchers = [];
   },
 };
 
@@ -159,10 +216,14 @@ export class ThemeColor {
 }
 
 export class RelativePattern {
+  /** The base folder's path, which VSCode keeps whatever the base was given as: a workspace folder, a Uri or a path. */
+  base: string;
   constructor(
-    public base: unknown,
+    base: string | { fsPath: string } | { uri: { fsPath: string } },
     public pattern: string,
-  ) {}
+  ) {
+    this.base = typeof base === 'string' ? base : 'uri' in base ? base.uri.fsPath : base.fsPath;
+  }
 }
 
 export enum ViewColumn {
@@ -221,8 +282,10 @@ export const window = {
   showInformationMessage: async (m: string) => void stub.infos.push(m),
   showErrorMessage: async (m: string) => void stub.errors.push(m),
   showWarningMessage: async (m: string, o: unknown, ...actions: string[]) => stub.confirm?.(m, o, actions),
-  withProgress: async (_o: unknown, fn: Fn) =>
-    fn({ report: () => undefined }, { get isCancellationRequested() { return stub.cancelled; } }),
+  withProgress: async (o: unknown, fn: Fn) => {
+    stub.progress.push(o);
+    return fn({ report: () => undefined }, { get isCancellationRequested() { return stub.cancelled; } });
+  },
   createWebviewPanel: (viewType: string, title: string, showOptions: unknown, options: unknown) => {
     const p = new FakePanel(viewType, title, showOptions, options);
     stub.panels.push(p);
@@ -240,12 +303,22 @@ export const workspace = {
   getConfiguration: () => ({
     get: <T>(k: string, d: T) => (k in stub.settings ? (stub.settings[k] as T) : d),
   }),
-  createFileSystemWatcher: () => ({
-    onDidCreate: noopEvent,
-    onDidChange: noopEvent,
-    onDidDelete: noopEvent,
-    dispose: () => undefined,
-  }),
+  createFileSystemWatcher: (p: RelativePattern) => {
+    const w: FakeWatcher = { base: p.base, pattern: p.pattern, disposed: false, listeners: { create: [], change: [], delete: [] } };
+    stub.watchers.push(w);
+    const on = (event: FileEvent) => (l: Fn) => {
+      w.listeners[event].push(l);
+      return disposable;
+    };
+    return {
+      onDidCreate: on('create'),
+      onDidChange: on('change'),
+      onDidDelete: on('delete'),
+      dispose: () => {
+        w.disposed = true;
+      },
+    };
+  },
   onDidChangeWorkspaceFolders: noopEvent,
   onDidGrantWorkspaceTrust: noopEvent,
   onDidChangeConfiguration: noopEvent,
