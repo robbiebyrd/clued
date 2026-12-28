@@ -43,6 +43,9 @@ type ListParams struct {
 type UpdateParams struct {
 	Document string `json:"document"`
 	Content  string `json:"content" jsonschema:"Markdown; its H1 is set to the title"`
+	// ExpectedUpdated is a pointer so that an empty value is refused, not
+	// taken for none.
+	ExpectedUpdated *string `json:"expectedUpdated,omitempty" jsonschema:"updated as read; Conflict if changed since"`
 }
 
 type DeleteParams struct {
@@ -281,6 +284,9 @@ func For(k *kind.Kind) *Registry {
 	}
 	Register(r, &Op{Name: "update", Group: "documents", Description: updateDesc},
 		func(ctx context.Context, svc *service.Service, p UpdateParams) (any, error) {
+			if p.ExpectedUpdated != nil {
+				return svc.UpdateExpected(ctx, p.Document, p.Content, *p.ExpectedUpdated)
+			}
 			return svc.Update(ctx, p.Document, p.Content)
 		})
 	Register(r, &Op{Name: "delete", Group: "documents", Destructive: true, Description: fmt.Sprintf("Delete a %s file; fails while others link to it unless forced. To retire a %s, setStatus archived.", T, name)},

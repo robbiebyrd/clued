@@ -13,8 +13,22 @@ import (
 // keys are dropped. A missing file starts from an empty object; a file that
 // is not a JSON object is an error rather than being overwritten. The file
 // is written with mode 0600 through a temporary file in the same
-// directory, since it may hold the server token.
+// directory, since it may hold the server token and API keys.
 func UpdateConfigFile(path string, set map[string]any, remove []string) error {
+	return editConfigFile(path, func(doc map[string]any) (bool, error) {
+		for k, v := range set {
+			doc[k] = v
+		}
+		for _, k := range remove {
+			delete(doc, k)
+		}
+		return true, nil
+	})
+}
+
+// editConfigFile is UpdateConfigFile with the change made by edit, which
+// reports whether the file is to be written.
+func editConfigFile(path string, edit func(doc map[string]any) (bool, error)) error {
 	doc := map[string]any{}
 	raw, err := os.ReadFile(path)
 	switch {
@@ -29,11 +43,8 @@ func UpdateConfigFile(path string, set map[string]any, remove []string) error {
 			doc = map[string]any{}
 		}
 	}
-	for k, v := range set {
-		doc[k] = v
-	}
-	for _, k := range remove {
-		delete(doc, k)
+	if write, err := edit(doc); err != nil || !write {
+		return err
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

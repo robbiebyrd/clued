@@ -2426,7 +2426,7 @@ malformed one, is an error.
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at`. Lines of another agent than Claude Code that tell of one failed call (the same `tool_use_id` in one session, section 6.1.5) are one entry, the newest with a text, and count once against `limit`. Where such a line has no text of its own, `text` is the error it names: a turn's as `<code>: <message>`, that of an MCP tool as `mcp__<server>__<tool>: <message>`, that of a command as `<command>: exit <code>` |
 | `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it: the readable text of the line, of a part Codex added to a message only the first 1,024 characters (a message between agents is whole), with credentials masked, also one that such a cut would split; a call's arguments, cut to 500 bytes, are masked before they are encoded as JSON and cut, keys included. A credential is also recognised right after a written escape such as `\n`. In the arguments of a Claude Code call `<`, `>` and `&` are written as JSON escapes; those of another agent's call read as written, and in such an agent's line the base64 of a picture (a long one behind `;base64,`, one behind `"data":"` that has capital and small letters and digits, as a hash in hex has not, or such a text of 256 characters or more anywhere) is `…`. A word of the search ends at whatever is no letter, digit or underscore: `mcp__abacus__add` is one word |
 | `search_semantic` | `query` (required; at most 1,000 characters are embedded), `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `720h`; bounds `created_at`), `limit` (default 20, max 100), `max_tokens`, `cursor` | prompts and replies ranked by meaning, best first, in the shape of `search_transcripts` (`session_id`, `seq`, `score`, `snippet` of the line's `search-text`, `project_path`, `git_origin`, `created_at`); `score` is the cosine similarity of the query's embedding (input type `query`) and the line's stored one (section 6.1.6). Offered only when the server is given an embedder (the clued server's `CluedOptions.Semantic`; none is configured by default) |
-| `usage` | `group_by` (`session`, the default, `model` or `day`), `session_id`, `git_origin` (regex), `project_path` (regex), `since` and `until` (inclusive UTC days, `YYYY-MM-DD`), `limit` (groups, default 50, max 500) | `{"group_by", "groups", "total", "unpriced_models"}`. Each group has `key` (the session id, model or day), `messages`, `input_tokens`, `cache_creation_input_tokens`, `cache_creation_1h_tokens`, `cache_read_input_tokens`, `output_tokens`, `peak_context_tokens` (the largest input context of one message), `cost_usd` and, unless grouped by model, `models` (the same counters per model). Every assistant message counts once (the lines of one message repeat its usage). `cost_usd` is an estimate at list prices (cache writes 1.25× the input price unless the table says otherwise, 2× for the one-hour cache; cache reads at the model's cache-read price, 0.1× the input price unless the table says otherwise; a message whose prompt, input plus cache tokens, is over 100,000 tokens, or 272,000 for the OpenAI models, at the model's long-prompt price when it has one, as Claude Haiku 5.5 does) from the built-in table (the models and prices on Anthropic's pricing page, and on OpenAI's for the models Codex 0.179 lists; batch, fast-mode and regional prices are not applied) and the config's `modelPrices`, rounded to 0.0001; it covers the priced models only and is `null` when none is priced; the others are listed in `unpriced_models`. Groups come costliest first, or in day order by day; `total` covers every group |
+| `usage` | `group_by` (`session`, the default, `model` or `day`), `session_id`, `git_origin` (regex), `project_path` (regex), `since` and `until` (inclusive UTC days, `YYYY-MM-DD`), `limit` (groups, default 50, max 500) | `{"group_by", "groups", "total", "unpriced_models"}`. Each group has `key` (the session id, model or day), `messages`, `input_tokens`, `cache_creation_input_tokens`, `cache_creation_1h_tokens`, `cache_read_input_tokens`, `output_tokens`, `peak_context_tokens` (the largest input context of one message), `cost_usd` and, unless grouped by model, `models` (the same counters per model). Every assistant message counts once (the lines of one message repeat its usage). `cost_usd` is an estimate at list prices (cache writes 1.25× the input price unless the table says otherwise, 2× for the one-hour cache; cache reads at the model's cache-read price, 0.1× the input price unless the table says otherwise; a message whose prompt, input plus cache tokens, is over 100,000 tokens, or 272,000 for the OpenAI models, at the model's long-prompt price when it has one, as Claude Haiku 5.5 does) from the built-in table (the models and prices on Anthropic's pricing page, on OpenAI's for the models Codex 0.179 lists, and on Google's for `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen` and `gemini-helium`; batch, fast-mode and regional prices are not applied) and the config's `modelPrices`, rounded to 0.0001; it covers the priced models only and is `null` when none is priced; the others are listed in `unpriced_models`. Groups come costliest first, or in day order by day; `total` covers every group |
 | `get_limits` | `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `24h`), `limit` (default 20, max 500), `max_tokens`, `cursor` | `LimitsSampled` samples newest first: `session_id`, `project_path`, `git_origin`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state` (when stamped), `sampled_at`, `created_at` (section 5.1) |
 | `get_activities` | `session_id`, `git_origin` (regex), `project_path` (regex), `kinds` (list of `user`, `response`, `thinking`, `bash`, `commit`, `edit`, `read`, `task`, `tool`, `result`, `compaction`, `api_error`, `turn`, `other`, `state`), `since` (an RFC 3339 time, or a duration back from now such as `24h`), `include_rejected` (keep the tool calls the harness refused to run and their results, section 6.1.5), `limit` (lines and state changes read, each, default 50, max 500), `max_tokens`, `cursor` | the timeline, newest first: per line `session_id`, `seq`, `kind`, `label`, `detail`, `tool_name`, `tool_use_id`, `is_error`, `blocks`, `files`, `author` (the `activity-kind` enrichment, section 6.1.1; `files` only on an edit of several files, `author` only on a message between agents), `count` (consecutive repeats of one `bash`, `commit`, `edit`, `read`, `task` or `tool` activity with the same label, detail, `files` and `is_error` in one session, of another agent than Claude Code also in the same folder, are one entry; `seq`, `tool_use_id` and `timestamp` are the newest's), `timestamp` (the line's own), `project_path`, `git_origin`, `created_at`, and on a line with a tool's result `result` (its `tool-result-detail`, section 6.1.3, without `diff`, `stdout`, `stderr`, `result`, `text` and `hunks`), with that enrichment's `summary` as the `detail` unless the line is the call as well (Codex writes such lines), which keeps its own `detail`; a `SessionStateChanged` event (section 4.6) is an entry of kind `state` whose `label` is the state entered, `detail` the hook that set it, `seq` -1 and `timestamp` the change's `at`, merged by `created_at` |
 | `get_digest` | `day` (YYYY-MM-DD, default yesterday UTC) or `from` and `to` | the stored digest of the period (section 5.2): `scope`, `from`, `to`, `text`, `engine`, `model`, `cost_usd`, `report_tokens`, `cached`, `created_at`; `null` when none is stored |
@@ -2839,9 +2839,28 @@ Documents:
 | `create` | `input` (`{slug?, frontMatter, body}` matching the creation schema), `template` | assigns the id, sets `created`/`updated`, defaults status to `pending`, writes `<id>-<type>-<slug>.md` |
 | `get`, `getFrontMatter`, `getContent` | `document` | read-only |
 | `list` | `type`, `status`, `priority`, `plan`, `story`, `tag`, `milestone`, `assignee` (stories), `includeArchived` | read-only; archived documents are hidden unless asked for |
-| `update` | `document`, `content` | replaces the Markdown below the front matter; the H1 is forced to the title |
+| `update` | `document`, `content`, `expectedUpdated` | replaces the Markdown below the front matter; the H1 is forced to the title. With `expectedUpdated`, only while the document's `updated` is that one (below) |
 | `delete` | `document`, `force` | refused while other documents link to it unless forced |
 | `validate` | `document` | read-only; returns the problems |
+
+`expectedUpdated` of `update` is the `updated` the caller read (a timestamp
+in any accepted form; an empty or unreadable one is a `BadRequest`). When
+the document has another `updated`, the call fails with `Conflict` (exit 9,
+HTTP 409), writes nothing, and its message gives the current one:
+`plan 0002-a3f changed since it was read: its updated is now
+2026-09-09T14:07:05.352Z; nothing was written, read it again`. The read, the
+comparison and the write run under the document's lock (the file store's lock
+file, a lease on the server or in MongoDB, waited for up to 10 s, then
+`Conflict`), and such a write always changes `updated`, so of two updates
+that name the same one only one passes. On a shared project the comparison is
+with the server's copy, again in the `If-Match` of the write (section 7.4),
+and a hand edit of the file that the server does not have yet is
+a `Conflict` too, unless it is the content being sent. A project whose own
+file is primary records no hand edits, so an edit that leaves `updated` alone
+is not noticed. A primary store with neither a lock nor a conditional write
+(SQL, WebDAV, Firestore) refuses a stale update, but does not exclude two
+processes that write at the same moment. Without `expectedUpdated` nothing is
+compared.
 
 Templates: `getTemplate` (`template`, default `default`), `listTemplates`,
 `createTemplate` and `updateTemplate` (`template`, `content`: a Go
@@ -4672,7 +4691,8 @@ an id or path):
 
 ```
 create --input <file.json> [--template id]       get <doc>            list [--type --status --priority --plan --story --tag --milestone --assignee --archived]
-update <doc> --content <body.md>                 delete <doc> [--force]                 validate <doc>
+update <doc> --content <body.md> [--expected-updated <updated>]
+delete <doc> [--force]                           validate <doc>
 schema                                           ops                                    template get|list|create|update|delete
 set-title <doc> <title> [--rename]               set-purpose <doc> <purpose>            set-type <doc> <type>
 set-status <doc> <status> [--force]              transitions <doc>                      set-priority <doc> <p>
@@ -4687,6 +4707,170 @@ set-checkbox <doc> <index> [state] [--text <expected>] [--count <n>]
 log <doc> <entry>                                claim <doc> <provider:handle> [--force]   dependencies <doc>
 ready [--limit n] [--milestone m] [--tag t] [--unassigned]                         remove-progress <doc> <section>
 ```
+
+Plans only, for a review by other AI models:
+
+```
+plan review <plan> --reviewer name[:model] [--reviewer …] [--focus "…"] [--timeout 5m] [--repository] [--unconfined] [--dry-run | --expect <digest>]
+plan reviewers
+plan review-key set|remove openai|anthropic|gemini
+```
+
+They are commands only: no operation, MCP tool or route does the same. Which
+reviewers, models, keys, limits, prices and masking patterns apply comes from
+the plugin config (`planReview`, `redactPatterns` and `modelPrices`, section
+11.1), never from `mind-palace.config.yaml`. The `plan` wrapper takes
+`plan review` for the top-level `review`, which lists finished documents
+whose status is still open; write `mind-palace plan review`.
+
+`plan review` sends a design (type `dsgn` or `drft`; any other is
+`BadRequest`) to the named reviewers at the same time, masked with the
+built-in rules, the `<private>` spans and `redactPatterns`. Nothing is sent,
+and the error is `BadRequest`, when a pattern is invalid or when the private
+tags of the plan or of the focus do not pair up (a span never closed, one
+inside another, a closing tag alone); the message names the line. `--reviewer`
+takes a name that `plan reviewers` lists (`codex`, `claude`, `antigravity`,
+`openai`, `gemini`, `anthropic`), with an optional model that
+wins over `planReview.models`. `--focus` says what to look at most.
+`--timeout` is the time limit of each reviewer (default
+`planReview.timeoutSeconds`; when that is not set, the reviewer's own: 15
+minutes for `gemini`, 5 for the others). `--expect` takes the `digest` of a dry run: when
+the text to send is not that one any more, nothing is sent, no reviewer is
+started, and the error is `Conflict` (exit 9). Without it, the plan is sent as
+it is now. A reviewer of kind `cli` gets the masked text
+alone: it starts in a new empty folder (mode 0700) that is removed when it has
+ended. With `--repository` it starts in the repository and can read every file
+there, unmasked. The flag is for one run: no config key and no variable does
+the same, and for `antigravity` and an `api` reviewer it opens nothing. `repository` in the
+result says which of the two it was, and so does the prompt. `--unconfined`
+starts a reviewer that is `not_confined` (below) all the same, also for one
+run and with no key or variable for it: Codex then runs with `--sandbox
+read-only`, which stops writes and the network but no reads, and its review
+has a `warning`, whatever its `status`. For a reviewer that is confined the
+flag changes nothing. It prints:
+
+```json
+{"ok": true, "result": {"plan": "0043-abc", "updated": "<RFC 3339, of the plan that was sent>", "digest": "sha256:<64 hex digits>", "masked": ["<masking rule that fired>"], "repository": false,
+ "reviews": [
+  {"reviewer": "codex", "model": "…", "status": "ok", "duration_ms": 41200, "usage": {"input_tokens": 9000, "cache_read_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1200}, "cost_usd": 0.02,
+   "verdict": "ready|needs_changes|rethink", "summary": "…",
+   "findings": [{"severity": "blocker|major|minor", "section": "…", "title": "…", "problem": "…", "evidence": "…", "suggestion": "…"}],
+   "questions": ["…"]},
+  {"reviewer": "openai", "status": "failed", "reason": "…", "duration_ms": 0}]}}
+```
+
+`digest` names the text that was sent: the SHA-256 of the masked prompt, with
+the plan and the focus in it. Should the reviewers of one run get different
+texts, it is the SHA-256 of the sorted digests of those texts, one on a line,
+and so covers each of them. It does not cover which reviewers are asked, nor
+the files that a `cli` reviewer reads.
+
+`reviews` is in the order asked for. `status` is `ok`; `failed` (also a
+reviewer that is not ready, which is not contacted, a login or key that is
+not accepted, a rate limit, and a plan too large for the model); `timeout`;
+`refused` (by the model); or `invalid_answer` (twice not in the asked format;
+`answer` holds the text). `warning` is there only when the reviewer could read
+every file of the user's (`--unconfined`). Any status but `ok` has a `reason` and no `verdict`,
+`summary`, `findings` or `questions`. What a reviewer wrote (`summary`, the
+texts of `findings`, `questions`, `answer`) is masked before it is printed,
+with the rules that masked the plan and against what the plan's private spans
+hold: a reviewer that reads files can quote a secret or a private span. `model` is left out when it is not
+known, `usage` when no tokens were reported, and `cost_usd`, an estimate in US
+dollars, when the model's price is not known. In `usage` the input, cache
+read and cache write counters do not overlap, and the two cache counters are
+left out when zero. The estimate uses `modelPrices` and the built-in price
+table, never the price of a long prompt.
+
+The exit code is 0 when at least one review is `ok`. When none is, the same
+result is printed on stdout with `"ok": false`, an error of the kind
+`NoReview` on stderr, and the exit code is 1. What stops the command before
+anyone is contacted prints only the error: `BadRequest` (exit 2) for no
+`--reviewer` (the message lists the ready ones), an unknown reviewer, an
+invalid masking pattern, a plugin config file that can not be read, or an
+`--expect` that is no digest or stands beside `--dry-run`, `NotFound` (exit 4)
+for an unknown plan, and `Conflict` (exit 9) for a text that is not the one of
+`--expect`.
+
+`--dry-run` contacts nobody, needs no `--reviewer` and prints the exact text a
+run with the same `--focus` and `--repository` would send. `bytes` is the size of `prompt`, `digest` its digest for
+`--expect`; `reviewers` are the
+`--reviewer` values as typed:
+
+```json
+{"ok": true, "result": {"plan": "0043-abc", "updated": "…", "reviewers": ["codex", "openai:<model>"], "repository": false, "prompt": "…", "bytes": 21874, "digest": "sha256:<64 hex digits>", "masked": []}}
+```
+
+`plan reviewers` sends nothing of any plan and exits 0. It contacts nobody,
+but for `antigravity` in one case (below):
+
+```json
+{"ok": true, "result": {"reviewers": [
+  {"name": "codex", "company": "OpenAI", "kind": "cli", "state": "ready", "notice": "…", "timeout_seconds": 300, "preselected": false},
+  {"name": "claude", "company": "Anthropic", "kind": "cli", "state": "not_installed", "reason": "…", "fix": "<command>", "timeout_seconds": 300, "preselected": false},
+  {"name": "antigravity", "company": "Google", "kind": "cli", "state": "no_login", "reason": "…", "fix": "agy login", "timeout_seconds": 300, "preselected": false},
+  {"name": "openai", "company": "OpenAI", "kind": "api", "state": "ready", "timeout_seconds": 300, "preselected": true, "key_source": "OPENAI_API_KEY"}],
+ "unknown_preselected": ["<name in planReview.reviewers that no reviewer has>"]}}
+```
+
+`kind` is `cli` for a reviewer that runs on this machine, `api` for one that
+is sent the text over the network. `codex` and `claude` can read the
+repository with `--repository`; `antigravity` and every `api` reviewer see
+only the text sent. A `cli` reviewer runs
+without the variables of the environment that look like a secret by name or
+by value. Without a stored login it keeps those that sign it in, and its
+`notice` then names them, never a value: for `codex` `CODEX_API_KEY` and
+`CODEX_ACCESS_TOKEN`; for `claude` `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. One of them makes it
+`ready`; with a stored login they are removed. A cloud stays with or without
+a stored login, as in Claude Code itself: with `CLAUDE_CODE_USE_BEDROCK`,
+`CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` on, `claude` keeps that switch and the credentials
+of that cloud, the text goes to that cloud and not to Anthropic itself, and
+the `notice` says so, by the `apiProvider` that `claude --restricted auth
+status` prints with the environment of the review. Claude Code's own settings
+files count neither for the login nor for the cloud: a review runs with
+`--restricted`, which leaves them unread. Every other variable that starts
+with `CLAUDE_CODE_USE_`, and `ANTHROPIC_FEDERATION_RULE_ID` and
+`ANTHROPIC_ORGANIZATION_ID`, are removed.
+The
+commands that Codex runs get only `HOME`, `PATH` and the like, and read
+nothing outside the folder it starts in but the system folders and Codex's own
+package. That is a permission profile, which `plan reviewers` and, before each
+review, `plan review` try with `codex sandbox`, which asks no model: when a
+file beside a temporary folder can be read, or none in it, Codex is
+`not_confined`, is not started without `--unconfined`, and its review is
+`failed`.
+`antigravity` runs `agy` in an empty temporary folder with `--settings` that
+deny every file, command, URL and MCP server and set `toolPermission` to
+`strict`; an `agy` that does not know one of these settings ends before the
+plan is sent. `plan reviewers` looks for its login with `agy models` and a proxy
+that is not there, which takes up to 3 s and contacts nobody. Only when `agy`
+then says that it is not signed in, which it also says of a login whose token
+ran out after an hour, does it run `agy models` once more with the network:
+that reaches Google and sends nothing of a plan. `plan review` runs `agy
+models` with the network before it sends the plan, and removes the
+conversation that `agy` saved.
+`state` is `ready`,
+`not_installed`, `no_key`, `no_login` or `not_confined`, whose `fix` is a text
+and no command. `reason`, `fix`, `notice` (to tell the
+user before the first use), `key_source` (the provider's variable or
+`config.json`, for an `api` reviewer with a key) and `unknown_preselected` are
+left out when empty. `codex`, `claude`, `antigravity` and `gemini` have a `notice`. `timeout_seconds` is the time limit of a review by it without `--timeout`. `preselected`: the name is in `planReview.reviewers`.
+
+`plan review-key set` reads the key from the terminal without echo, or the
+first line of stdin when that is no terminal, and stores it in the plugin
+config file; a key given as an argument is `BadRequest`. `remove` deletes the
+stored key; `removed` says whether there was one. Neither prints a key:
+
+```json
+{"ok": true, "result": {"provider": "openai", "stored": true}}
+{"ok": true, "result": {"provider": "openai", "stored": false, "removed": true, "overridden_by": "OPENAI_API_KEY", "note": "…"}}
+```
+
+`stored` says whether the file now holds a key for the provider.
+`overridden_by` and `note` are there when the provider's own variable is set,
+which wins over a stored key. Bad arguments and an empty key exit 2, a config
+file that can not be read or written 10.
 
 Cross-kind: `sync --from <store> --to <store> [--on-conflict error|skip|overwrite|newer]` (aliases: `fail`, `abort`; `report`; `force`, `source`; `latest`),
 `call <operation> [--kind plan|story] [--params '{…}'|file|-]`, `ops`,
@@ -5474,6 +5658,10 @@ the environment:
 | `memory.minPrompts` | | `2` | fewest prompts a session needs for a note |
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
+| `planReview.reviewers` | `CLUED_PLAN_REVIEW_REVIEWERS` | `[]` | the reviewers preselected when a plan review is offered (`["codex", "gemini"]`; the variable: `codex,gemini`), shown to the user and never used without asking: `codex`, `claude`, `antigravity`, `openai`, `gemini`, `anthropic`. Loading the file does not check the names. Nothing in `planReview` can be set by `mind-palace.config.yaml` (section 11.2), where it is an unknown key and so an error, and `session config-pull` neither sends it nor takes it from a server |
+| `planReview.models` | `CLUED_PLAN_REVIEW_MODELS` | `{}` | the model a reviewer uses instead of its default, by reviewer (`{"<reviewer>": "<model>"}`). The variable, `<reviewer>=<model>` pairs separated by commas, replaces the whole map; a pair without both parts is skipped, and with no usable pair the file's map stays |
+| `planReview.timeoutSeconds` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | (unset) | the time limit of every reviewer, a whole number of seconds. Unset, each reviewer has its own: 900 for `gemini`, 300 for the others. A value that is not positive means unset in the file and is ignored in the variable |
+| `planReview.keys` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | `{}` | API keys by provider (`openai`, `anthropic`, `gemini`), stored by `plan review-key set`. The provider's own variable, when not blank, wins over the stored key; there is no `CLUED_*` variable. Secrets: never printed, logged or sent to a clued server |
 | `statusLine` | `CLUED_STATUS_LINE` | `false` | `register-hooks` makes `hook status` the Claude Code status line, keeping the previous command in `statusline.json` to run after each sample, and puts it back when unset |
 | `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the lines of Codex's rollout files stored: by the daemon in local mode (section 4.3.1), by Codex's hooks in remote mode (section 4.4.2), on a server with the capability `transcriptLines`. Off, nothing in `codexSessionsDir` is opened or listed, but by `session backfill --codex`. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
 | `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | where Codex keeps its rollout files. A leading `~` is expanded, and a relative path (`CODEX_HOME` too) is below the home folder, never the daemon's working folder; the default only builds the path, it never stats or creates the folder |

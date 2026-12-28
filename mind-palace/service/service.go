@@ -40,7 +40,8 @@ type Palace struct {
 	randomID func() string
 	// mu serialises id allocation across kinds.
 	mu sync.Mutex
-	// claimMu serialises claims within the process (see Service.Claim).
+	// claimMu serialises claims and updates with an expected `updated` within
+	// the process (see Service.Claim, Service.UpdateExpected).
 	claimMu  sync.Mutex
 	services map[string]*Service
 	// session is the Claude Code session writes are credited to ("" for
@@ -394,13 +395,41 @@ func (s *Service) sameKindLinks(fm *model.FrontMatter) []model.Link {
 // document, then publishes. Nothing in it may wait: the document was read
 // before, and Put replaces whatever was written since.
 func (s *Service) save(ctx context.Context, d *model.Document, op string, action string) (*model.Document, error) {
+	updated := s.timestamp()
+	if action == events.ActionCreated {
+		updated = d.FrontMatter.Created
+	}
+	return s.write(ctx, d, op, action, updated, s.palace.store.Put)
+}
+
+// saveIf is save for UpdateExpected: it writes only while the stored
+// document's `updated` is still prev, and is a Conflict otherwise.
+func (s *Service) saveIf(ctx context.Context, d *model.Document, prev string) (*model.Document, error) {
+	// The new updated must differ from prev, or a second writer that expects
+	// prev passes too: it has milliseconds, and two writes fit into one.
+	now := s.palace.now()
+	updated := now.UTC().Format(TimestampLayout)
+	if have, err := model.NormalizeTimestamp(prev); err == nil && have == updated {
+		updated = now.Add(time.Millisecond).UTC().Format(TimestampLayout)
+	}
+	saved, err := s.write(ctx, d, "update", events.ActionUpdated, updated, func(ctx context.Context, d *model.Document) error {
+		return store.PutIf(ctx, s.palace.store, d, prev)
+	})
+	if errors.Is(err, store.ErrPrecondition) {
+		cur, gerr := s.resolve(ctx, d.ID(), false)
+		if gerr != nil {
+			return nil, gerr
+		}
+		return nil, s.changedSinceRead(d.ID(), cur.FrontMatter.Updated, err)
+	}
+	return saved, err
+}
+
+// write is what save and saveIf share; put stores the document.
+func (s *Service) write(ctx context.Context, d *model.Document, op, action, updated string, put func(context.Context, *model.Document) error) (*model.Document, error) {
 	d.Kind = s.kind.Name
 	s.creditSession(ctx, d)
-	if action == events.ActionCreated {
-		d.FrontMatter.Updated = d.FrontMatter.Created
-	} else {
-		d.FrontMatter.Updated = s.timestamp()
-	}
+	d.FrontMatter.Updated = updated
 	d.Content = markdown.SetH1(d.Content, d.FrontMatter.Title)
 	problems, err := s.check(d)
 	if err != nil {
@@ -409,7 +438,7 @@ func (s *Service) save(ctx context.Context, d *model.Document, op string, action
 	if len(problems) > 0 {
 		return nil, &Error{Kind: KindValidation, Message: fmt.Sprintf("%s: %s %s failed validation", op, s.kind.Name, d.ID()), Problems: problems}
 	}
-	err = s.palace.store.Put(store.WithOperation(ctx, op), d)
+	err = put(store.WithOperation(ctx, op), d)
 	var fe *store.FanoutError
 	if errors.As(err, &fe) {
 		s.publish(action, d, op)

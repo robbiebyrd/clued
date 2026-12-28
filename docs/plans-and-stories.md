@@ -130,7 +130,222 @@ skill by name. It writes no code.
 
 At the end it shows you the design for corrections, sets the type to `dsgn`,
 and offers to write the implementation plan that links the design as its
-parent. It does not start implementing.
+parent. It does not start implementing. It can also have the design
+[reviewed by other models](#a-review-by-other-models).
+
+## A review by other models
+
+The model that wrote a design is a poor judge of it. `mind-palace plan review`
+sends a design to one or more other AI models and prints what they would
+change, in one format. It helps most before the implementation plan is
+written, while a change is still cheap. Only a design can be reviewed: a plan
+of type `dsgn`, or a draft of one (`drft`).
+
+**The text leaves your machine for each reviewer's company.** Look at the
+[reviewers](#who-receives-what) and at the dry run before you send anything.
+
+```bash
+mind-palace plan reviewers                             # who is ready; nothing of a plan is sent
+mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
+mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
+mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run
+mind-palace plan review 0043-r7l --reviewer codex --repository   # Codex may also read the repository, unmasked
+mind-palace plan review-key set openai                 # store an API key; asks for it
+```
+
+`--dry-run` prints the whole text as `prompt`, its size as `bytes`, and under
+`masked` the names of the masking rules that found something. With the same
+`--focus` and `--repository`, a review of the unchanged plan sends that same text. To be sure of
+it, give the `digest` that the dry run prints in `--expect`: if the plan, the
+focus or the masking changed in between, the command stops and sends nothing.
+`--reviewer`
+can be repeated and takes a model after a colon (`openai:<model>`). This is
+not `mind-palace review`, which lists finished plans and stories whose status
+is still open.
+
+### Who receives what
+
+| Reviewer | Company that receives the text | Signs in with | Can read | Default model |
+|---|---|---|---|---|
+| `codex` | OpenAI | The login of the installed Codex CLI (`codex login`); without one, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included. Outside the folder it starts in only the system folders and Codex's own program: clued checks that before each review, and does not start Codex when it does not hold ([more](#when-codex-is-not-confined)) | `gpt-6.3-astra` |
+| `claude` | Anthropic | The login of the installed Claude Code (`claude auth login`); without one, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`. A [cloud](#a-login-in-the-environment) that is switched on gets the text in place of Anthropic | Only the text that is sent, from an empty folder. With `--repository` also **every file in the repository**, the unmasked plan file and files that git ignores included | `claude-opus-5-6` |
+| `antigravity` | Google | The login of the installed Antigravity CLI (`agy login`) | Only the text that is sent: it runs in an empty folder and is denied every file and command. It can search the web | `gemini-helium-high` |
+| `openai` | OpenAI | `OPENAI_API_KEY`, or the stored key `openai` | Only the text that is sent | `gpt-6.3-astra` |
+| `gemini` | Google | `GEMINI_API_KEY`, or the stored key `gemini` | Only the text that is sent | `gemini-4-neon` |
+| `anthropic` | Anthropic | `ANTHROPIC_API_KEY`, or the stored key `anthropic` | Only the text that is sent | `claude-opus-5-6` |
+
+The text is clued's instructions to the reviewer, your `--focus` and the plan
+without its front matter. Masking covers only this text. `codex` and `claude`
+start in an empty folder that is removed afterwards. With `--repository` they
+start in the repository and can check the plan against the code, but what they
+read there is not masked and can go to their company. The flag is for one run,
+and no setting turns it on; `antigravity` and an API reviewer get the text
+alone in any case.
+All three installed CLIs are started so that they
+change no files, and without the variables of your environment that look like
+a secret by name or by value; the commands that `codex` runs see only `HOME`,
+`PATH` and the like. None of them reads your files outside the folder it starts in: the
+plugin's config file with its stored keys is out of their reach. `plan
+reviewers` prints these warnings as `notice`.
+
+Three things to know about `antigravity`. `agy` keeps a transcript of each
+review, the text and the answer, in `~/.gemini/antigravity-cli/brain` on your
+machine; clued removes the conversation from the list of `agy`, but not after a
+review that ran into the time limit. The hooks, MCP servers and `GEMINI.md` of
+your own Antigravity settings can still be loaded. And a login made over SSH
+may not be found in a desktop session: sign in there too.
+
+For `gemini` the notice is about Google's terms:
+
+> On the unpaid tier of the Gemini API, Google may use what is sent to improve
+> its products, and human reviewers may read it: do not send confidential text
+> there. With a key of a project that has active billing, Google does not use
+> it to improve its products.
+
+### A login in the environment
+
+`codex` and `claude` use their stored login. With one, every variable that
+could sign them in at their company in another way is removed, so that a key
+in your shell does not pay for what your subscription covers. Without a stored
+login they keep the login variables of the table above.
+
+A cloud is another matter, because it decides who gets the plan. When
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX`
+or `CLAUDE_CODE_USE_FOUNDRY` is on, `claude` keeps that switch and the
+credentials of that cloud, with or without a stored login, as your own Claude
+Code does: the AWS access key, session token, Bedrock API key and
+`AWS_SHARED_CREDENTIALS_FILE`, or `GOOGLE_APPLICATION_CREDENTIALS`, or
+`ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_AUTH_TOKEN`. The plan then
+goes to that cloud and not to Anthropic itself, and the `notice` says so.
+
+The switch has to be a variable of your environment. One that is only in
+Claude Code's `settings.json`, like an `apiKeyHelper` there, does not count: a
+review leaves your Claude Code settings unread, so that no plugin or hook of
+yours runs in it. `claude` then reviews with its stored login, or is
+`no_login`.
+
+The switch of any other provider, such as Claude Platform on AWS or on Google
+Cloud, and the variables of workload identity federation are removed:
+`claude` then reviews with its stored login, or is `no_login`.
+`ANTHROPIC_BASE_URL` stays, so a gateway that you set up gets the plan as it
+does from your own Claude Code; the `notice` does not mention it.
+
+The `notice` names the variables that a reviewer is given, never their
+values, and a value that the CLI repeats is taken out of the result.
+
+### When Codex is not confined
+
+clued tries Codex's confinement with `codex sandbox`, which asks no model.
+Where it does not hold, such as with a Codex that does not know permission
+profiles, `plan reviewers` says `not_confined`, and Codex is not started.
+Update Codex, or choose `openai`, which gets only the text.
+
+`plan review --unconfined` starts Codex there all the same, for that run. Its
+commands can not write and have no network then, but **they can read every file
+that you can read**, your logins and keys included, and what they read can go
+to OpenAI. The review has a `warning` that says so. Where the confinement
+holds, the flag changes nothing. No setting turns it on.
+
+### What is masked
+
+| In the text | Becomes |
+|---|---|
+| A credential that a built-in rule knows: an API key that starts with `sk-`, an AWS access key id, a JWT, a GitHub or Slack token, a PEM private key, the login in an address | `[REDACTED:<rule>]` |
+| A private span, `<private>…</private>` | `[PRIVATE]` |
+| A match of one of your [`redactPatterns`](session-capture.md#configuration) | `[REDACTED:pattern-<n>]` |
+
+- Masking finds credentials, **not business secrets**. A customer's name or an
+  unannounced product is sent as it stands, unless it is in a private span or
+  one of your patterns matches it.
+- Private tags must pair up. A plan or a focus with a span that is never
+  closed, a span inside another, or a closing tag alone is not sent: the
+  command stops and names the line. That also happens to a plan that only
+  names the opening tag, so write the tag in another way there.
+- These rules always apply to a review, whatever `redactAtCapture` says. When
+  one of your patterns is invalid, or the config file can not be read, nothing
+  is sent.
+- What a reviewer answers is masked before it is printed, with the same rules
+  and against what the plan's private spans hold, since a reviewer that reads
+  files can quote a secret or a private span. This finds a quote as it
+  stands, not a part of a private line or a secret written in another form.
+
+### API keys
+
+`openai`, `gemini` and `anthropic` need a key. Store it yourself, in a terminal
+of your own and not through an agent, whose session clued records:
+
+```bash
+mind-palace plan review-key set openai      # type or paste the key; it is not shown
+<command that prints the key> | mind-palace plan review-key set openai
+mind-palace plan review-key remove openai
+```
+
+The key is never taken from an argument, where the shell's history would keep
+it. It is stored in the plugin's config file
+(`~/.claude/plugins/data/clued/config.json`), which is written with mode
+`0600`, and is never printed. The provider's own variable (`OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) wins over a stored key; `plan reviewers`
+says under `key_source` which one is used. `codex` and `claude` do not use
+stored keys.
+
+### Settings
+
+These are in the same config file, never in the repository's
+`mind-palace.config.yaml`: a cloned repository can not choose where your plan
+goes.
+
+| Key | Variable | What it sets |
+|---|---|---|
+| `planReview.reviewers` | `CLUED_PLAN_REVIEW_REVIEWERS` (`codex,openai`) | The reviewers marked as preselected when a review is offered. The command itself always needs `--reviewer` |
+| `planReview.models` | `CLUED_PLAN_REVIEW_MODELS` (`codex=<model>,claude=<model>`) | The model of a reviewer in place of its default; `--reviewer name:model` wins over it |
+| `planReview.timeoutSeconds` | `CLUED_PLAN_REVIEW_TIMEOUT_SECONDS` | The time limit of every reviewer; unset, each has its own ([time and cost](#time-and-cost)). `--timeout 10m` wins over it |
+
+### Time and cost
+
+The reviewers run at the same time, each with its own limit: 15 minutes
+for `gemini`, which can think for long on a hard prompt, and 5 minutes for the
+others, unless you set another. `plan reviewers` shows it as `timeout_seconds`. A review
+takes as long as its slowest reviewer. `codex` and
+`claude` spend from your subscription or key, the API reviewers from the key's
+account. An answer that is not in the asked format is asked for once more,
+within the same limit, and that costs tokens too.
+
+The result has the tokens of each review when the reviewer reports them, and
+`cost_usd`, an estimate and not a bill, only when clued's price table knows
+the model. Of Google's models the built-in table has `gemini-4-carbon`,
+`gemini-4-neon`, `gemini-4-hydrogen` and `gemini-helium`;
+[`modelPrices`](session-capture.md#configuration) adds others.
+
+### The result
+
+Each reviewer that succeeded gives a `verdict` (`ready`, `needs_changes` or
+`rethink`), a `summary`, `findings`, each with a `severity` (`blocker`, `major`
+or `minor`), the section, the evidence and a suggestion, and `questions` for
+you. Findings are the claims of another model: check them before you change
+the plan.
+
+One reviewer failing does not stop the others. Its `status` is then not `ok`,
+and `reason` says why:
+
+| `status` | Meaning |
+|---|---|
+| `failed` | Not ready (then nobody was contacted), a login or key that was not accepted, a rate limit, a plan too large for the model, or another error |
+| `timeout` | No answer within the limit |
+| `refused` | The model refused to review the plan |
+| `invalid_answer` | Twice not in the asked format; `answer` has the text |
+
+The exit code is 1 when no reviewer gave a review. The exact JSON and the other
+exit codes are in [PROTOCOL.md](../PROTOCOL.md#9-the-command-line).
+
+### From the brainstorming skill
+
+`clued-brainstorm` offers a review once the design is written. It lists the
+reviewers that are ready with their companies, and recommends one from another
+company than the agent's own model, which shares fewer of its blind spots. It
+sends nothing before you have chosen. Whether `codex` or `claude` may read the
+repository is a question of its own, and no answer means no. Then it checks the findings against the
+plan and the code, and works through them with you: those that would change a
+decision come to you one at a time.
 
 ## Session ids in documents
 

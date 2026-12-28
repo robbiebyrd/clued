@@ -33,6 +33,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/planreview"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
 	"github.com/robbiebyrd/clued/mind-palace/service"
@@ -96,11 +97,18 @@ type App struct {
 	// mode: `mcp` started inside a Codex plugin cache opens the cache's
 	// palace only to describe its tools.
 	localOnly bool
+	// reviewers lists the reviewers of `plan review`; tests put fakes in.
+	reviewers func(planreview.Settings) []planreview.Reviewer
+	// terminalSecret returns how to read a line from the terminal on stdin
+	// without echo, nil when stdin is no terminal; tests replace it.
+	terminalSecret func() func() ([]byte, error)
 }
 
 // New returns an App bound to the standard streams.
 func New() *App {
-	return &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All()}
+	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All(), reviewers: planreview.All}
+	a.terminalSecret = a.stdinSecret
+	return a
 }
 
 // Main runs the mind-palace CLI and returns the exit code.
@@ -436,6 +444,9 @@ func (a *App) kindGroup(k *kind.Kind) *cobra.Command {
 	if k.WorkLog {
 		c.AddCommand(kc.logCmd())
 	}
+	if k.Reviewable {
+		c.AddCommand(kc.planReviewCmd(), kc.planReviewersCmd(), kc.planReviewKeyCmd())
+	}
 	return c
 }
 
@@ -529,7 +540,7 @@ func (kc *kindCommands) listCmd() *cobra.Command {
 }
 
 func (kc *kindCommands) updateCmd() *cobra.Command {
-	var content string
+	var content, expected string
 	c := &cobra.Command{
 		Use:   "update " + kc.arg() + " --content body.md",
 		Short: fmt.Sprintf("Replace a %s's content (front matter unchanged apart from updated)", kc.k.Title),
@@ -542,10 +553,15 @@ func (kc *kindCommands) updateCmd() *cobra.Command {
 			if err != nil {
 				return kc.badRequest(err.Error())
 			}
-			return kc.run(cmd, "update", ops.UpdateParams{Document: args[0], Content: data})
+			p := ops.UpdateParams{Document: args[0], Content: data}
+			if cmd.Flags().Changed("expected-updated") {
+				p.ExpectedUpdated = &expected
+			}
+			return kc.run(cmd, "update", p)
 		},
 	}
 	c.Flags().StringVarP(&content, "content", "c", "", "Markdown file with the new content, or - for stdin")
+	c.Flags().StringVar(&expected, "expected-updated", "", fmt.Sprintf("the %s's updated as you read it: a Conflict, and nothing written, when it changed since", kc.k.Name))
 	return c
 }
 

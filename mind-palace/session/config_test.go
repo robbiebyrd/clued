@@ -19,6 +19,8 @@ var configEnvKeys = []string{
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CAPTURE_LINKS", "CLUED_TICKET_PROJECTS", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
 	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH", "CLUED_OTLP_PORT",
 	"CLUED_PEER_GUARD", "CLUED_CODEX_CAPTURE", "CLUED_CODEX_SESSIONS_DIR", "CODEX_HOME",
+	"CLUED_PLAN_REVIEW_REVIEWERS", "CLUED_PLAN_REVIEW_MODELS", "CLUED_PLAN_REVIEW_TIMEOUT_SECONDS",
+	"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -451,6 +453,7 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		OTLPCertDir:          filepath.Join(dir, "otlp-tls"),
 		CodeSyncMaxFileBytes: DefaultCodeSyncMaxFileBytes,
 		Memory:               MemoryConfig{Engine: "extract", Model: "haiku", MaxRunsPerDay: 20, MinPrompts: 2, BudgetTokens: 1500},
+		PlanReview:           PlanReview{Reviewers: []string{}, Models: map[string]string{}, Keys: PlanReviewKeys{}},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("LoadConfig = %+v\nwant        %+v", cfg, want)

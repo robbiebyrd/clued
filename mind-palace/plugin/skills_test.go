@@ -423,6 +423,7 @@ func TestSkillsSetupKeepsTheOtherKeysOfTheConfig(t *testing.T) {
 		"codexCapture": true, "codexSessionsDir": "~/codex/sessions", "excludePaths": []any{"~/work/client-*"},
 		"redactPatterns": []any{"a'b"}, "otelHeaders": map[string]any{"Authorization": "x"}, "statusLine": false,
 		"socketPath": "~/sock/d.sock", "walPath": "~/wal/events.wal", "retentionDays": 30.0,
+		"planReview": map[string]any{"reviewers": []any{"codex"}, "keys": map[string]any{"openai": "FAKE-key"}},
 	}
 	for name, tc := range map[string]struct {
 		block string
