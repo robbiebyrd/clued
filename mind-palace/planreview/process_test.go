@@ -862,6 +862,34 @@ func TestTheNoticeNamesTheProviderThatClaudeCodeNames(t *testing.T) {
 	}
 }
 
+// A provider that Claude Code names without any variable, as a managed
+// settings file could switch one on, gets the text of the review too: the
+// notice names it, and its credentials are kept.
+func TestAProviderWithoutAVariableIsNamed(t *testing.T) {
+	for provider, want := range map[string]string{
+		"bedrock": "send the text to Amazon Bedrock, not to Anthropic itself",
+		"later":   `send the text to the provider "later", not to Anthropic itself`,
+	} {
+		dir := fakeCLI(t, NameClaude, fakeConfig{Status: `{"loggedIn": true, "apiProvider": "` + provider + `"}`, Review: goodAnswer(t, NameClaude)})
+		t.Setenv("AWS_ACCESS_KEY_ID", loginMarker)
+		t.Setenv("ANTHROPIC_API_KEY", loginMarker+"-key")
+		a := claudeReviewer{}.Check(t.Context())
+		if !a.Ready() || !strings.Contains(a.Notice, want) || strings.Contains(a.Notice, "ANTHROPIC_API_KEY") {
+			t.Errorf("%s: %+v", provider, a)
+		}
+		if _, err := (claudeReviewer{}).Review(t.Context(), request(t)); err != nil {
+			t.Fatal(err)
+		}
+		review := lastCall(t, dir)
+		if _, ok := review.env("AWS_ACCESS_KEY_ID"); ok != (provider == "bedrock") || strings.Contains(a.Notice, "AWS_ACCESS_KEY_ID") != ok {
+			t.Errorf("%s: the credential of Amazon was kept: %t, notice %q", provider, ok, a.Notice)
+		}
+		if _, ok := review.env("ANTHROPIC_API_KEY"); ok {
+			t.Errorf("%s: the key of Anthropic was kept", provider)
+		}
+	}
+}
+
 // The credentials of a cloud alone are no login, and a switch that is off
 // passes none.
 func TestCloudCredentialsNeedTheirSwitch(t *testing.T) {

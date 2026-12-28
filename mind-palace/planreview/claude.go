@@ -155,7 +155,7 @@ func (s claudeSignIn) ready() bool    { return s.stored || len(s.login)+len(s.cl
 func claudeLogin(ctx context.Context) (claudeSignIn, error) {
 	// Without the login variables and the switches: with any of them the
 	// answer is always yes.
-	stored, _, err := claudeStatus(ctx, nil)
+	stored, provider, err := claudeStatus(ctx, nil)
 	if err != nil {
 		return claudeSignIn{}, err
 	}
@@ -172,6 +172,17 @@ func claudeLogin(ctx context.Context) (claudeSignIn, error) {
 		}
 	}
 	if len(names) == 0 {
+		// A provider that is on without any variable, as a managed settings
+		// file could do, which --restricted may still read: the review
+		// has it too.
+		if provider != "" && provider != claudeOwnProvider {
+			s.clouds = []string{claudeProviderName(provider)}
+			for _, cloud := range claudeClouds {
+				if slices.Contains(cloud.providers, provider) {
+					s.cloud = variablesSet(cloud.credentials...)
+				}
+			}
+		}
 		return s, nil
 	}
 	signedIn, provider, err := claudeStatus(ctx, s.kept())
@@ -206,8 +217,11 @@ func (s claudeSignIn) notice() string {
 	if len(s.clouds) == 0 {
 		return notice
 	}
-	return notice + " Claude Code is set up to send the text to " + strings.Join(s.clouds, " or ") + ", not to Anthropic itself." +
-		" For that it is given these variables of your environment, with or without a stored login: " + strings.Join(s.cloud, ", ") + "."
+	notice += " Claude Code is set up to send the text to " + strings.Join(s.clouds, " or ") + ", not to Anthropic itself."
+	if len(s.cloud) > 0 {
+		notice += " For that it is given these variables of your environment, with or without a stored login: " + strings.Join(s.cloud, ", ") + "."
+	}
+	return notice
 }
 
 func (claudeReviewer) Check(ctx context.Context) Availability {
@@ -321,8 +335,10 @@ func (o claudeOutput) err(res cliResult, model, dir string, s claudeSignIn) erro
 	case o.APIError == "no_credential", o.APIErrorStatus == 401:
 		kept := strings.Join(s.kept(), ", ")
 		switch {
-		case len(s.clouds) > 0: // a login at Anthropic would not be used
+		case len(s.clouds) > 0 && kept != "": // a login at Anthropic would not be used
 			return fmt.Errorf("%w by %s: correct %s", ErrUnauthorized, strings.Join(s.clouds, " or "), kept)
+		case len(s.clouds) > 0:
+			return fmt.Errorf("%w by %s, which Claude Code is set up for without a variable of your environment", ErrUnauthorized, strings.Join(s.clouds, " or "))
 		case kept != "":
 			return fmt.Errorf("%w: correct %s, or run `%s`", ErrUnauthorized, kept, claudeLoginFix)
 		}

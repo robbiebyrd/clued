@@ -443,7 +443,10 @@ Seen on 2026-12-28 with the pinned versions, an empty `CLAUDE_CONFIG_DIR` or
   and, when a switch is kept, once more with the environment of the review.
   The cloud that the notice names is the `apiProvider` of that second answer.
   When it is `firstParty` the switch does nothing and is not passed on, nor
-  are its credentials.
+  are its credentials. When the first answer already names another provider
+  than `firstParty`, with no switch in the environment, the review has that
+  provider too: the notice names it, and the credentials of that cloud are
+  kept. This was not seen; a managed settings file could do it.
 - With `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` it says
   `loggedIn: true` (`oauth_token`, `firstParty`) with no login stored.
 - With `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and its scopes it says `false`: only
