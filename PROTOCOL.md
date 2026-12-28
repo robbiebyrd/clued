@@ -1415,6 +1415,12 @@ would have made small enough is therefore not stored either. The daemon logs one
 error line with the session and the file (`artifact`), and looks at the file
 again when it changes.
 
+A file-history file is stored as it is, as base64, also with `redactAtCapture`
+on: no masking rule and no `<private>` span is applied to it, and its blob has
+no `redacted`. A restore (section 9) therefore writes back the bytes that were
+read. It is not stored for a session under `excludePaths`, or with
+`captureContent` set to `false`.
+
 An event of Codex names a rollout file instead. With `codexCapture` off the
 rule above holds for it too: the path is outside `projectsDir`, so it is not
 read.

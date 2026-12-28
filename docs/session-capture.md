@@ -95,12 +95,18 @@ sessions that an earlier version stored; `server run` does it for a server's.
 With `redactAtCapture` on, every write is masked first (see
 [Configuration](#configuration)): the store, the server and every backup
 hold `[REDACTED:<rule>]` where the secret was, and the document lists the
-rules under `redacted`. Sessions under `excludePaths` are not written at
-all; `session forget` takes back what was, and `retentionDays` bounds how
-long MongoDB keeps the rest. With `captureContent` set to `false` only
-metadata is written: sessions, which events and tools ran, file paths,
-timestamps, models and usage, but no transcript, prompt, tool input or
-output, title or link.
+rules under `redacted`. One thing is stored as it is: a file of Claude
+Code's file history, the copy it keeps of a file before an agent edits it.
+Masking would change the file that `session restore` writes back, so no rule
+and no `<private>` span is applied to it: a key in a `.env` file that an
+agent edited is in the store, and on the server, in clear. Only
+`excludePaths` and `captureContent` keep these copies out, and both keep out
+all of them. Sessions under `excludePaths` are not written at all; `session
+forget` takes back what was, and `retentionDays` bounds how long MongoDB
+keeps the rest. With `captureContent` set to `false` only metadata is
+written: sessions, which events and tools ran, file paths, timestamps,
+models and usage, but no transcript, prompt, tool input or output, title or
+link.
 
 ## Linked artifacts
 
