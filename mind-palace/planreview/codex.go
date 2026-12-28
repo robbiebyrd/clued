@@ -31,6 +31,10 @@ type codexReviewer struct{ settings Settings }
 func (codexReviewer) Name() string    { return NameCodex }
 func (codexReviewer) Company() string { return CompanyOpenAI }
 
+func (r codexReviewer) Model() string {
+	return r.settings.model(NameCodex, "", codexDefaultModel)
+}
+
 // codexNotice is what the user is told before Codex reviews: what its
 // commands can read (testdata/README.md).
 const codexNotice = "Codex gets the masked text and starts in an empty folder. " +

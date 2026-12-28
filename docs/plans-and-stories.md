@@ -146,22 +146,26 @@ of type `dsgn`, or a draft of one (`drft`).
 
 ```bash
 mind-palace plan reviewers                             # who is ready; nothing of a plan is sent
-mind-palace plan review 0043-r7l --dry-run             # the exact text that would be sent; contacts no reviewer
-mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling"
-mind-palace plan review 0043-r7l --reviewer codex --expect sha256:…   # only the text of that dry run
-mind-palace plan review 0043-r7l --reviewer codex --repository   # Codex may also read the repository, unmasked
+mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling" --dry-run
+                                                       # the exact text, who would get it, and a digest; contacts no reviewer
+mind-palace plan review 0043-r7l --reviewer codex --reviewer openai --focus "the error handling" --expect sha256:…
+                                                       # sends what that dry run showed
 mind-palace plan review-key set openai                 # store an API key; asks for it
 ```
 
-`--dry-run` prints the whole text as `prompt`, its size as `bytes`, and under
-`masked` the names of the masking rules that found something. With the same
-`--focus` and `--repository`, a review of the unchanged plan sends that same text. To be sure of
-it, give the `digest` that the dry run prints in `--expect`: if the plan, the
-focus or the masking changed in between, the command stops and sends nothing.
-`--reviewer`
-can be repeated and takes a model after a colon (`openai:<model>`). This is
-not `mind-palace review`, which lists finished plans and stories whose status
-is still open.
+A review takes two commands: a dry run, then the same command with the
+`digest` that it printed in `--expect` in place of `--dry-run`. Without
+`--expect` nothing is ever sent. `--dry-run` prints the whole text as `prompt`,
+its size as `bytes`, under `masked` the names of the masking rules that found
+something, and under `recipients` each reviewer with its company and model. If
+the plan, the focus, the masking, a reviewer, its model, `--repository` or
+`--unconfined` is another one than in the dry run, the command stops and sends
+nothing. The model counts also when it comes from your settings; the order of
+the reviewers does not. A dry run without `--reviewer` shows the text only and
+prints no `digest`. With `--repository`, in both commands, `codex` and `claude`
+may also read the repository, unmasked. `--reviewer` can be repeated and takes
+a model after a colon (`openai:<model>`). This is not `mind-palace review`,
+which lists finished plans and stories whose status is still open.
 
 ### Who receives what
 
@@ -240,7 +244,8 @@ Where it does not hold, such as with a Codex that does not know permission
 profiles, `plan reviewers` says `not_confined`, and Codex is not started.
 Update Codex, or choose `openai`, which gets only the text.
 
-`plan review --unconfined` starts Codex there all the same, for that run. Its
+`plan review --unconfined`, in the dry run and in the send, starts Codex there
+all the same, for that run. Its
 commands can not write and have no network then, but **they can read every file
 that you can read**, your logins and keys included, and what they read can go
 to OpenAI. The review has a `warning` that says so. Where the confinement

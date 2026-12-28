@@ -63,10 +63,6 @@ var (
 	ErrInvalidAnswer = errors.New("the answer does not have the asked format")
 )
 
-// ErrChanged is the error of Run when the text is not the one of Options.Expect.
-var ErrChanged = errors.New("the plan changed since the dry run, or the focus, a masking pattern or clued itself did, so nothing was sent; " +
-	"do the dry run again and confirm the new text")
-
 // Reviewer is one way to have a plan reviewed. Its methods can be called from
 // several goroutines at once.
 type Reviewer interface {
@@ -74,6 +70,9 @@ type Reviewer interface {
 	Name() string
 	// Company is who receives the plan: one of the Company constants.
 	Company() string
+	// Model is the model that Review uses for a Request without one: the one
+	// the user named, else the configured one, else the adapter's default.
+	Model() string
 	// Check reports whether the reviewer can be used, without contacting anyone.
 	Check(ctx context.Context) Availability
 	// Review sends the prompt once and returns the answer, read with
@@ -125,8 +124,8 @@ type Request struct {
 	Dir string
 	// Unconfined is Options.Unconfined.
 	Unconfined bool
-	// Model is the model the user asked for in this run; empty means the
-	// configured one or the adapter's default (Settings).
+	// Model is the model to ask. Run always sets it, to Reviewer.Model, which
+	// is what the digest binds; empty means the same one.
 	Model string
 	// Schema is the JSON Schema of the answer.
 	Schema []byte
@@ -158,9 +157,10 @@ type Options struct {
 	Unconfined bool
 	// RedactPatterns are the user's redactPatterns.
 	RedactPatterns []string
-	// Expect is the digest of the text the user agreed to send. When the text
-	// is another one, Run contacts nobody and returns ErrChanged. Empty means
-	// that any text is sent.
+	// Expect is the digest of the DryRun that the user agreed to. When the
+	// text, a reviewer, its model, the access to the repository or Unconfined
+	// is another one, Run contacts nobody and returns ErrChanged; without a
+	// digest it does the same and returns ErrNoDryRun.
 	Expect string
 	// Cost returns what the tokens of a review cost in US dollars, and false
 	// for a model whose price it does not know. It may be nil.
@@ -172,12 +172,14 @@ type Result struct {
 	Plan string `json:"plan"`
 	// Updated is the `updated` time of the plan that was reviewed.
 	Updated string `json:"updated"`
-	// Digest names the text that was sent, as Prompt.Digest does.
+	// Digest names what was sent and to whom, as Preview.Digest does.
 	Digest string `json:"digest"`
 	// Masked names the masking rules that fired; never nil.
 	Masked []string `json:"masked"`
 	// Repository says whether the CLI reviewers could read the repository.
 	Repository bool `json:"repository"`
+	// Unconfined is Options.Unconfined.
+	Unconfined bool `json:"unconfined"`
 	// Reviews has one entry for each reviewer, in the order asked for.
 	Reviews []Review `json:"reviews"`
 }
@@ -222,26 +224,22 @@ type Review struct {
 // What goes wrong with one of them is in its Review and touches no other: a
 // reviewer whose Check says it is not ready is not contacted, and its Review
 // says why. The error is for what stops the run before anyone is contacted,
-// such as an invalid masking pattern or a text that is not the expected one.
+// such as an invalid masking pattern, or a digest that is missing or is not
+// the one of this send.
 func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Result, error) {
 	if len(reviewers) == 0 {
 		return Result{}, errors.New("no reviewer was chosen")
 	}
-	prompt, err := BuildPrompt(in, opts.RedactPatterns)
-	if err != nil {
+	bound, reqs, err := prepare(reviewers, in, opts)
+	switch {
+	case err != nil:
 		return Result{}, err
-	}
-	// The digest is taken of the requests themselves, not of prompt.
-	reqs, texts := make([]Request, len(reviewers)), make([]string, len(reviewers))
-	for i := range reviewers {
-		reqs[i] = Request{Prompt: prompt.Text, Dir: in.Dir, Unconfined: opts.Unconfined, Schema: Schema()}
-		texts[i] = reqs[i].Prompt
-	}
-	digest := digestTexts(texts)
-	if opts.Expect != "" && opts.Expect != digest {
+	case opts.Expect == "":
+		return Result{}, ErrNoDryRun
+	case opts.Expect != bound.Digest:
 		return Result{}, ErrChanged
 	}
-	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: digest, Masked: prompt.Masked, Repository: in.Dir != "", Reviews: make([]Review, len(reviewers))}
+	res := Result{Plan: in.Plan, Updated: in.Updated, Digest: bound.Digest, Masked: bound.Masked, Repository: bound.Repository, Unconfined: bound.Unconfined, Reviews: make([]Review, len(reviewers))}
 	var wg sync.WaitGroup
 	for i, r := range reviewers {
 		wg.Go(func() {
@@ -251,7 +249,7 @@ func Run(ctx context.Context, reviewers []Reviewer, in Input, opts Options) (Res
 	wg.Wait()
 	for i := range res.Reviews {
 		r := &res.Reviews[i]
-		r.mask(prompt)
+		r.mask(bound.Prompt)
 		// One after the other: Cost need not be safe for concurrent use.
 		if opts.Cost != nil && r.Usage != (Usage{}) {
 			if usd, ok := opts.Cost(r.Model, r.Usage); ok {
@@ -286,9 +284,6 @@ func (r *Review) mask(p Prompt) {
 
 // review asks one reviewer, and once more after an invalid answer.
 func review(ctx context.Context, r Reviewer, req Request, timeout time.Duration) Review {
-	if m, ok := r.(withModel); ok {
-		req.Model = m.model // also names the model when the reviewer fails
-	}
 	available, err := check(ctx, r)
 	if err != nil || !available.Ready() && !(req.Unconfined && available.State == StateNotConfined) {
 		out := Review{Reviewer: r.Name(), Model: req.Model, Status: StatusFailed, Reason: available.why()}

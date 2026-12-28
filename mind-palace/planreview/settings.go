@@ -116,6 +116,8 @@ type withModel struct {
 	model string
 }
 
+func (m withModel) Model() string { return m.model }
+
 func (m withModel) Review(ctx context.Context, req Request) (Answer, error) {
 	req.Model = m.model
 	return m.Reviewer.Review(ctx, req)

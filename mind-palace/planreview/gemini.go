@@ -46,6 +46,10 @@ func newGemini(s Settings) *gemini { return &gemini{settings: s, base: geminiBas
 func (*gemini) Name() string    { return NameGemini }
 func (*gemini) Company() string { return CompanyGoogle }
 
+func (g *gemini) Model() string {
+	return g.settings.model(NameGemini, "", geminiModel)
+}
+
 // Check gives the notice also without a key, so that the user reads it before
 // storing one.
 func (g *gemini) Check(context.Context) Availability {

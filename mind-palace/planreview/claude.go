@@ -84,6 +84,10 @@ type claudeReviewer struct{ settings Settings }
 func (claudeReviewer) Name() string    { return NameClaude }
 func (claudeReviewer) Company() string { return CompanyAnthropic }
 
+func (r claudeReviewer) Model() string {
+	return r.settings.model(NameClaude, "", claudeDefaultModel)
+}
+
 // claudeStatus asks `claude --restricted auth status`, which contacts
 // nobody, whether Claude Code is signed in and who its provider is, with the
 // environment that claudeEnv makes of kept. It resolves settings as a review

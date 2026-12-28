@@ -36,9 +36,7 @@ type dryRun struct {
 	Updated string `json:"updated"`
 	// Reviewers are the --reviewer values as typed.
 	Reviewers []string `json:"reviewers"`
-	// Repository says whether the CLI reviewers could read the repository.
-	Repository bool `json:"repository"`
-	planreview.Prompt
+	planreview.Preview
 }
 
 // reviewerEntry is one reviewer in the result of `plan reviewers`.
@@ -92,8 +90,12 @@ same time and prints their findings. "plan reviewers" lists the reviewers.
 
 The plan is masked before it is sent: credentials, <private> spans and matches
 of your redactPatterns are taken out. The rest leaves this machine for each
-reviewer's company. --dry-run contacts nobody and prints the exact text with
-its digest. With that digest in --expect, a run sends this text or nothing.
+reviewer's company.
+
+Do a dry run first: --dry-run with the same flags contacts nobody and prints
+the exact text, who would get it, and a digest of both. A run sends nothing
+without that digest in --expect, nor when the text, a reviewer, its model,
+--repository or --unconfined is not what the dry run showed.
 
 A reviewer of kind cli gets that text alone and starts in an empty folder. With
 --repository it starts in the repository, for this run, and can read every file
@@ -133,8 +135,8 @@ status is still open.`,
 	f.DurationVar(&timeout, "timeout", 0, "time limit of each reviewer, such as 5m (default: planReview.timeoutSeconds, else the reviewer's own)")
 	f.BoolVar(&inRepo, "repository", false, "let the reviewers of kind cli read the repository in this run, unmasked files included")
 	f.BoolVar(&open, "unconfined", false, "start Codex in this run also where its commands could read every file of yours")
-	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt and its size")
-	f.StringVar(&expect, "expect", "", "the digest of a dry run; send nothing when the text is not that one any more")
+	f.BoolVar(&dry, "dry-run", false, "contact nobody; print the masked prompt, who would get it and the digest for --expect")
+	f.StringVar(&expect, "expect", "", "the digest of a dry run with the same flags, required to send; send nothing when the text, the reviewers or the access changed")
 	return c
 }
 
@@ -176,21 +178,23 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 		in.Dir = cmp.Or(gitinfo.Root(ctx, dir), dir)
 	}
 
-	if dry {
-		prompt, err := planreview.BuildPrompt(in, cfg.RedactPatterns)
-		if err != nil {
-			return kc.badRequest(err.Error())
-		}
-		return kc.printReview(true, dryRun{Plan: in.Plan, Updated: in.Updated, Reviewers: append([]string{}, specs...), Repository: inRepo, Prompt: prompt})
-	}
-
-	res, err := planreview.Run(ctx, chosen, in, planreview.Options{
+	opts := planreview.Options{
 		Timeout:        cmp.Or(timeout, configuredTimeout(cfg)),
 		Unconfined:     unconfined,
 		RedactPatterns: cfg.RedactPatterns,
 		Expect:         expect,
 		Cost:           reviewCost(cfg.ModelPrices),
-	})
+	}
+
+	if dry {
+		preview, err := planreview.DryRun(chosen, in, opts)
+		if err != nil {
+			return kc.badRequest(err.Error())
+		}
+		return kc.printReview(true, dryRun{Plan: in.Plan, Updated: in.Updated, Reviewers: append([]string{}, specs...), Preview: preview})
+	}
+
+	res, err := planreview.Run(ctx, chosen, in, opts)
 	if errors.Is(err, planreview.ErrChanged) {
 		return kc.fail(&service.Error{Kind: service.KindConflict, Message: err.Error()})
 	}

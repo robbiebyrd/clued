@@ -188,9 +188,11 @@ receives and can read is in
 
 - **The user chooses the reviewer and confirms before anything is sent.** A
   `preselected` reviewer is a suggestion, not a yes. Name the company that gets
-  the text, and show the reviewer's `notice` when it has one. Pass the `digest`
-  of the dry run that the user saw in `--expect`; when the command then refuses
-  with `Conflict`, show the new dry run and ask again.
+  the text, and show the reviewer's `notice` when it has one. Do the dry run
+  with the same `--reviewer`, `--focus`, `--repository` and `--unconfined` as
+  the send, and pass the `digest` that the user saw in `--expect`: without it, or
+  when one of these or the plan changed, nothing is sent. When the command
+  refuses with `Conflict`, show the new dry run and ask again.
 - **Whether `codex` or `claude` may read the repository is a question of its
   own.** They get the text alone. `--repository` opens every file there to them,
   the unmasked plan and files that git ignores among them. Pass it only after

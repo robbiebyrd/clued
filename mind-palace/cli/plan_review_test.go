@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,18 +29,25 @@ const (
 type fakeReviewer struct {
 	name  string
 	check planreview.Availability // ready when State is empty
-	model string                  // reported when the request names none
+	model string                  // what it uses when nothing names a model
 	err   error
 
+	configured string // the model of the settings, set by reviewEnv.run
+
 	mu       sync.Mutex
+	checks   int
 	reqs     []planreview.Request
 	timeouts []time.Duration
 }
 
 func (f *fakeReviewer) Name() string    { return f.name }
 func (f *fakeReviewer) Company() string { return "Company of " + f.name }
+func (f *fakeReviewer) Model() string   { return cmp.Or(f.configured, f.model) }
 
 func (f *fakeReviewer) Check(context.Context) planreview.Availability {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks++
 	if f.check.State == "" {
 		return planreview.Availability{State: planreview.StateReady}
 	}
@@ -56,11 +64,7 @@ func (f *fakeReviewer) Review(ctx context.Context, req planreview.Request) (plan
 	if f.err != nil {
 		return planreview.Answer{}, f.err
 	}
-	model := req.Model
-	if model == "" {
-		model = f.model
-	}
-	return planreview.Answer{Verdict: planreview.VerdictReady, Summary: "Fine.", Model: model,
+	return planreview.Answer{Verdict: planreview.VerdictReady, Summary: "Fine.", Model: req.Model,
 		Usage: planreview.Usage{InputTokens: 1_000_000, CacheReadInputTokens: 1_000_000, CacheWriteInputTokens: 1_000_000, OutputTokens: 1_000_000}}, nil
 }
 
@@ -121,6 +125,7 @@ func (e *reviewEnv) run(t *testing.T, stdin string, reviewers []*fakeReviewer, a
 		e.settings = s
 		var all []planreview.Reviewer
 		for _, r := range reviewers {
+			r.configured = s.Models[r.name]
 			all = append(all, r)
 		}
 		return all
@@ -247,7 +252,7 @@ func TestPlanReviewDryRun(t *testing.T) {
 	}
 
 	// What a run sends is what the dry run printed.
-	if r := e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex", "--focus", "the FOCUS"); r.code != 0 {
+	if r := e.send(t, []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex", "--focus", "the FOCUS"); r.code != 0 {
 		t.Fatalf("got %+v", r)
 	}
 	if codex.reqs[0].Prompt != prompt {
@@ -281,7 +286,7 @@ func TestPlanReviewExpect(t *testing.T) {
 	e := newReviewEnv(t)
 	codex := &fakeReviewer{name: planreview.NameCodex}
 	all := []*fakeReviewer{codex}
-	seen := digestOf(t, e.run(t, "", all, "review", e.plan, "--dry-run", "--focus", "the FOCUS"))
+	seen := digestOf(t, e.run(t, "", all, "review", e.plan, "--dry-run", "--reviewer", "codex", "--focus", "the FOCUS"))
 	send := func(plan, focus string, extra ...string) run {
 		return e.run(t, "", all, append([]string{"review", plan, "--reviewer", "codex", "--focus", focus}, extra...)...)
 	}
@@ -289,9 +294,6 @@ func TestPlanReviewExpect(t *testing.T) {
 	// The text of the dry run is sent, and the result names it too.
 	if got := digestOf(t, send(e.plan, "the FOCUS", "--expect", seen)); got != seen || len(codex.reqs) != 1 {
 		t.Errorf("the run has digest %s, the dry run %s; %d calls", got, seen, len(codex.reqs))
-	}
-	if got := digestOf(t, send(e.plan, "the FOCUS")); got != seen {
-		t.Errorf("without --expect: digest %s, want %s", got, seen)
 	}
 	codex.reqs = nil
 
@@ -333,9 +335,9 @@ func TestPlanReviewRun(t *testing.T) {
 	e := newReviewEnv(t)
 	e.writeConfig(t, `{"redactPatterns": ["customer-\\d+"], "modelPrices": {"priced": {"input": 2, "output": 3, "cacheRead": 1, "cacheWrite": 4}},
 		"planReview": {"models": {"codex": "configured"}, "keys": {"openai": "`+fakeAPIKey+`"}}}`)
-	codex := &fakeReviewer{name: planreview.NameCodex, model: "unknown-model"}
+	codex := &fakeReviewer{name: planreview.NameCodex}
 	openai := &fakeReviewer{name: planreview.NameOpenAI, check: planreview.Availability{State: planreview.StateNoKey, Reason: "no API key", Fix: "do-this"}}
-	r := e.run(t, "", []*fakeReviewer{codex, openai}, "review", e.plan, "--reviewer", "openai", "--reviewer", "codex:priced", "--reviewer", "codex")
+	r := e.send(t, []*fakeReviewer{codex, openai}, "review", e.plan, "--reviewer", "openai", "--reviewer", "codex:priced", "--reviewer", "codex")
 	if r.code != 0 || r.stderr != "" || !envelopeOK(t, r.stdout) {
 		t.Fatalf("got %+v", r)
 	}
@@ -367,7 +369,7 @@ func TestPlanReviewRun(t *testing.T) {
 		}
 	}
 	slices.Sort(models)
-	if !slices.Equal(models, []string{"", "priced"}) {
+	if !slices.Equal(models, []string{"configured", "priced"}) {
 		t.Errorf("models asked for: %v", models)
 	}
 	if key, source := e.settings.Key("openai"); key != fakeAPIKey || source != "config.json" || e.settings.Models["codex"] != "configured" {
@@ -379,7 +381,7 @@ func TestPlanReviewWithoutAReviewExitsOne(t *testing.T) {
 	e := newReviewEnv(t)
 	limited := &fakeReviewer{name: planreview.NameCodex, err: planreview.ErrRateLimited}
 	refused := &fakeReviewer{name: planreview.NameClaude, err: errors.Join(planreview.ErrRefused)}
-	r := e.run(t, "", []*fakeReviewer{limited, refused}, "review", e.plan, "--reviewer", "codex", "--reviewer", "claude")
+	r := e.send(t, []*fakeReviewer{limited, refused}, "review", e.plan, "--reviewer", "codex", "--reviewer", "claude")
 	if r.code != 1 || envelopeOK(t, r.stdout) || envelopeOK(t, r.stderr) {
 		t.Fatalf("got %+v", r)
 	}
@@ -411,7 +413,7 @@ func TestPlanReviewTimeout(t *testing.T) {
 		e.writeConfig(t, tc.config)
 		codex, gemini := &fakeReviewer{name: planreview.NameCodex}, &fakeReviewer{name: planreview.NameGemini}
 		all := []*fakeReviewer{codex, gemini}
-		r := e.run(t, "", all, append([]string{"review", e.plan, "--reviewer", "codex", "--reviewer", "gemini:some-model"}, tc.args...)...)
+		r := e.send(t, all, append([]string{"review", e.plan, "--reviewer", "codex", "--reviewer", "gemini:some-model"}, tc.args...)...)
 		if r.code != 0 || len(codex.timeouts) != 1 || !near(codex.timeouts[0], tc.codex) {
 			t.Errorf("%s %v: codex has %v, want %v (%+v)", tc.config, tc.args, codex.timeouts, tc.codex, r)
 		}
@@ -435,7 +437,7 @@ func TestPlanReviewTimeout(t *testing.T) {
 func TestPlanReviewCostOfGemini(t *testing.T) {
 	e := newReviewEnv(t)
 	gemini := &fakeReviewer{name: planreview.NameGemini}
-	reviews := reviewsOf(t, e.run(t, "", []*fakeReviewer{gemini}, "review", e.plan, "--reviewer", "gemini:gemini-4-neon", "--reviewer", "gemini:gemini-9-unknown"))
+	reviews := reviewsOf(t, e.send(t, []*fakeReviewer{gemini}, "review", e.plan, "--reviewer", "gemini:gemini-4-neon", "--reviewer", "gemini:gemini-9-unknown"))
 	// A million tokens each of input, cache reads, cache writes and output.
 	got, _ := reviews[0]["cost_usd"].(float64)
 	if want := 3 + 0.15 + 3.75 + 15; math.Abs(got-want) > 1e-9 {
@@ -459,7 +461,7 @@ func TestPlanReviewStopsWithoutTheUsersPatterns(t *testing.T) {
 		codex := &fakeReviewer{name: planreview.NameCodex}
 		for _, extra := range [][]string{nil, {"--dry-run"}} {
 			r := e.run(t, "", []*fakeReviewer{codex}, append([]string{"review", e.plan, "--reviewer", "codex"}, extra...)...)
-			if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "nothing was sent") {
+			if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "nothing was sent") || strings.Contains(r.stderr, "--dry-run") {
 				t.Errorf("%s %v: %+v", name, extra, r)
 			}
 		}
@@ -480,7 +482,11 @@ func TestPlanReviewIgnoresTheRepositorysConfig(t *testing.T) {
 		t.Errorf("reviewers: %+v", r)
 	}
 	// Whether the file is refused or ignored, nothing of it is used.
-	r = e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex")
+	args := []string{"review", e.plan, "--reviewer", "codex"}
+	if dry := e.run(t, "", []*fakeReviewer{codex}, append(args, "--dry-run")...); dry.code == 0 {
+		args = append(args, "--expect", digestOf(t, dry))
+	}
+	r = e.run(t, "", []*fakeReviewer{codex}, args...)
 	if key, _ := e.settings.Key("openai"); key != fakeAPIKey || e.settings.Models["codex"] != "mine" {
 		t.Error("the repository changed a key or a model")
 	}
@@ -679,7 +685,7 @@ func TestPlanReviewRepository(t *testing.T) {
 		if flag {
 			args = append(args, "--repository")
 		}
-		r := e.run(t, "", []*fakeReviewer{codex}, args...)
+		r := e.send(t, []*fakeReviewer{codex}, args...)
 		if r.code != 0 || result(t, r)["repository"] != flag {
 			t.Fatalf("%v: %+v", args, r)
 		}
@@ -700,13 +706,13 @@ func TestPlanReviewUnconfined(t *testing.T) {
 	t.Setenv("CLUED_PLAN_REVIEW_UNCONFINED", "true")
 	open := planreview.Availability{State: planreview.StateNotConfined, Reason: "not kept in", Fix: "update it"}
 	codex := &fakeReviewer{name: planreview.NameCodex, check: open}
-	r := e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex")
-	if r.code != 1 || reviewsOf(t, r)[0]["reason"] != "not kept in; update it" {
+	r := e.send(t, []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex")
+	if r.code != 1 || result(t, r)["unconfined"] != false || reviewsOf(t, r)[0]["reason"] != "not kept in; update it" {
 		t.Errorf("without the flag: %+v", r)
 	}
 	noCalls(t, codex)
-	r = e.run(t, "", []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex", "--unconfined")
-	if r.code != 0 || len(codex.reqs) != 1 || !codex.reqs[0].Unconfined {
+	r = e.send(t, []*fakeReviewer{codex}, "review", e.plan, "--reviewer", "codex", "--unconfined")
+	if r.code != 0 || result(t, r)["unconfined"] != true || len(codex.reqs) != 1 || !codex.reqs[0].Unconfined {
 		t.Errorf("with the flag: %+v, %+v", r, codex.reqs)
 	}
 
