@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T14:47:14.854Z"
-updated: "2026-12-28T16:03:45.096Z"
+updated: "2026-12-28T16:11:53.511Z"
 started: "2026-12-28T14:47:56.561Z"
 completed: "2026-12-28T16:03:38.577Z"
 tags:
@@ -81,3 +81,5 @@ Names the variables that are passed, never a value.
 ### 2026-12-28T15:57:55.025Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview passes; TestNoValueOfALoginVariableIsShown finds no value of a kept variable in output, errors or arguments; TestLoginFromTheEnvironment and TestClaudeKeyIsRemovedWhenThereIsALogin show the login variables removed with a stored login. Three fixes by the lead after automated security reviews of the commits: 11cab46e adds Microsoft Foundry as a third cloud, removes every other CLAUDE_CODE_USE_ switch and the two federation variables, and keeps a cloud that is switched on also with a stored login, as Claude Code itself does (the login variables still depend on a stored login); c356712a runs the login check as claude --restricted auth status in an empty folder, because a review started with --restricted leaves the settings files unread (seen: a cloud switch in settings.json makes the plain check say bedrock, and a review still says Not logged in), and names the provider that Claude Code reports for the environment of the review; 39fb7007 names a provider that is on without any variable. Not observed: any real key, token or cloud account in the environment; that check is in 0285-bbw.
 
 ### 2026-12-28T16:03:45.096Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:53.511Z - Released in clued v1.2.88 on 2026-12-28.

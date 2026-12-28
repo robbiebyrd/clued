@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: M
 created: "2026-12-28T14:47:13.099Z"
-updated: "2026-12-28T16:03:43.899Z"
+updated: "2026-12-28T16:11:53.085Z"
 started: "2026-12-28T14:47:55.971Z"
 completed: "2026-12-28T16:03:36.061Z"
 tags:
@@ -90,3 +90,5 @@ The new availability and the warning, in the same commit.
 ### 2026-12-28T15:57:54.447Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview ./cli passes; plan reviewers reports codex as not_confined where the try fails, shown by the tests with a Codex whose try fails and seen by the agent with settings that were wrong on purpose (not seen: a machine where it fails by itself); only the flag --unconfined sets the option, read in the code: cli/plan_review.go is the one place, and planReview has no key for it.
 
 ### 2026-12-28T16:03:43.899Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:53.085Z - Released in clued v1.2.88 on 2026-12-28.

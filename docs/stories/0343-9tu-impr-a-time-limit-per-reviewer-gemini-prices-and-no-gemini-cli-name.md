@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T14:47:17.493Z"
-updated: "2026-12-28T16:03:46.691Z"
+updated: "2026-12-28T16:11:55.274Z"
 started: "2026-12-28T14:47:58.500Z"
 completed: "2026-12-28T16:03:41.460Z"
 tags:
@@ -90,3 +90,5 @@ The name is no longer kept, in code, tests, protocol and guides.
 ### 2026-12-28T15:57:55.837Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview ./cli passes; plan reviewers of the final program shows timeout_seconds 900 for gemini and 300 for the five others.
 
 ### 2026-12-28T16:03:46.691Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:55.274Z - Released in clued v1.2.88 on 2026-12-28.

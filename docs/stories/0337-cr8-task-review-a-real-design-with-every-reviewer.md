@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: M
 created: "2026-12-27T20:20:48.662Z"
-updated: "2026-12-28T16:03:55.162Z"
+updated: "2026-12-28T16:11:51.365Z"
 started: "2026-12-27T21:55:47.273Z"
 completed: "2026-12-28T16:03:55.162Z"
 tags:
@@ -77,3 +77,5 @@ Change the prompt if most findings are noise.
 ### 2026-12-28T15:38:52.888Z - 2026-12-28: the two open manual checks moved to 0285-bbw, as Robbie asked: a valid review by each reviewer (the API reviewers still need a key that the user stores) and the runs across agents (claude and anthropic from Codex, openai from Claude Code).
 
 ### 2026-12-28T16:03:48.459Z - Real review of design 0043-r7l on 2026-12-28 from Claude Code, with the program built from 5c7f1c40, the commit that was merged. Dry run: 34,405 bytes, nothing masked. A send with a wrong digest: Conflict, exit 9, nobody contacted. The send with the dry run's digest, 81 s in all: codex gpt-6.3-astra 25 s, 19,011 tokens in and 760 out, estimate 0.18 USD, needs_changes, 4 findings; claude claude-opus-5-6 38 s, 17,311 tokens written to the cache and 4,671 out, estimate 0.18 USD, needs_changes, 7 findings and 2 questions; antigravity gemini-helium-high 78 s, 37,421 tokens in, 20,276 read from the cache and 19,037 out, no cost (not in the price table), needs_changes, 4 findings and 5 questions. No session of a reviewer was captured: only the lead's own session was active, and no Codex session exists. Step 3, the judgement: no noise. Most findings named places where the design's text had not caught up with the decisions of 2026-12-28 (Codex starting in the repository, Antigravity not yet tried, the guarded update), which the design now says. Two findings are real gaps and are stories: the digest binds the text, not who gets it or --unconfined (0350-qn3), and a run that the agent's shell ends loses the finished reviews (0351-2hr). The run also found a bug that is fixed in 5c7f1c40: an Antigravity login whose hourly token ran out showed as not signed in. Step 1 is complete for the three CLI reviewers; the three API reviewers need a key that the user stores and are in 0285-bbw. Step 2 is marked skipped here: codex from Claude Code ran, and claude and anthropic from Codex are in 0285-bbw. Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:51.365Z - Released in clued v1.2.88 on 2026-12-28.

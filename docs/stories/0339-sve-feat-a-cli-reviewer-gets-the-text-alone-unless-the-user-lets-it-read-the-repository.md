@@ -7,7 +7,7 @@ status: complete
 priority: "2"
 effort: M
 created: "2026-12-28T14:47:11.528Z"
-updated: "2026-12-28T16:03:43.588Z"
+updated: "2026-12-28T16:11:51.853Z"
 started: "2026-12-28T14:47:54.537Z"
 completed: "2026-12-28T16:03:34.042Z"
 tags:
@@ -102,3 +102,5 @@ In the same commit as the flag.
 ### 2026-12-28T15:57:53.389Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview ./cli passes; TestCLIStartsInAnEmptyFolder shows the empty folder of mode 0700 that is gone afterwards for codex, claude and antigravity, also after a failure and a timeout, and the real review of 2026-12-28 ran from it with repository false in the result.
 
 ### 2026-12-28T16:03:43.588Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:51.852Z - Released in clued v1.2.88 on 2026-12-28.

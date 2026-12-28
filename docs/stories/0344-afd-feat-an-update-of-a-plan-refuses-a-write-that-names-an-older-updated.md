@@ -7,7 +7,7 @@ status: complete
 priority: "2"
 effort: M
 created: "2026-12-28T14:47:18.865Z"
-updated: "2026-12-28T16:03:47.220Z"
+updated: "2026-12-28T16:11:55.790Z"
 started: "2026-12-28T14:47:59.765Z"
 completed: "2026-12-28T16:03:42.244Z"
 tags:
@@ -85,3 +85,5 @@ The skill passes the `updated` it read; PROTOCOL.md in the same commit.
 ### 2026-12-28T15:57:56.156Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./service ./cli ./plugin passes; the service tests show that a stale update writes nothing and is a Conflict; TestCodexPluginToolBudget passes with 264 bytes left.
 
 ### 2026-12-28T16:03:47.219Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:55.790Z - Released in clued v1.2.88 on 2026-12-28.

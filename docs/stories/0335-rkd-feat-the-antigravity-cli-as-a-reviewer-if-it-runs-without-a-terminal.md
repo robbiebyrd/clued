@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: S
 created: "2026-12-27T20:20:42.875Z"
-updated: "2026-12-28T16:03:43.269Z"
+updated: "2026-12-28T16:11:50.090Z"
 started: "2026-12-28T14:29:53.279Z"
 completed: "2026-12-28T16:03:32.046Z"
 tags:
@@ -78,3 +78,5 @@ With tests as for the other CLIs.
 ### 2026-12-28T15:57:53.075Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Both criteria are checked: go test -race ./planreview passes, and TestHangEndsWithItsChildProcess covers antigravity (the agent also ended a real agy process group and found no process after 1 s). A real review of design 0043-r7l by antigravity ran through the final program: 78 s, a valid review with 4 findings and 5 questions. That run also found a bug: the token of an agy login lasts an hour, and without a network agy can not renew it and says Please sign in, so a signed-in Antigravity showed as no_login. Fixed in 5c7f1c40: after that offline answer the check asks once more with the network, which reaches Google and sends nothing of a plan. plan reviewers is now described as sending nothing of a plan, with this one case named. For antigravity --repository opens nothing: it always starts in an empty folder.
 
 ### 2026-12-28T16:03:43.269Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:50.090Z - Released in clued v1.2.88 on 2026-12-28.

@@ -7,7 +7,7 @@ status: complete
 priority: "2"
 effort: S
 created: "2026-12-28T14:47:16.768Z"
-updated: "2026-12-28T16:03:45.557Z"
+updated: "2026-12-28T16:11:54.022Z"
 started: "2026-12-28T14:47:56.975Z"
 completed: "2026-12-28T16:03:39.514Z"
 tags:
@@ -90,3 +90,5 @@ In the same commit.
 ### 2026-12-28T15:57:55.413Z - Verified on feat/0069-plan-review at 5c7f1c40, which is pushed to pull request 202: gofmt, go vet for Linux and Windows, go build, and go test -race ./... with the MongoDB suites, 126 packages ok and none failed. Criteria: go test -race ./planreview ./cli passes; TestRunSendsOnlyTheExpectedText shows that no reviewer is checked or started with another digest, and with the final program a send of design 0043-r7l with a wrong digest ended with Conflict, exit 9, and contacted nobody, while the send with the digest of the dry run went out. Open point from the real review, which all three reviewers named: the digest binds the text, and through it whether the repository can be read, but not the list of reviewers or --unconfined, and --expect is optional. That is a decision for the design and gets a story of its own.
 
 ### 2026-12-28T16:03:45.557Z - Merged on 2026-12-28 as cb4e9260, pull request 202, after all 19 checks passed. The release that follows carries it.
+
+### 2026-12-28T16:11:54.022Z - Released in clued v1.2.88 on 2026-12-28.
