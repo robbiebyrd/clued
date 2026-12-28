@@ -300,7 +300,7 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "forget_memory",
-			description: "Delete this project's memory records by id or text regex. A dry run listing them unless dry_run is false. Sessions are kept.",
+			description: "Delete this project's memory records and the account's digests (all projects) by id or text regex. A dry run listing them unless dry_run is false. Sessions are kept.",
 			schema:      `{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"},"description":"From search_memory"},"pattern":{"type":"string","description":"Case-insensitive regex"},"dry_run":{"type":"boolean","description":"Default true"},"project":{"type":"string","description":"Project key (default: the call's repository's)"}}}`,
 			destructive: true,
 			handler: tool(t, func(ctx context.Context, q *query.Service, args forgetMemoryArgs, _ *mcp.CallToolRequest) (any, error) {

@@ -2287,9 +2287,10 @@ Code pipes to it and checks only that it is an absolute, existing directory.
 
 Memory writes made through clued on this machine (`remember`, `session
 memory …`, `forget_memory`, `forget_session`, `session forget`, `session
-import`, `session memory run`) mark the cached memory stale. Those that
+import`, `session memory run`, `session digest`) mark the cached memory stale. Those that
 delete memory records or sessions the user asked to be rid of (a forget,
-an edit, a replaced pinned note, `session forget`) also mark the cached
+an edit, a replaced pinned note, a digest that `session digest --force`
+replaces, `session forget`) also mark the cached
 session stale and remove the cached memory, session and touches from
 every project's file under `<config dir>/context/`, each under its lock; what a
 memory run deletes to replace its own records (the checkpoint a session's
@@ -2333,7 +2334,11 @@ A record is replaced by id: the new one is inserted, then the account's
 other records of that id are deleted by hash. A stored record with `edited:
 true` is never replaced by one without it. Records with `private: true` are
 left out of every query unless it sets `includePrivate` (section 7.3,
-`/memory-events`), never injected and never exported. `<private>…</private>`
+`/memory-events`), never injected and never exported. A forget
+(`forget_memory`, `session memory forget`) reads the project's records of the
+kinds above and the account's digests (section 5.2), which name no project, and
+deletes by hash those with one of the ids or a text that matches; it reaches no
+other kind. `<private>…</private>`
 spans are removed before anything reaches an engine or the store (nested
 spans nest; an unclosed tag drops the rest), and the built-in redaction
 rules plus `redactPatterns` mask the prompt and the text. For a session's note
@@ -2442,7 +2447,18 @@ yesterday's when the bundle leaves room) find it:
 A range digest has `scope: "range"`, `file: "digest/<from>..<to>.md"` and
 `day` set to its last day. A finished day is answered from the store
 unless `--force`; today is always regenerated; a range generates its
-missing days first and skips days with no sessions.
+missing days first and skips days with no sessions. With `--force` the new
+digest is inserted, then every digest of the same `scope`, `from` and `to` that
+was stored before it is deleted by hash; when that delete fails the command
+fails, with the new digest stored. A forced range takes the stored digests of its
+days as they are. Without `--force` nothing is deleted, so each run for today adds
+a digest beside the earlier ones; the newest is the one shown.
+
+A digest is stored without a `memory.id`. `search_memory` and `forget_memory`
+name it by its `file` without `.md` (`digest/2026-10-13`,
+`digest/<from>..<to>`), an id that all digests of one period share. Only
+`session digest` writes digests: a forgotten one comes back when it is run for
+that day, or for a range with that day in it, and the sessions are still stored.
 
 ## 6. MCP servers over stdio
 
@@ -2486,9 +2502,9 @@ malformed one, is an error.
 | `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events; only those stored under the current account id (section 4.2) |
 | `session_links` | `session_id` (default: the current session; required on the server's `/mcp`), `add` (objects with `ref`, required: a web address, a ticket key such as `ACME-123` or `owner/repo#7`; `title`; `kind`: `ticket`, `pull_request`, `document`, `design` or `link`, default from the ref), `remove` (refs, or the id or address of a link the session has) | `{"session_id", "links"}`: the session's links after the change (section 4.7.1), the user's first. At most 50 changes in a call; one ref that names nothing changes nothing and is an error, as is a capture that stores no links |
 | `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | shell commands (Claude Code's Bash, Codex's shell), newest first |
-| `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first |
+| `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first; `id` is what `forget_memory` takes (none on a legacy record) |
 | `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the call's repository directory, 6.4; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
-| `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the call's repository directory's, 6.4) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
+| `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the call's repository directory's, 6.4) | `{"dry_run", "project", "records"}`: the records deleted, or that would be, each with `id`, `kind`, `day`, `text` and `created_at`: the project's, and digests of the account whatever the project (section 5.2) |
 | `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (counts of the neutral ops `read`, `list`, `write`, `edit`, `delete`, `move`), `lines_added` and `lines_removed` (from `edit-diff-stats-v2`; an edit it has not measured yet is counted with 0 lines), `spans` (`<file> L10-12` of each edit whose hook carried the patch, Claude Code's only: a Codex patch carries no line numbers; newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at`. Lines of another agent than Claude Code that tell of one failed call (the same `tool_use_id` in one session, section 6.1.5) are one entry, the newest with a text, and count once against `limit`. Where such a line has no text of its own, `text` is the error it names: a turn's as `<code>: <message>`, that of an MCP tool as `mcp__<server>__<tool>: <message>`, that of a command as `<command>: exit <code>` |
 | `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it: the readable text of the line, of a part Codex added to a message only the first 1,024 characters (a message between agents is whole), with credentials masked, also one that such a cut would split; a call's arguments, cut to 500 bytes, are masked before they are encoded as JSON and cut, keys included. A credential is also recognised right after a written escape such as `\n`. In the arguments of a Claude Code call `<`, `>` and `&` are written as JSON escapes; those of another agent's call read as written, and in such an agent's line the base64 of a picture (a long one behind `;base64,`, one behind `"data":"` that has capital and small letters and digits, as a hash in hex has not, or such a text of 256 characters or more anywhere) is `…`. A word of the search ends at whatever is no letter, digit or underscore: `mcp__abacus__add` is one word |
@@ -5657,8 +5673,9 @@ receives itself and never relays to another server (or to itself).
 structure in the envelope: `period`, `from`, `to`, `sessions` with their
 `rows`, `tokens`, `warning`); `digest` prints the stored or generated
 digest in the envelope, `--engine none` prints the report, a `---` rule
-and the prompt instead and stores nothing, and `--show` prints the stored
-digest or fails with `NotFound` (section 5.2).
+and the prompt instead and stores nothing, `--force` replaces the stored
+digest of the period, and `--show` prints the stored digest or fails with
+`NotFound` (section 5.2).
 
 The agent guide block (what the `clued-setup` and `clued-uninstall` skills
 and `hooks/uninstall` run):

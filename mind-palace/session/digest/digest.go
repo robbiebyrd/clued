@@ -264,7 +264,8 @@ func (s *Service) render(name string, data any) (string, error) {
 }
 
 // Generate returns the period's digest: the stored one when the period is
-// over and force is false, else a new one from the engine, stored. A range
+// over and force is false, else a new one from the engine, stored; with force
+// it replaces every stored one of the period. A range
 // digest is built from its days' digests, generating the missing ones
 // first; days with no sessions yield no daily digest and are skipped.
 func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine Engine, model string, force bool) (Digest, error) {
@@ -309,17 +310,51 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 	if !p.IsDay() {
 		d.Scope = ScopeRange
 	}
+	if force {
+		return d, s.replace(ctx, d)
+	}
 	return d, s.store(ctx, d)
 }
 
 // ErrNoSessions is returned when the period holds nothing to digest.
 var ErrNoSessions = errors.New("no sessions were captured in the period")
 
+// replace stores the digest, then deletes the other digests of its period, so
+// a failure never leaves the period without one. They are listed before the
+// new one is stored: of two runs at once, neither deletes the other's.
+func (s *Service) replace(ctx context.Context, d Digest) error {
+	events, err := s.Store.MemoryEvents(ctx, session.MemoryQuery{AccountID: s.AccountID, Kinds: []string{Kind}})
+	if err != nil {
+		return err
+	}
+	var old []string
+	for _, ev := range events {
+		o := digestOf(ev)
+		hash, _ := ev.Map("memory").String("hash")
+		// The same text again is the same record, which the store keeps.
+		if o.Scope == d.Scope && o.From == d.From && o.To == d.To && hash != "" && hash != d.hash() {
+			old = append(old, hash)
+		}
+	}
+	if err := s.store(ctx, d); err != nil || len(old) == 0 {
+		return err
+	}
+	if _, err := s.Store.DeleteMemory(ctx, session.MemoryDelete{AccountID: s.AccountID, Hashes: old}); err != nil {
+		return fmt.Errorf("the new digest is stored, but the earlier one of %s was not deleted: %w", d.From, err)
+	}
+	return nil
+}
+
+// hash is the memory.hash the digest is stored with.
+func (d Digest) hash() string {
+	sum := sha256.Sum256([]byte(d.Scope + "|" + d.From + "|" + d.To + "|" + d.Text))
+	return hex.EncodeToString(sum[:])
+}
+
 // store keeps the digest as a MemorySaved event of kind "digest".
 func (s *Service) store(ctx context.Context, d Digest) error {
-	sum := sha256.Sum256([]byte(d.Scope + "|" + d.From + "|" + d.To + "|" + d.Text))
 	mem := session.Doc{
-		"kind": Kind, "file": Kind + "/" + d.From + ".md", "text": d.Text, "hash": hex.EncodeToString(sum[:]),
+		"kind": Kind, "file": Kind + "/" + d.From + ".md", "text": d.Text, "hash": d.hash(),
 		"scope": d.Scope, "from": d.From, "to": d.To, "day": d.To, "engine": d.Engine, "cost_usd": d.CostUSD, "report_tokens": d.ReportTokens,
 	}
 	if d.Scope == ScopeRange {

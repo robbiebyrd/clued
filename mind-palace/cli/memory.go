@@ -495,7 +495,7 @@ func (a *App) memoryForgetCmd() *cobra.Command {
 	var yes bool
 	c := &cobra.Command{
 		Use:   "forget [--project p | --cwd d] [--id id]… [--pattern re] [--yes]",
-		Short: "Delete memory records by id or by a regex over their text (lists them only, unless --yes)",
+		Short: "Delete the project's memory records, and digests of the account, by id or by a regex over their text (lists them only, unless --yes)",
 		Args:  cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -518,7 +518,7 @@ func (a *App) memoryForgetCmd() *cobra.Command {
 	}
 	pf.add(c, false)
 	f := c.Flags()
-	f.StringArrayVar(&ids, "id", nil, "memory id to forget; repeatable")
+	f.StringArrayVar(&ids, "id", nil, "memory id to forget, as search-memory shows it (a digest's is digest/<day> or digest/<from>..<to>); repeatable")
 	f.StringVar(&pattern, "pattern", "", "forget the records whose text matches this regular expression")
 	f.BoolVar(&yes, "yes", false, "delete (without it the records are only listed)")
 	return c

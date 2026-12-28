@@ -3,6 +3,8 @@ package memory
 import (
 	"bytes"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -153,5 +155,104 @@ func TestExportSkipsPrivateImportDedupes(t *testing.T) {
 	privateLine := `{"hook_event_name":"MemorySaved","memory":{"id":"memory-note/p/x","kind":"memory-note","text":"secret","hash":"h1","private":true}}`
 	if n, err := restored.Import(ctx, strings.NewReader(privateLine+"\n")); err != nil || n != 0 {
 		t.Errorf("a private record was imported: %d, %v", n, err)
+	}
+}
+
+// addDigest stores a digest as session/digest does: without a memory.id and
+// without a project.
+func addDigest(t *testing.T, st session.Store, acc, scope, from, to, text string, at time.Time) {
+	t.Helper()
+	file := "digest/" + from + ".md"
+	if scope == "range" {
+		file = "digest/" + from + ".." + to + ".md"
+	}
+	must(t, st.InsertHookEvent(ctx, session.Doc{
+		"hook_event_name": session.MemoryEventName, "account_id": acc, "created_at": at,
+		"memory": session.Doc{"kind": "digest", "file": file, "text": text, "hash": scope + from + to + text, "scope": scope, "from": from, "to": to, "day": to, "engine": "claude"},
+	}))
+}
+
+// left is "kind: text" of every record of the account, private ones too.
+func left(t *testing.T, st session.Store, acc string) []string {
+	t.Helper()
+	events, err := st.MemoryEvents(ctx, session.MemoryQuery{AccountID: acc, IncludePrivate: true})
+	must(t, err)
+	out := []string{}
+	for _, ev := range events {
+		kind, _ := ev.Map("memory").String("kind")
+		text, _ := ev.Map("memory").String("text")
+		out = append(out, kind+": "+text)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestForgetReachesDigests(t *testing.T) {
+	seed := func(t *testing.T) (session.Store, *Service) {
+		st := memsession.New()
+		svc := newService(st, &clock{t: day1})
+		_, err := svc.Remember(ctx, project, "note", "a secret note", false)
+		must(t, err)
+		_, err = svc.Remember(ctx, "/w/other", "note", "a secret note elsewhere", false)
+		must(t, err)
+		// Kinds that forget never reached.
+		for _, kind := range append([]string{"some-later-kind"}, LegacyKinds...) {
+			must(t, st.InsertHookEvent(ctx, session.Doc{"hook_event_name": session.MemoryEventName, "account_id": account, "created_at": day1,
+				"memory": session.Doc{"kind": kind, "file": kind + ".md", "text": "a secret " + kind, "hash": kind}}))
+		}
+		addDigest(t, st, account, "day", "2026-10-13", "2026-10-13", "the secret of the day", day1)
+		addDigest(t, st, account, "day", "2026-10-13", "2026-10-13", "the day told again", day1.Add(time.Hour))
+		addDigest(t, st, account, "range", "2026-10-13", "2026-10-14", "the secret of two days", day1.Add(2*time.Hour))
+		addDigest(t, st, "someone-else", "day", "2026-10-13", "2026-10-13", "the secret of another account", day1)
+		return st, svc
+	}
+	for _, tc := range []struct {
+		name    string
+		ids     []string
+		pattern string
+		want    []string // the records that go, "kind: text"
+	}{
+		{"an id takes every digest of its period", []string{"digest/2026-10-13"}, "", []string{"digest: the day told again", "digest: the secret of the day"}},
+		{"a range is another period than its days", []string{"digest/2026-10-13..2026-10-14"}, "", []string{"digest: the secret of two days"}},
+		{"a pattern", nil, "SECRET", []string{"digest: the secret of the day", "digest: the secret of two days", "memory-note: a secret note"}},
+		{"neither", []string{"digest/2026-10-12"}, "nowhere", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, svc := seed(t)
+			before := left(t, st, account)
+			dry, err := svc.Forget(ctx, project, tc.ids, tc.pattern, true)
+			must(t, err)
+			if now := left(t, st, account); !reflect.DeepEqual(now, before) {
+				t.Fatalf("a dry run deleted: %v", now)
+			}
+			shown := []string{}
+			for _, n := range dry {
+				shown = append(shown, n.Kind+": "+n.Text)
+				if n.Kind == "digest" && (!strings.HasPrefix(n.ID, "digest/2026-10-13") || n.Day == "" || n.Legacy) {
+					t.Errorf("a digest in the dry run = %+v", n)
+				}
+			}
+			sort.Strings(shown)
+			if !reflect.DeepEqual(shown, tc.want) {
+				t.Errorf("dry run = %v, want %v", shown, tc.want)
+			}
+			gone, err := svc.Forget(ctx, project, tc.ids, tc.pattern, false)
+			must(t, err)
+			if !reflect.DeepEqual(gone, dry) {
+				t.Errorf("forget = %+v, the dry run showed %+v", gone, dry)
+			}
+			want := []string{}
+			for _, r := range before {
+				if !slices.Contains(tc.want, r) {
+					want = append(want, r)
+				}
+			}
+			if now := left(t, st, account); !reflect.DeepEqual(now, want) {
+				t.Errorf("left = %v, want %v", now, want)
+			}
+			if other := left(t, st, "someone-else"); len(other) != 1 {
+				t.Errorf("another account's digest went: %v", other)
+			}
+		})
 	}
 }

@@ -98,10 +98,11 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   tool `exec`, or the message of a commit or the name of a file inside a span;
   a digest any span. Such a record is not made again on its own (a session's
   note only when the session has new activity, a roll-up only when its notes
-  change). `session memory forget` and `forget_memory` remove a note or roll-up
-  by id or by a regex over its text. They do not reach digests:
-  `session digest --force` writes a new one, which is then the one shown, but the
-  old one stays in the store and `search_memory` still finds it.
+  change). `session memory forget` and `forget_memory` remove a note, a roll-up
+  or a digest by id or by a regex over its text, and `session digest --force`
+  replaces the stored digest of its period with a new one. A range digest is
+  written from the digests of its days, so renew or forget the days first, then
+  the range.
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the stored text of the notes, the roll-ups and the
@@ -126,7 +127,14 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   notes, handoffs and the pinned note.
 - `forget_memory` (MCP, local only like `forget_session`) and
   `session memory forget` delete records by id or by a regex over their text;
-  both are dry runs unless told otherwise (`dry_run: false`, `--yes`).
+  both are dry runs unless told otherwise (`dry_run: false`, `--yes`). They
+  reach the project's notes and roll-ups, and the digests of the account: a
+  digest covers every project, so a regex finds it whichever project you name.
+  Its id is `digest/<day>` or `digest/<from>..<to>`. Nothing writes a forgotten
+  digest again unasked, but the sessions are still there: the next
+  `session digest` of that day, or of a range with that day in it, makes it anew
+  from them. To be rid of what it tells for good, forget the sessions too
+  (`session forget`).
 - `mind-palace session memory edit` opens the project's records as Markdown
   in `$VISUAL` or `$EDITOR`: one block per record, keyed by an id line.
   Change a block's text to rewrite the record (it is then `edited`), delete a

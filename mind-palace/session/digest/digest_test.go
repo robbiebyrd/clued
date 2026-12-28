@@ -207,9 +207,10 @@ func TestGenerateStoresOnceAndBuildsRangesFromDailies(t *testing.T) {
 	if _, err := svc.Generate(ctx, empty, Options{}, eng, "", false); !errors.Is(err, ErrNoSessions) {
 		t.Errorf("empty day: err %v", err)
 	}
-	// The stored digest is a memory record of kind digest, found by search.
+	// The stored digests are memory records of kind digest, found by search:
+	// the forced one, which replaced the first, and today's beside it.
 	hits, err := svc.Query.SearchMemory(ctx, query.SearchMemoryArgs{Kind: Kind, Pattern: "Retro"})
-	if err != nil || len(hits) != 3 || hits[0].Kind != "digest" || hits[0].Day != "2026-10-13" || hits[0].File != "digest/2026-10-13.md" {
+	if err != nil || len(hits) != 2 || hits[0].Kind != "digest" || hits[0].Day != "2026-10-13" || hits[0].File != "digest/2026-10-13.md" {
 		t.Errorf("search_memory = %+v (%v)", hits, err)
 	}
 

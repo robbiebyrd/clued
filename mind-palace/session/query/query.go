@@ -494,7 +494,7 @@ func (s *Service) memoryHits(ctx context.Context, events []session.Doc) ([]Memor
 		private, _ := mem["private"].(bool)
 		edited, _ := mem["edited"].(bool)
 		hits = append(hits, MemoryHit{
-			ID: str("id"), Project: str("project"), Private: private, Edited: edited, Engine: str("engine"),
+			ID: session.MemoryRecordID(mem), Project: str("project"), Private: private, Edited: edited, Engine: str("engine"),
 			SessionID:   id,
 			ProjectPath: stringPtr(sessions[id], "project_path"),
 			GitOrigin:   stringPtr(sessions[id], "git_origin"),

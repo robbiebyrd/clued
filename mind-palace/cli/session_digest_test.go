@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -175,5 +176,71 @@ func TestSessionDigestMasksWithTheConfiguredPatterns(t *testing.T) {
 	r = exec(t, t.TempDir(), "session", "--config", cfg, "digest", "--day", "2026-10-13", "--show")
 	if r.code != 0 || result(t, r)["text"] != "Used [REDACTED:api-key] in [REDACTED:pattern-1]." {
 		t.Errorf("the stored digest: %+v", r)
+	}
+}
+
+func TestForcedDigestReplacesAndMemoryForgetRemovesOne(t *testing.T) {
+	st := seedDigestSessions(t)
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	root := t.TempDir()
+	memoryReport(t, cfg, root)
+	cached := func() bool {
+		_, ok := ctxcache.Load(ctxcache.PathFor(filepath.Dir(cfg), root)).Entries["memory"]
+		return ok
+	}
+	bin := t.TempDir()
+	answer := func(text string) {
+		t.Helper()
+		script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"result\",\"result\":\"" + text + "\",\"total_cost_usd\":0}'\n"
+		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	digests := func() []session.Doc {
+		t.Helper()
+		events, err := st.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount, Kinds: []string{"digest"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events
+	}
+	answer("The first telling.")
+	if r := exec(t, t.TempDir(), "session", "digest", "--day", "2026-10-13"); r.code != 0 {
+		t.Fatalf("digest: %+v", r)
+	}
+	answer("The second telling.")
+	if !cached() {
+		t.Fatal("prime cached no memory")
+	}
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "digest", "--day", "2026-10-13", "--force"); r.code != 0 {
+		t.Fatalf("forced digest: %+v", r)
+	}
+	if cached() {
+		t.Error("the cached memory can still hold the replaced digest")
+	}
+	if left := digests(); len(left) != 1 || left[0].Map("memory")["text"] != "The second telling." {
+		t.Errorf("after --force: %v", left)
+	}
+	for _, by := range [][]string{{"--id", "digest/2026-10-13"}, {"--pattern", "second TELLING"}} {
+		args := append([]string{"session", "memory", "forget", "--project", "p"}, by...)
+		r := exec(t, t.TempDir(), args...)
+		if r.code != 0 {
+			t.Fatalf("%v: %+v", by, r)
+		}
+		records := result(t, r)["records"].([]any)
+		if len(records) != 1 || len(digests()) != 1 {
+			t.Fatalf("%v: dry run = %v, %d stored", by, records, len(digests()))
+		}
+		if rec := records[0].(map[string]any); rec["id"] != "digest/2026-10-13" || rec["kind"] != "digest" || rec["day"] != "2026-10-13" || rec["text"] != "The second telling." {
+			t.Errorf("%v: dry run record = %v", by, rec)
+		}
+	}
+	if r := exec(t, t.TempDir(), "session", "memory", "forget", "--project", "p", "--id", "digest/2026-10-13", "--yes"); r.code != 0 || len(digests()) != 0 {
+		t.Errorf("forget: %+v, left %v", r, digests())
+	}
+	if r := exec(t, t.TempDir(), "session", "digest", "--day", "2026-10-13", "--show"); r.code != 4 {
+		t.Errorf("--show after the forget: %+v", r)
 	}
 }
