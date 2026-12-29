@@ -115,7 +115,16 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	// server, or wait, unless something above found that it was in an excluded
 	// folder.
 	left := func() bool {
-		return svc.MayStore != nil && (errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) || excluded.Excluded(sid))
+		if svc.MayStore == nil {
+			return false
+		}
+		if errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) || excluded.Excluded(sid) {
+			return true
+		}
+		// An event that names the folder itself waits when that cannot be kept, and
+		// says it for one that names none.
+		return ev.Agent == session.AgentCodex &&
+			errors.Is(svc.MayStore(ctx, session.Doc{"session_id": sid, "clued_agent": ev.Agent}), codex.ErrExcluded)
 	}
 	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
@@ -266,6 +275,7 @@ func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, pro
 		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
 		Root:         codex.Root(cfg.CodexSessionsDir),
 		ExcludePaths: cfg.ExcludePaths, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
+		Waiting: &catchup.CodexWaiting{Events: func(visit func(event []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }},
 		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
 			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
 				problems.add("limits sample: " + err.Error())

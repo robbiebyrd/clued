@@ -62,7 +62,9 @@ type Codex struct {
 	// (redact.ExcludedFolder).
 	ExcludePaths []string
 	Excluded     func(folder string) bool
-	Git          func(ctx context.Context, dir string) (origin, branch string)
+	// Waiting is the events in the write-ahead log; nil is allowed.
+	Waiting *CodexWaiting
+	Git     func(ctx context.Context, dir string) (origin, branch string)
 	// Sample takes the newest limits sample of a session's lines that were just
 	// sent. No other run has the session meanwhile. nil is allowed.
 	Sample func(ctx context.Context, in limits.Input, at time.Time)
@@ -139,21 +141,38 @@ func (c Codex) Run(ctx context.Context) CodexReport {
 // excluded folder: the state says it, or the event, or what is new in the files of
 // the session that it names, when there is a Root. It asks the server nothing,
 // waits for no other run, and keeps what it found. Any other error means that it
-// could not be told before ctx ended.
+// could not be told before ctx ended, or that the folder which the event names
+// cannot be kept: the event has to wait then, since no file says it to the next hook.
 func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, error) {
 	id, _ := event.String("session_id")
 	if c.Excluded == nil || id == "" {
 		return CodexReport{}, nil
 	}
 	r := c.run()
-	if r.isExcluded(id) {
+	agent, _ := event.String("clued_agent")
+	if agent == session.AgentCodex {
+		// Also for a session that is excluded already: other rules can leave only
+		// this folder excluded.
+		folders, known := codex.EventFolders(event)
+		if folders = r.excludedOf(folders); len(folders) > 0 || !known {
+			if err := r.exclude(id, folders, !known); err != nil {
+				return r.rep, fmt.Errorf("%w: the state cannot be saved: %v", ErrUntold, err)
+			}
+			return r.rep, codex.ErrExcluded
+		}
+	} else if agent != "" { // one that names none is clued's own, of any session
+		r.Waiting = nil
+	}
+	if excluded, err := r.isExcluded(id); err != nil {
+		return r.rep, err
+	} else if excluded {
 		return r.rep, codex.ErrExcluded
 	}
-	if agent, _ := event.String("clued_agent"); agent != session.AgentCodex {
+	if agent != session.AgentCodex {
 		return r.rep, nil
 	}
 	looked := r.loadLooked(id)
-	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: maps.Clone(looked), Left: r.exclude}
+	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: maps.Clone(looked), Left: r.left}
 	_, err := look.MayStoreEvent(ctx, event, nil)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) {
 		r.goOnFrom(id, looked, look.Looked)
@@ -167,7 +186,7 @@ func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, er
 // meanwhile.
 func (r *codexRun) goOnFrom(id string, before, after map[string]codex.Looked) {
 	maps.DeleteFunc(after, func(rel string, l codex.Looked) bool { return l == before[rel] })
-	if len(after) == 0 || r.isExcluded(id) {
+	if excluded, err := r.isExcluded(id); len(after) == 0 || excluded || err != nil {
 		return
 	}
 	all := r.loadLooked(id)
@@ -278,6 +297,12 @@ func (r *codexRun) noteOnce(path, format string, args ...any) {
 	}
 }
 
+// untold notes once that nothing of the session is sent until it can be told whether
+// it is excluded.
+func (r *codexRun) untold(id string, err error) {
+	r.noteOnce(r.marker(id).path, "nothing of the Codex session %s is sent: %v (noted once)", id, err)
+}
+
 // Files is a part of codex.Others. The root is listed once in a run, and again
 // for one that changed since.
 func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
@@ -369,7 +394,11 @@ func (r *codexRun) sweep(ctx context.Context) {
 		}
 		st, known := states[id]
 		if !known {
-			st = r.loadSession(id)
+			if st, err = r.loadSession(id); err != nil {
+				r.untold(id, err)
+				pending(f)
+				continue
+			}
 			states[id] = st
 		}
 		skip, done := st.skip(f, false)
@@ -510,7 +539,12 @@ func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool)
 
 // send is file for a session that the run has the lock of.
 func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, named bool) (done bool) {
-	s := &codexSession{run: r, id: id, state: r.loadSession(id)}
+	st, err := r.loadSession(id)
+	if err != nil {
+		r.untold(id, err)
+		return false
+	}
+	s := &codexSession{run: r, id: id, state: st}
 	if r.long {
 		if s.state.Excluded {
 			return true
@@ -529,7 +563,9 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		Store: r.Store, AccountID: r.AccountID, Host: r.Host, Root: r.Root, Excluded: r.Excluded, Git: r.Git,
 		Chunk: min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
 		Sending: func(_ *codex.Rollout, lines int, size int64) error {
-			if r.isExcluded(id) { // another hook found it meanwhile
+			if excluded, err := r.isExcluded(id); err != nil {
+				return err
+			} else if excluded { // another hook found it meanwhile
 				return codex.ErrExcluded
 			}
 			s.sending, s.size = lines, size
@@ -537,13 +573,14 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		},
 		Stored: func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
 		Looked: r.loadLooked(id),
-		Left:   r.exclude,
+		Left:   r.left,
 	}
 	f, _ := s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	s.state.Excluded = s.state.Excluded || r.isExcluded(id) // stored ended it then
+	excluded, _ := r.isExcluded(id) // stored ended it then
+	s.state.Excluded = s.state.Excluded || excluded
 	s.save()
 	if s.state.Excluded {
 		return true
@@ -718,7 +755,7 @@ func (s *codexSession) cutOff(f *codexFile, sent bool) bool {
 // stored is called with each batch that is on the server.
 func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Batch) {
 	now := time.Now()
-	if s.run.isExcluded(s.id) { // another hook found it meanwhile
+	if excluded, _ := s.run.isExcluded(s.id); excluded { // another hook found it meanwhile
 		s.cancel()
 	}
 	s.limit()

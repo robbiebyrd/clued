@@ -93,6 +93,9 @@ const (
 	// waitingFor is how long the list of the waiting events is used again: a replay
 	// asks for each of them.
 	waitingFor = 5 * time.Second
+	// markerWait is how long a hook waits for another one that writes the same
+	// marker. It is well below the second in which an event has to be judged.
+	markerWait = 250 * time.Millisecond
 )
 
 // MayStore is codex.ErrExcluded for an event of a session that was in an excluded
@@ -269,17 +272,30 @@ type excludedState struct {
 	// Folders is those that a hook event named, in the event's own words: a look at
 	// the files does not find them again. It is empty, not null, when a line named it.
 	Folders []string `json:"folders"`
+	// Untold is set when an event of Codex meant a folder that cannot be told. That
+	// counts as excluded, whatever the rules are.
+	Untold bool `json:"untold,omitempty"`
 }
 
-func (e *Exclusion) excludedPath(id string) string {
-	return filepath.Join(e.StateDir, id+"-excluded.json")
+// marker is the file with the excludedState of one session, of either agent.
+type marker struct {
+	path   string
+	rules  string                   // the hash of the present excludePaths
+	covers func(folder string) bool // by the present excludePaths
+	// released says that released versions wrote such a file without folders, which
+	// counts under their rules only.
+	released bool
 }
 
-// loadExcluded is what is kept of an excluded session, nil when nothing is. known
+func (e *Exclusion) marker(id string) marker {
+	return marker{path: filepath.Join(e.StateDir, id+"-excluded.json"), rules: e.rules, covers: e.rule.FolderExcluded}
+}
+
+// load is what is kept of an excluded session, nil when nothing is. known
 // is false for one that does not say which folder it was: such a session stays
 // excluded, whatever the rules are.
-func (e *Exclusion) loadExcluded(id string) (st *excludedState, known bool, err error) {
-	raw, err := os.ReadFile(e.excludedPath(id))
+func (m marker) load() (st *excludedState, known bool, err error) {
+	raw, err := os.ReadFile(m.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, true, nil
 	}
@@ -287,19 +303,16 @@ func (e *Exclusion) loadExcluded(id string) (st *excludedState, known bool, err 
 		return nil, false, fmt.Errorf("%w: %v", ErrUntold, err)
 	}
 	st = &excludedState{}
-	known = json.Unmarshal(raw, st) == nil && st.Version == excludedVersion && st.Folders != nil
+	known = json.Unmarshal(raw, st) == nil && st.Version == excludedVersion && (st.Folders != nil || m.released && st.Rules != "")
 	return st, known, nil
 }
 
-func (e *Exclusion) saveExcluded(id string, folders []string) error {
-	raw, err := json.Marshal(excludedState{excludedVersion, e.rules, folders})
+func (m marker) save(folders []string, untold bool) error {
+	raw, err := json.Marshal(excludedState{excludedVersion, m.rules, append([]string{}, folders...), untold})
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(e.StateDir, 0o700); err != nil {
-		return err
-	}
-	return writeFile(e.excludedPath(id), raw)
+	return writeFile(m.path, raw)
 }
 
 // Excluded reports whether the session is known to have been in an excluded folder,
@@ -313,11 +326,7 @@ func (e *Exclusion) Excluded(sessionID string) bool {
 }
 
 // isExcluded reports whether this or another process found the session in a folder
-// that is still excluded. What was found under other excludePaths counts when an
-// event named the folder and it is excluded now too. When it is not, the session is
-// looked through from the start, which finds the folders of its lines. The file is
-// left then: it counts again when its folder is excluded again. The error is
-// ErrUntold.
+// that is still excluded (marker.excluded).
 func (e *Exclusion) isExcluded(id string) (bool, error) {
 	e.mu.Lock()
 	found := e.found[id]
@@ -325,17 +334,27 @@ func (e *Exclusion) isExcluded(id string) (bool, error) {
 	if found {
 		return true, nil
 	}
-	st, known, err := e.loadExcluded(id)
+	return e.marker(id).excluded()
+}
+
+// excluded reports whether the session was found in a folder that is still
+// excluded. What was found under other excludePaths counts when an
+// event named the folder and it is excluded now too. When it is not, the session is
+// looked through from the start, which finds the folders of its lines. The file is
+// left then: it counts again when its folder is excluded again. The error is
+// ErrUntold.
+func (m marker) excluded() (bool, error) {
+	st, known, err := m.load()
 	if err != nil || st == nil {
 		return false, err
 	}
-	if !known || st.Rules == e.rules {
+	if !known || st.Rules == m.rules {
 		return true, nil
 	}
-	if !slices.ContainsFunc(st.Folders, e.rule.FolderExcluded) {
+	if !st.Untold && !slices.ContainsFunc(st.Folders, m.covers) {
 		return false, nil
 	}
-	_ = e.saveExcluded(id, st.Folders) // else the next hook asks the folders again
+	_ = m.keep(st.Folders, st.Untold, 0) // else the next hook asks the folders again
 	return true, nil
 }
 
@@ -349,29 +368,64 @@ func (e *Exclusion) exclude(id, folder string) error {
 	if !before && e.Note != nil {
 		e.Note(fmt.Sprintf("the session %s is not stored further, its hook events included: it was in an excluded folder (noted once)", id))
 	}
-	st, known, err := e.loadExcluded(id)
-	if err != nil {
-		return err
+	var folders []string
+	if folder != "" {
+		folders = []string{folder}
 	}
-	folders := []string{}
-	if st != nil {
-		if !known {
-			return nil // it says enough
-		}
-		folders = st.Folders
-	}
-	fresh := folder != "" && !slices.Contains(folders, folder)
-	if st != nil && st.Rules == e.rules && !fresh {
-		return nil
-	}
-	if fresh {
-		folders = append(folders, folder)
-	}
-	err = e.saveExcluded(id, folders)
-	if err != nil && !before && e.Note != nil {
+	err := e.marker(id).keep(folders, false, markerWait)
+	if err != nil && !errors.Is(err, ErrUntold) && !before && e.Note != nil {
 		e.Note(fmt.Sprintf("the state cannot be saved: %v", err))
 	}
 	return err
+}
+
+// keep says that the session is excluded under the present rules, and adds the
+// folders that an event named, untold for one that cannot be told. The error means
+// that it is not kept. Hooks that run at once do so one after the other, or one would
+// undo what another one adds. The lock is the marker's own, held for one write, and
+// waited for as long as wait; there is none when the marker says it all already.
+func (m marker) keep(named []string, untold bool, wait time.Duration) error {
+	if _, _, done, err := m.with(named, untold); done || err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
+		return err
+	}
+	release, held, err := waitLock(context.Background(), strings.TrimSuffix(m.path, ".json")+".lock", time.Now().Add(wait), nil)
+	if err != nil {
+		return err
+	}
+	if held {
+		return errors.New("another hook is writing it")
+	}
+	defer release()
+	folders, untold, done, err := m.with(named, untold)
+	if done || err != nil {
+		return err
+	}
+	return m.save(folders, untold)
+}
+
+// with is what the marker has to say with the folders added, and done when it does.
+func (m marker) with(named []string, untold bool) (folders []string, all, done bool, err error) {
+	st, known, err := m.load()
+	if err != nil {
+		return nil, false, false, err
+	}
+	there := st != nil
+	if !there {
+		st = &excludedState{}
+	} else if !known {
+		return nil, false, true, nil // it says enough
+	}
+	folders = st.Folders
+	for _, folder := range named {
+		if !slices.Contains(folders, folder) {
+			folders = append(folders, folder)
+		}
+	}
+	all = st.Untold || untold
+	return folders, all, there && st.Rules == m.rules && len(folders) == len(st.Folders) && all == st.Untold, nil
 }
 
 // waitingFolder is the excluded folder that an event of the session names which

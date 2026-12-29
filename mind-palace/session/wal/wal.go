@@ -468,9 +468,24 @@ func (r *replay) eventFiles(path string) error {
 	return err
 }
 
-// Waiting calls visit with the session and the folder of each event that waits. It
-// takes no lock, and passes what it cannot read: Flush reports that.
+// Waiting calls visit with the session and the folder of each event that waits, as
+// WaitingEvents finds them.
 func Waiting(path string, visit func(sessionID, cwd string)) {
+	WaitingEvents(path, func(line []byte) {
+		var event struct {
+			SessionID string `json:"session_id"`
+			Cwd       string `json:"cwd"`
+		}
+		if json.Unmarshal(line, &event) == nil {
+			visit(event.SessionID, event.Cwd)
+		}
+	})
+}
+
+// WaitingEvents calls visit with each line of the log and of the event files that is
+// not done with; not each is an event. It takes no lock, and passes what it cannot
+// read: Flush reports that.
+func WaitingEvents(path string, visit func(line []byte)) {
 	if path == "" {
 		return
 	}
@@ -481,12 +496,8 @@ func Waiting(path string, visit func(sessionID, cwd string)) {
 		data = append(append(data, '\n'), event...)
 	}
 	for line := range bytes.Lines(data) {
-		var event struct {
-			SessionID string `json:"session_id"`
-			Cwd       string `json:"cwd"`
-		}
-		if !dropped(line) && json.Unmarshal(line, &event) == nil {
-			visit(event.SessionID, event.Cwd)
+		if !dropped(line) {
+			visit(line)
 		}
 	}
 }
