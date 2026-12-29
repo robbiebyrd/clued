@@ -3,11 +3,13 @@ id: 0357-939
 title: A session's git branch is stored without masking, and a ticket key in it shows as a link
 purpose: What a masking rule hides in a prompt or a command is hidden in the session's branch name too.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T17:18:42.657Z"
-updated: "2026-12-28T17:18:42.657Z"
+updated: "2026-12-28T18:38:54.621Z"
+started: "2026-12-28T18:01:23.305Z"
+completed: "2026-12-28T18:21:10.870Z"
 tags:
   - capture
   - privacy
@@ -24,13 +26,13 @@ links:
       - mind-palace/session/links/links.go
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # A session's git branch is stored without masking, and a ticket key in it shows as a link
@@ -61,8 +63,8 @@ What masking does with a branch name.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/...`
-- [ ] VERIFY: A test shows what is stored of a branch name that a masking rule matches, and that no link shows what the rule hides
+- [x] VERIFY: `cd mind-palace && go test -race ./session/...`
+- [x] VERIFY: A test shows what is stored of a branch name that a masking rule matches, and that no link shows what the rule hides
 
 ## Files
 
@@ -70,3 +72,11 @@ What masking does with a branch name.
 - `mind-palace/session/links/links.go`
 
 ## Work Log
+
+### 2026-12-28T18:01:26.256Z - Step 2, decided by Robbie on 2026-12-28 in the question dialog: keep the branch, drop its link. The branch stays stored in clear and searchable; the link made from it is left out when a masking rule hides its key. An Opus agent builds it on branch fix/0357-branch-link.
+
+### 2026-12-28T18:15:15.420Z - Built by an Opus agent and reviewed by the lead; commit ebd94649, pull request 218. links.Of is the one place that makes a link from the branch; it takes the redactor of the store that is read and makes the link by the rule of 0355-awl, with the whole branch name as the text for the rules. Every reader in session/query passes the store's redactor (the session's links, find_sessions, the session context, the full session, the work links). The prime report and the context templates opened the store without its masking and now read through it. For the pattern HID-\d+ and the branch feature/HID-12-rename: with masking on the branch is stored as it is and there is no link; with masking off the link HID-12 is there as before. Links from a branch were never written into a session's stored links, so nothing is migrated. Left for Clued Cloud, read and not run: its store that picks masking per account has no way for redact.Of to find the rules, so a branch's link read there still shows a hidden key, and a call of links.Of in its tests needs the new argument once its module is raised.
+
+### 2026-12-28T18:21:08.682Z - Merged on 2026-12-28 as 00a060b3, pull request 218, after all 19 checks passed. Criteria: go test -race ./session/... passed on the agent's machine and in CI; the tests in session/query/links_test.go, cli/session_links_test.go and cli/server_links_test.go show that the branch is stored as it is and that no link shows a key that a rule hides. What is left for Clued Cloud's readers is 0363-a7f.
+
+### 2026-12-28T18:38:54.621Z - Released in clued v1.2.94 on 2026-12-28.

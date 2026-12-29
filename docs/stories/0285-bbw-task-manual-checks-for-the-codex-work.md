@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-28T18:06:20.472Z"
+updated: "2026-12-28T18:35:55.713Z"
 tags:
   - codex
   - manual
@@ -103,6 +103,7 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] Plan review on Windows (0347-bd3, 0350-qn3, 0351-2hr): a review runs, its time limit ends the reviewer, and --results reads a run; only go vet was run for Windows
 - [ ] [MANUAL] [0359-exk] In VSCode with the build of the fix (clued-vscode after 1.3.0, or the .vsix built in the worktree), run `scripts/clued story set-status <id> <status>` in a terminal: the Stories section shows the new status within a second or two without a press on Refresh, and Open as Text on a row opens the file.
 - [ ] [MANUAL] [0360-mir] In VSCode with the same build, leave the Plans and Stories sections open for three minutes with nothing changing: no progress bar shows and no row flickers or loses its place.
+- [ ] [MANUAL] From 0361-ys6: two pull requests merged within a few seconds of the first one's release job both end green, and every change is in a release (the release job's retry on a rejected push, scripts/release-bump.sh, was only tested against a local remote)
 
 ## Work Log
 
