@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
+	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
@@ -662,9 +664,16 @@ from a zip: its JSONL is refused, and nothing is written. Lines and blobs are
 upserted, so importing twice changes nothing; hook events are imported only
 for a session the store did not hold.
 What is imported is redacted and excluded as capture is (redactAtCapture,
-excludePaths). A session the store does not take, because it is excluded or
-stored under another account, is left out of the result. A line too large to
-store is skipped and counted in too_large, which is there only then.
+excludePaths). A session the store does not take, because it is excluded or,
+on a server, stored under another account, is left out whole and counted in
+left_out, which is there only then. It is excluded when its record, a line of
+its transcript or of a subagent, or a hook event names an excluded folder, or
+when a hook event did while it was captured here; that is told before anything
+of it is stored, and what is stored of it stays. A session of which it cannot
+be told is not imported: it is in failed, or for a JSONL the error. The folders
+of a session from another machine count by their names only, symlinks not
+followed, and so does every folder on the network. A line too large to store
+is skipped and counted in too_large, which is there only then.
 A session of a zip that cannot be imported is named in failed, with its file
 in the zip and the reason, and the others are still imported. When every
 session would fail (the store does not answer, or refuses the login), the
@@ -687,7 +696,14 @@ the result has "ok": false, and the exit code is 10.`,
 						a.memoryChanged(deleted)
 					}
 				}()
-				got, err := export.Import(ctx, watched, svc.AccountID, args[0])
+				var known []export.Known
+				if k := a.knownExcluded(); k != nil {
+					known = append(known, k)
+				}
+				got, err := export.Import(ctx, watched, svc.AccountID, args[0], known...)
+				if got.LeftOut > 0 {
+					warnings(a.Stderr).Warn("import left out sessions that are excluded or stored under another account", "sessions", got.LeftOut, "first_session_id", got.FirstLeftOut)
+				}
 				if len(got.Failed) > 0 || got.NotTried > 0 {
 					a.print(a.Stdout, map[string]any{"ok": false, "result": got})
 				}
@@ -695,6 +711,43 @@ the result has "ok": false, and the exit code is 10.`,
 			})(cmd, args)
 		},
 	}
+}
+
+// warnings is a log of what is wrong with single files or sessions; the counts are the
+// result of the command.
+func warnings(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))
+}
+
+// knownExcluded is what the hooks or the daemon found of a session of either agent, a
+// folder that only an event named among it; nil without excludePaths.
+func (a *App) knownExcluded() export.Known {
+	cfg := a.sessionConfig()
+	claude := a.claudeExclusion()
+	if claude == nil {
+		return nil
+	}
+	codexEvents := exclusion.NewCodexEvents(cfg)
+	return func(agent, sessionID string) error {
+		if agent != session.AgentCodex {
+			if err := claude.Known(sessionID); err != nil {
+				return err
+			}
+		}
+		if agent == session.AgentCodex || agent == "" {
+			if excluded, err := codexEvents.Known(sessionID); err != nil {
+				return err
+			} else if excluded {
+				return codex.ErrExcluded
+			}
+		}
+		return nil
+	}
+}
+
+// claudeExclusion is knownExcluded's for the sessions of Claude Code.
+func (a *App) claudeExclusion() *catchup.Exclusion {
+	return relayExclusion(a.sessionConfig(), filepath.Dir(absPath(a.sess.configPath)), nil, &problems{})
 }
 
 func (a *App) sessionForgetCmd() *cobra.Command {
@@ -920,8 +973,7 @@ is refused before anything is sent.`,
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 			}
-			// Failing files are reported at warning level; the counts are the result.
-			logger := slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			logger := warnings(a.Stderr)
 			if fromCodex {
 				if cfg.Remote() {
 					client, err := remote.FromConfigE(cfg)
@@ -944,9 +996,7 @@ is refused before anything is sent.`,
 				}{cfg.CodexSessionsDir, stats}, err
 			}
 			var known []backfill.Known
-			// What the hooks or the daemon found, a folder that only an event named
-			// among it.
-			if e := relayExclusion(cfg, filepath.Dir(absPath(a.sess.configPath)), nil, &problems{}); e != nil {
+			if e := a.claudeExclusion(); e != nil {
 				known = append(known, e.Known)
 			}
 			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger, known...)

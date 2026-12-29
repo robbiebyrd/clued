@@ -138,7 +138,8 @@ func OnePerson() Option { return func(s *Store) { s.onePerson = true } }
 // or in that of a pattern, makes it one that a pattern covers. A write that names a
 // folder of which that cannot be told, because its file system does not answer, fails
 // with ErrFolderUntold; one of Claude Code's transcript lines, or of a session's
-// record, waits for the answer until its context ends. A server must not use it: it
+// record, waits for the answer until its context ends. ByName and NetworkByName make a
+// context for folders that a file from elsewhere names. A server must not use it: it
 // would ask its own file system for the paths of another machine.
 func LocalFolders() Option {
 	return func(s *Store) { s.local = localRule(s.Exclude) }
@@ -464,16 +465,39 @@ func (s *Store) JudgeFolder(ctx context.Context, dir string) (bool, error) {
 	return s.covers(ctx, false, dir)
 }
 
+// JudgeSentLine is JudgeLine for a line of any agent that is stored with the folder
+// cwd (session.TranscriptLine.Cwd), "" for none.
+func (s *Store) JudgeSentLine(ctx context.Context, agent, cwd string, seq int, line any) (bool, error) {
+	return s.namesExcluded(ctx, false, agent, cwd, seq, line, func() string { return "" })
+}
+
+// JudgeEvent reports whether a folder that the hook event names is excluded. For one
+// of Codex, a folder that the event does not say in full counts as excluded.
+func (s *Store) JudgeEvent(ctx context.Context, event session.Doc) (bool, error) {
+	folders, known := eventFolders(event)
+	if !known {
+		return true, nil
+	}
+	return s.covers(ctx, false, folders...)
+}
+
+// eventFolders is the folders that a hook event names, and known as codex.EventFolders.
+func eventFolders(event session.Doc) (folders []string, known bool) {
+	cwd, _ := event.String("cwd")
+	folders, known = []string{cwd}, true
+	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex {
+		var named []string
+		named, known = codex.EventFolders(event)
+		folders = append(folders, named...)
+	}
+	return folders, known
+}
+
 // EventTold is ErrFolderUntold when it cannot be told now whether a folder that the
 // hook event names is excluded: the event has to wait then. So does, from now on, all
 // else that is written of its session, until the folder is told.
 func (s *Store) EventTold(ctx context.Context, event session.Doc) error {
-	cwd, _ := event.String("cwd")
-	folders := []string{cwd}
-	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex {
-		named, _ := codex.EventFolders(event)
-		folders = append(folders, named...)
-	}
+	folders, _ := eventFolders(event)
 	covered, err := s.covers(ctx, false, folders...)
 	id, _ := event.String("session_id")
 	if covered || err == nil || id == "" {

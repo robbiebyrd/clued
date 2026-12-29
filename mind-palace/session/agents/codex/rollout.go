@@ -1893,9 +1893,7 @@ func (c *Cursor) take(l rawLine, out *Line, folders bool) session.Doc {
 	line, _ := value.(map[string]any)
 	if line["type"] == "turn_context" {
 		payload := session.Doc(line).Map("payload")
-		if cwd, _ := payload.String("cwd"); cwd != "" {
-			c.Cwd = cwd
-		}
+		c.Cwd = cmp.Or(TurnFolder(line), c.Cwd)
 		if model, _ := payload.String("model"); model != "" {
 			c.Model = model
 		}
