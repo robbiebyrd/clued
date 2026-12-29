@@ -15,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
@@ -31,6 +32,7 @@ const (
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
+	oldMarkersTimeout    = 10 * time.Second
 	codexLongTimeout     = 80 * time.Second // codexLongBudget, and the wait for the session's lock before it
 	statusReviewInterval = 30 * time.Minute
 )
@@ -92,6 +94,11 @@ func (a *App) hookRegistry() *agenthook.Registry {
 				agenthook.KindFileEdited, agenthook.KindAgentStop, agenthook.KindCwdChanged,
 			},
 			Observe: a.listenContextWarm,
+		},
+		{
+			Name: "old-markers", Mode: agenthook.Background, Priority: 15, Timeout: oldMarkersTimeout, SkipNoCapture: true,
+			Kinds:   []agenthook.Kind{agenthook.KindSessionStart},
+			Observe: a.listenOldMarkers,
 		},
 		{
 			// After all others: it can take a minute.
@@ -232,6 +239,17 @@ func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error 
 	}
 	if _, err := ensureDaemon(ctx, o); err != nil {
 		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	return nil
+}
+
+// listenOldMarkers removes the markers of excluded sessions that cannot come back, in
+// remote mode; the daemon does it in local mode. What keeps one is no problem to log
+// at each session start.
+func (a *App) listenOldMarkers(ctx context.Context, _ *agenthook.Event) error {
+	cfg := a.sessionConfig()
+	if c := exclusion.NewCleaner(cfg, filepath.Dir(absPath(a.sess.configPath))); c != nil && cfg.Remote() {
+		_, _ = c.Run(ctx)
 	}
 	return nil
 }

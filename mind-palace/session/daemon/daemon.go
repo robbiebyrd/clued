@@ -800,6 +800,13 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 			filler.Run(ctx)
 		}()
 	}
+	if c := exclusion.NewCleaner(d.opts.Config, d.opts.Config.Dir()); c != nil {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			d.cleanMarkers(ctx, c)
+		}()
+	}
 	loops.Add(2)
 	go func() {
 		defer loops.Done()

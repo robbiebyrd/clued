@@ -115,8 +115,12 @@ such a folder in the session's transcript and those of its subagents. A folder t
 only a hook named is in no transcript. For such a session the daemon keeps one small private
 file, `catchup/<session>-excluded.json` next to the config file (`catchup/codex-<hash>-excluded.json`
 for Codex), with the folder that the hook named, or that Codex named one that cannot be told,
-and a hash of your `excludePaths`, and nothing else of the session. An empty lock file can stand beside
-it. It stays until you uninstall clued or delete it. When that
+a hash of your `excludePaths` and one of the folder where the session's transcript was seen, and nothing else of the session. An empty lock file can stand beside
+it. The daemon, or in remote mode the start of a session, removes both when the transcript is gone and nothing was heard of the
+session for 30 days. Whatever cannot be told keeps the file: a transcript that clued never saw or that was
+deleted before clued looked, a folder of transcripts that is away, empty or another one than before,
+and for Codex `codexCapture` off or any compressed session file. Such a file stays until you uninstall clued or delete it. A session that you leave open
+for more than 30 days, whose transcript is deleted meanwhile, can be stored again when you go on in a folder that is not excluded. When the look for an excluded folder
 takes more than a second, or one of them cannot be read, the events wait in the
 write-ahead log, a private file, until it is known. A record of Claude Code's
 telemetry has no log to wait in: when it is not known within a second, it is

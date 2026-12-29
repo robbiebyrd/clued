@@ -105,6 +105,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
 			nil, 10, 3 * time.Second, true},
+		"old-markers":    {agenthook.Background, []agenthook.Kind{"session.start"}, nil, 15, 10 * time.Second, true},
 		"codex-long-try": {agenthook.Background, nil, nil, 20, 80 * time.Second, true},
 	}
 	got := New().hookRegistry().All()
