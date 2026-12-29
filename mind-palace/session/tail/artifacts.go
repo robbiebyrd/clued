@@ -318,7 +318,7 @@ func (m *mirror) scan(dirKey, dir string, handle handler) (entries []os.DirEntry
 // subagents directory dir holds, so a session without workflows costs nothing.
 // A folder that cannot be listed keeps its own stamps and no others.
 func (m *mirror) scanWorkflows(dir string, entries []os.DirEntry) {
-	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == session.WorkflowsDir && e.IsDir() }) {
+	if !slices.ContainsFunc(entries, isWorkflows) {
 		return
 	}
 	key, dir := subagentsDir+"/"+session.WorkflowsDir, filepath.Join(dir, session.WorkflowsDir)
@@ -390,20 +390,8 @@ func (m *mirror) blob(blobType, name, encoding string, most int64, encode func([
 // run's agent, as an older clued restores it: it would mix with that agent.
 func (m *mirror) subagentFile(run string) handler {
 	return func(key, path string, st FileStamp) error {
-		name := filepath.Base(path)
-		id, meta := strings.CutSuffix(name, session.SubagentMetaExt)
-		if !meta {
-			var lines bool
-			if id, lines = strings.CutSuffix(name, ".jsonl"); !lines {
-				return nil
-			}
-		}
-		if run != "" {
-			var ok bool
-			if id, ok = session.WorkflowAgentID(run, id); !ok {
-				return nil
-			}
-		} else if _, _, ofRun := session.SplitWorkflowAgentID(id); ofRun {
+		id, meta, ok := subagentOf(run, filepath.Base(path))
+		if !ok {
 			return nil
 		}
 		if meta {
@@ -412,6 +400,67 @@ func (m *mirror) subagentFile(run string) handler {
 		return m.subagentLines(id, key, path, st)
 	}
 }
+
+// subagentOf is the subagent that a file in the folder of a run, or in the
+// subagents directory when run is empty, belongs to by its name, and whether it is
+// the meta file. ok is false for a file that is not mirrored.
+func subagentOf(run, name string) (id string, meta, ok bool) {
+	id, meta = strings.CutSuffix(name, session.SubagentMetaExt)
+	if !meta {
+		if id, ok = strings.CutSuffix(name, ".jsonl"); !ok {
+			return "", false, false
+		}
+	}
+	if run != "" {
+		id, ok = session.WorkflowAgentID(run, id)
+		return id, meta, ok
+	}
+	_, _, ofRun := session.SplitWorkflowAgentID(id)
+	return id, meta, !ofRun
+}
+
+// SubagentTranscripts is the paths of the subagent transcripts that
+// MirrorArtifacts reads for a session. A folder that is not there has none; one
+// that cannot be listed is an error, since it can hold some.
+func SubagentTranscripts(sessionDir string) ([]string, error) {
+	var paths []string
+	list := func(dir, run string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+			return nil, err
+		}
+		for _, e := range entries {
+			if _, meta, ok := subagentOf(run, e.Name()); ok && !meta && e.Type().IsRegular() {
+				paths = append(paths, filepath.Join(dir, e.Name()))
+			}
+		}
+		return entries, nil
+	}
+	dir := filepath.Join(sessionDir, subagentsDir)
+	entries, err := list(dir, "")
+	if err != nil || !slices.ContainsFunc(entries, isWorkflows) {
+		return paths, err
+	}
+	dir = filepath.Join(dir, session.WorkflowsDir)
+	runs, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, run := range runs {
+		if !run.IsDir() {
+			continue
+		}
+		if _, err := list(filepath.Join(dir, run.Name()), run.Name()); err != nil {
+			return nil, err
+		}
+	}
+	return paths, nil
+}
+
+func isWorkflows(e os.DirEntry) bool { return e.Name() == session.WorkflowsDir && e.IsDir() }
 
 // unmatched is the Size of a stamp no file has, so the file is read again.
 const unmatched = -1

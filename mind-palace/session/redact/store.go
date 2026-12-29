@@ -215,6 +215,16 @@ func For(ctx context.Context, st session.Store, accountID string) *Redactor {
 	return nil
 }
 
+// Excluding is the session.ExcluderOf of st when that is a Store with excluded
+// folders, else nil.
+func Excluding(st session.Store) *Store {
+	s, _ := session.ExcluderOf(st).(*Store)
+	if s == nil || len(s.Exclude) == 0 {
+		return nil
+	}
+	return s
+}
+
 // Wrap returns inner itself when there is nothing to redact or exclude,
 // else the Store around it.
 func Wrap(inner session.Store, r *Redactor, exclude Paths, opts ...Option) session.Store {
@@ -371,19 +381,40 @@ func (s *Store) excludesLine(ctx context.Context, accountID, sessionID, agent, c
 	if len(s.Exclude) == 0 || s.isExcluded(accountID, sessionID) {
 		return s.isExcluded(accountID, sessionID)
 	}
+	if s.namesExcluded(agent, cwd, seq, line, func() string {
+		var base string
+		if d, err := s.Store.GetSession(ctx, accountID, sessionID); err == nil {
+			base, _ = d.String("cwd")
+		}
+		return base
+	}) {
+		s.mark(accountID, sessionID)
+		return true
+	}
+	return s.isExcluded(accountID, sessionID)
+}
+
+// namesExcluded is the rule of excludesLine. sessionCwd is the folder of the
+// session's record, asked for only when the line cannot be told without it.
+func (s *Store) namesExcluded(agent, cwd string, seq int, line any, sessionCwd func() string) bool {
 	r := agentline.Decode(agent, seq, line)
 	folders, known := codex.LineFolders(line, r, cwd)
 	if !known && cwd == "" {
-		if d, err := s.Store.GetSession(ctx, accountID, sessionID); err == nil {
-			base, _ := d.String("cwd")
-			folders, known = codex.LineFolders(line, r, base)
-		}
+		folders, known = codex.LineFolders(line, r, sessionCwd())
 	}
-	if !known {
-		s.mark(accountID, sessionID)
-	}
-	return s.excludes(accountID, sessionID, append(folders, cwd)...)
+	return !known || s.covers(append(folders, cwd)...)
 }
+
+// LineExcluded reports whether a line of a Claude Code transcript excludes its
+// session when it is stored, for a reader that has to know it before anything of
+// the session is. sessionCwd is the folder that the session's record has by the
+// time the line is stored. It marks nothing (ExcludeSession).
+func (s *Store) LineExcluded(line any, sessionCwd string) bool {
+	return s.namesExcluded("", "", 0, line, func() string { return sessionCwd })
+}
+
+// FolderExcluded reports whether a hook event from the folder excludes its session.
+func (s *Store) FolderExcluded(dir string) bool { return s.covers(dir) }
 
 // UpsertSession drops the record of an excluded session, but for the one that
 // AnnounceSession was told of: that is stored when the session has none.

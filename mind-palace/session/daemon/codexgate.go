@@ -12,7 +12,8 @@ import (
 )
 
 // codexGateBudget is how long an event waits for the look through its session's
-// files. The hook that sent it waits for the daemon for 2 seconds.
+// files, here and in transcriptGate; no event waits for both. The hook that sent
+// it waits for the daemon for 2 seconds.
 const codexGateBudget = time.Second
 
 // errCodexUntold means that it is not known yet whether an event's session was in
