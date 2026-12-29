@@ -195,7 +195,9 @@ func TestRunTightensTheSocketFolder(t *testing.T) {
 }
 
 // runRefused runs d, expects Run to fail with an error containing want and
-// checks nothing was served on addr.
+// checks that d never came to its TCP address: it recorded no try to listen on
+// it (tcpState is set right after the first one, whatever its result), and
+// nothing answers there, where the address is the test's own.
 func runRefused(t *testing.T, d *Daemon, want string) error {
 	t.Helper()
 	addr := freeAddr(t)
@@ -209,9 +211,14 @@ func runRefused(t *testing.T, d *Daemon, want string) error {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Run = %v, want an error containing %q", err, want)
 	}
-	if conn, derr := net.DialTimeout("tcp", addr, 200*time.Millisecond); derr == nil {
-		conn.Close()
-		t.Error("the TCP address is still served after the refusal")
+	if state := d.tcpState.Load(); state != nil {
+		t.Errorf("the daemon tried its TCP address before it refused: %v", state)
+	}
+	if addrIsKept {
+		if conn, derr := net.DialTimeout("tcp", addr, 200*time.Millisecond); derr == nil {
+			conn.Close()
+			t.Error("the TCP address is still served after the refusal")
+		}
 	}
 	return err
 }
@@ -581,11 +588,11 @@ func TestRunTakesThePortOnceItFrees(t *testing.T) {
 	logs := &syncBuffer{}
 	d.log = slog.New(slog.NewTextHandler(logs, nil))
 	d.opts.TCPRetry = 30 * time.Millisecond
-	squatter, err := net.Listen("tcp", "127.0.0.1:0")
+	addr := freeAddr(t)
+	squatter, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := squatter.Addr().String()
 	cancel, done := startRun(t, d, addr)
 	defer func() { cancel(); <-done }()
 	waitSocket(t, sock)

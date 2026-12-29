@@ -154,9 +154,11 @@ func TestRunWithoutAUsableCertificateServesNoOTLP(t *testing.T) {
 	if !strings.Contains(logs.String(), "symlink") {
 		t.Errorf("the certificate error was not logged:\n%s", logs.String())
 	}
-	if conn, err := net.DialTimeout("tcp", otlpAddr, 200*time.Millisecond); err == nil {
-		conn.Close()
-		t.Error("something listens on the OTLP port without a certificate")
+	if addrIsKept {
+		if conn, err := net.DialTimeout("tcp", otlpAddr, 200*time.Millisecond); err == nil {
+			conn.Close()
+			t.Error("the daemon listens on the OTLP port without a certificate")
+		}
 	}
 	if code, _ := doReq(t, http.DefaultClient, http.MethodPost, "http://"+addr+"/v1/logs", otlpExport("x"), nil); code != http.StatusForbidden {
 		t.Errorf("POST /v1/logs on the plain port = %d, want 403", code)

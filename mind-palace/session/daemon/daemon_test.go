@@ -522,16 +522,6 @@ func startRun(t *testing.T, d *Daemon, addr string) (cancel func(), done chan er
 	return cancel, done
 }
 
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
-}
-
 func waitHealthy(t *testing.T, addr string) {
 	t.Helper()
 	eventually(t, "health endpoint", func() bool {
