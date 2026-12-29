@@ -114,14 +114,8 @@ func (e *Exclusion) MayStore(ctx context.Context, event session.Doc) error {
 		}
 		return codex.ErrExcluded
 	}
-	if excluded, err := e.isExcluded(id); err != nil {
+	if err := e.Known(id); err != nil {
 		return err
-	} else if excluded {
-		return codex.ErrExcluded
-	}
-	if folder := e.waitingFolder(id); folder != "" {
-		_ = e.exclude(id, folder) // else that event goes on waiting
-		return codex.ErrExcluded
 	}
 	if cwd != "" {
 		e.mu.Lock()
@@ -139,6 +133,25 @@ func (e *Exclusion) MayStore(ctx context.Context, event session.Doc) error {
 		e.keep(id)
 	}
 	return err
+}
+
+// Known is MayStore without a look at the session's files: codex.ErrExcluded for one
+// that an earlier run found, or of which an event from an excluded folder waits.
+// ErrUntold means that what is kept of it cannot be read.
+func (e *Exclusion) Known(sessionID string) error {
+	if !session.SafeID(sessionID) {
+		return nil
+	}
+	if excluded, err := e.isExcluded(sessionID); err != nil {
+		return err
+	} else if excluded {
+		return codex.ErrExcluded
+	}
+	if folder := e.waitingFolder(sessionID); folder != "" {
+		_ = e.exclude(sessionID, folder) // else that event goes on waiting
+		return codex.ErrExcluded
+	}
+	return nil
 }
 
 // look looks through what is new in the session's files, and reports how many bytes

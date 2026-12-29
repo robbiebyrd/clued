@@ -301,7 +301,7 @@ prints JSON.
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
 | `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: [Codex's own files](codex.md#restore-a-session), only under `codexSessionsDir` or the folder given |
-| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
+| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large` |
 | `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import old sessions](codex.md#import-old-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |

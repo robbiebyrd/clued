@@ -591,3 +591,65 @@ func TestNothingIsLookedThroughWithoutExcludePaths(t *testing.T) {
 	r.waiting(0)
 	r.want("a b | a")
 }
+
+// backfill runs `session backfill` and returns its counts.
+func (r *claudeRelay) backfill() map[string]any {
+	r.t.Helper()
+	out := execStdin(r.t, "", "session", "backfill", "--config", r.configPath)
+	var got struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out.stdout), &got); err != nil || out.code != 0 {
+		r.t.Fatalf("backfill: %+v", out)
+	}
+	return got.Result
+}
+
+// The backfill of each session start goes by what the hooks keep.
+func TestABackfillLeavesOutWhatAHookFound(t *testing.T) {
+	r := newClaudeRelay(t, excluding("/secret"))
+	r.step("/work", "a")
+	r.event("PostToolUse", "/secret", "event b") // no line names it
+	r.line("/work", "line c")
+	r.writes()
+	if got := r.backfill(); fmt.Sprint(got) != "map[left_out:1 lines:0 sessions:0]" {
+		t.Errorf("counts = %v", got)
+	}
+	r.nothing()
+	r.want("a | a")
+
+	marker := filepath.Join(r.configDir, catchupDirName, claudeSession+"-excluded.json")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0o700); err != nil { // cannot be read as a file
+		t.Fatal(err)
+	}
+	if got := r.backfill(); fmt.Sprint(got) != "map[left_out:0 lines:0 sessions:0 untold:1]" {
+		t.Errorf("counts = %v", got)
+	}
+	r.nothing()
+
+	// The event waits, since it could not be kept that it excludes the session.
+	if err := os.WriteFile(r.wal, []byte(`{"session_id":"`+claudeSession+`","cwd":"/secret"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.backfill(); fmt.Sprint(got) != "map[left_out:1 lines:0 sessions:0]" {
+		t.Errorf("counts = %v", got)
+	}
+	r.nothing()
+}
+
+func TestABackfillSendsTheOtherRemoteSessions(t *testing.T) {
+	for _, more := range []map[string]any{nil, excluding("/secret")} {
+		r := newClaudeRelay(t, more)
+		r.line("/work", "line a")
+		if got := r.backfill(); fmt.Sprint(got) != "map[left_out:0 lines:1 sessions:1]" {
+			t.Errorf("counts = %v", got)
+		}
+		r.want("| a")
+	}
+}

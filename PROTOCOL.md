@@ -1456,8 +1456,9 @@ is judged as it is stored. Without `excludePaths` no file is read for this.
 In remote mode each hook is a process of its own, and does the same by what it keeps on disk
 (section 4.4, "Excluded folders"). A server with `excludePaths` of its own does not: it judges
 each event and line as it comes, and after a restart it no longer knows which sessions were in
-such a folder. `session backfill` and the other commands that write from a process of their own
-judge what they write themselves, and do not read what the hooks keep.
+such a folder. `session backfill` goes by the same files, and in remote mode also by what the
+hooks keep (section 9). The other commands that write from a process of their own, such as
+`session import`, judge what they write themselves.
 
 An event of Codex names a rollout file instead. With `codexCapture` off the
 rule above holds for it too: the path is outside `projectsDir`, so it is not
@@ -5550,6 +5551,14 @@ first. `lines` counts the lines sent, without the too large ones; a line
 number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
+
+With `excludePaths`, whether a session is excluded is told before anything of it is stored,
+its record included: by the folder of its transcript, by a line of the transcript or of those of
+its subagents (section 4.3), and in remote mode by `<session_id>-excluded.json` and an event that
+waits in the write-ahead log (section 4.4). A session that was outside at first and entered the
+folder later is left out as a whole; what the daemon, the hooks or an earlier run stored of it stays. When a
+file that has to be read for this cannot be, the session is not stored in this run: stderr has
+the reason, and `untold`, there only when it is not zero, counts it, not `sessions` or `left_out`.
 
 `session backfill --codex` stores Codex's rollout files under
 `codexSessionsDir` instead, by the rules of section 4.3.1, and reads nothing
