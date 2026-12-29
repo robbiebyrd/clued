@@ -236,10 +236,19 @@ func (f *codexFixture) aged(path string, ago time.Duration) {
 	}
 }
 
+func (f *codexFixture) loadSession(r *codexRun, id string) codexSessionState {
+	f.t.Helper()
+	st, err := r.loadSession(id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return st
+}
+
 // forgetTries lets the time pass that a file is left alone.
 func (f *codexFixture) forgetTries(id string) {
 	r := &codexRun{Codex: f.c, rules: shortHash(strings.Join(f.c.ExcludePaths, "\n"))}
-	st := r.loadSession(id)
+	st := f.loadSession(r, id)
 	for _, file := range st.Files {
 		file.Tried = file.Tried.Add(-time.Hour)
 	}
@@ -341,7 +350,7 @@ func TestCodexFilesOfOneSession(t *testing.T) {
 	if st.Since.IsZero() {
 		t.Error("no time is kept")
 	}
-	files := (&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread).Files
+	files := f.loadSession(&codexRun{Codex: f.c, rules: shortHash("")}, codexThread).Files
 	for path, text := range map[string]string{first: one, second: two + codexLines("later", 2), child: sub + codexLines("later", 1)} {
 		rel, _ := filepath.Rel(f.root, path)
 		if files[rel] == nil || files[rel].Offset != int64(len(text)) {
@@ -363,7 +372,7 @@ func TestCodexOffsetStaysWithoutTheServersWord(t *testing.T) {
 			t.Fatalf("report = %+v, want one note", rep)
 		}
 		rel, _ := filepath.Rel(f.root, path)
-		if at := (&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread).Files[rel]; at.Offset != int64(len(text)) || at.Done {
+		if at := f.loadSession(&codexRun{Codex: f.c, rules: shortHash("")}, codexThread).Files[rel]; at.Offset != int64(len(text)) || at.Done {
 			t.Fatalf("offset = %d (done %v), want %d", at.Offset, at.Done, len(text))
 		}
 	}
@@ -453,7 +462,7 @@ func (f *codexFixture) backlog(n, pad int, ago time.Duration) {
 	f.t.Helper()
 	mkdir(f.t, f.stateDir)
 	r := &codexRun{Codex: f.c, rules: shortHash("")}
-	st := r.loadSession(codexThread)
+	st := f.loadSession(r, codexThread)
 	for i := range n {
 		id := fmt.Sprintf("01a2b000-0000-7000-8000-1%011d", i)
 		path := f.write(codexName(fmt.Sprintf("10-%02d-%02d", i/60, i%60), id), rollout(id, codexThread, created, "/w", 1))
@@ -481,7 +490,7 @@ func TestCodexASessionOfManyFilesDoesNotHoldTheSweep(t *testing.T) {
 	text := rollout(codexOther, codexOther, created, "/w", 1)
 	f.write(codexName("11-00-00", codexOther), text)
 	from := time.Now()
-	(&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread)
+	f.loadSession(&codexRun{Codex: f.c, rules: shortHash("")}, codexThread)
 	f.c.Budget = 100 * time.Since(from) // a read for each file would take 400 times as long
 	f.clean()
 	f.same(codexOther, "", text)
@@ -969,7 +978,7 @@ func (f *codexFixture) onlyExcluded(id string) {
 	f.t.Helper()
 	var names []string
 	for name := range f.states() {
-		if strings.HasPrefix(name, "codex-"+shortHash(id)) {
+		if strings.HasPrefix(name, "codex-"+shortHash(id)) && !strings.HasSuffix(name, ".lock") {
 			names = append(names, name)
 		}
 	}
@@ -1433,7 +1442,7 @@ func TestCodexStateIsBounded(t *testing.T) {
 	f := newCodexFixture(t)
 	mkdir(t, f.stateDir)
 	r := &codexRun{Codex: f.c, rules: shortHash("")}
-	st := r.loadSession(codexThread)
+	st := f.loadSession(r, codexThread)
 	now := time.Now()
 	for i := range maxCodexFiles + 50 {
 		rel := fmt.Sprintf("2026/12/23/%04d.jsonl", i)
@@ -1443,7 +1452,7 @@ func TestCodexStateIsBounded(t *testing.T) {
 	long.Meta.Cwd = strings.Repeat("d", maxCodexEntry)
 	st.Files["long"] = long
 	r.saveSession(codexThread, st)
-	got := r.loadSession(codexThread).Files
+	got := f.loadSession(r, codexThread).Files
 	if len(got) != maxCodexFiles || got["long"] != nil || got["2026/12/23/0549.jsonl"] == nil || got["2026/12/23/0010.jsonl"] != nil {
 		t.Errorf("%d files are kept, want the newest %d", len(got), maxCodexFiles)
 	}
@@ -1862,7 +1871,7 @@ func TestCodexATryInTheFutureDoesNotCount(t *testing.T) {
 	path := f.write(codexName("10-00-00", codexThread), `{"type":"other"}`+"\n")
 	f.relay(path)
 	r := f.c.run()
-	st := r.loadSession(codexThread)
+	st := f.loadSession(r, codexThread)
 	for _, file := range st.Files {
 		file.Tried = ahead
 	}
@@ -2219,5 +2228,50 @@ func TestCodexStateIsReadable(t *testing.T) {
 	}
 	if got := st.Files[filepath.Join("2026", "12", "23", codexName("10-00-00", codexThread))]; st.Version != 1 || got.Lines != 2 || got.Offset == 0 || !got.Done {
 		t.Errorf("state = %+v", st)
+	}
+}
+
+// Released versions take a marker by its version and rules alone.
+func TestCodexAReleasedVersionTakesTheMarker(t *testing.T) {
+	f, _, _ := secretFixture(t)
+	for _, input := range []map[string]any{{"workdir": "/secret"}, {"environment_id": "other"}} {
+		event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/w", "tool_name": "Bash", "tool_input": input}
+		if _, err := f.c.MayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
+			t.Fatalf("MayStore = %v", err)
+		}
+		var st struct {
+			Version int    `json:"version"`
+			Rules   string `json:"rules"`
+		}
+		r := f.c.run()
+		if !readState(r.marker(codexThread).path, &st) || st.Version != 1 || st.Rules != r.rules {
+			t.Errorf("marker = %+v, want version 1 and the rules %s", st, r.rules)
+		}
+	}
+}
+
+// Only the events of Codex that wait say something of a session of Codex, and they
+// say it to the events that clued writes itself too.
+func TestCodexTheWaitingEvents(t *testing.T) {
+	for _, c := range []struct {
+		waits, agent string
+		want         error
+	}{
+		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/secret"}`, "codex", codex.ErrExcluded},
+		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/secret"}`, "", codex.ErrExcluded},
+		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/w"}`, "codex", nil},
+		{`{"session_id":"` + codexOther + `","clued_agent":"codex","cwd":"/secret"}`, "codex", nil},
+		{`{"session_id":"` + codexThread + `","clued_agent":"claude-code","cwd":"/secret"}`, "codex", nil},
+		{`{"session_id":"` + codexThread + `","cwd":"/secret"`, "codex", nil},
+	} {
+		f, _, _ := secretFixture(t)
+		f.c.Waiting = &CodexWaiting{Events: func(visit func([]byte)) { visit([]byte(c.waits)) }}
+		event := session.Doc{"session_id": codexThread, "cwd": "/w"}
+		if c.agent != "" {
+			event["clued_agent"] = c.agent
+		}
+		if _, err := f.c.MayStore(context.Background(), event); !errors.Is(err, c.want) {
+			t.Errorf("%s waits, an event of %q: %v, want %v", c.waits, c.agent, err, c.want)
+		}
 	}
 }

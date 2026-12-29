@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 )
@@ -25,7 +27,8 @@ import (
 // codex-<hash>-excluded.json for a session that was in one. It
 // holds paths, ids, numbers, hashes and times, and nothing of what a line says.
 // What the server has is what counts: a state that is lost, damaged or of
-// another version costs time and no line.
+// another version costs time and no line. But for the last file: only a hook event
+// can have named the folder, so it holds that folder, and excludes when it is damaged.
 const (
 	codexStateVersion = 1
 	// maxCodexFiles bounds the files that a session's state names. The ones
@@ -189,12 +192,17 @@ func (r *codexRun) updateFolder(change func(*codexState)) {
 // loadSession is the state of a session. One for other excludePaths is of no
 // use: a file gets its place, and the session is looked through, by the new
 // ones.
-func (r *codexRun) loadSession(id string) codexSessionState {
+// The error is ErrUntold.
+func (r *codexRun) loadSession(id string) (codexSessionState, error) {
 	var st codexSessionState
+	excluded, err := r.isExcluded(id)
+	if err != nil {
+		return st, err
+	}
 	if !readState(r.sessionPath(id), &st) || st.Version != codexStateVersion || st.Rules != r.rules {
 		st = codexSessionState{Version: codexStateVersion, Rules: r.rules}
 	}
-	if st.Excluded = r.isExcluded(id); st.Excluded {
+	if st.Excluded = excluded; st.Excluded {
 		r.saveSession(id, st) // an event can have said it
 	}
 	if st.Files == nil {
@@ -207,7 +215,7 @@ func (r *codexRun) loadSession(id string) codexSessionState {
 		}
 		f.Rel = rel
 	}
-	return st
+	return st, nil
 }
 
 // saveSession keeps the state of a session. An excluded one needs no more than
@@ -244,39 +252,107 @@ func (r *codexRun) saveSession(id string, st codexSessionState) {
 	}
 }
 
-// codexExcluded says that a session was in an excluded folder.
-type codexExcluded struct {
-	Version int    `json:"version"`
-	Rules   string `json:"rules"`
-}
-
-func (r *codexRun) excludedPath(id string) string {
-	return filepath.Join(r.StateDir, "codex-"+shortHash(id)+"-excluded.json")
+// marker says that the session was in an excluded folder. Released versions wrote
+// no folders into it, and take what is written now for their own.
+func (r *codexRun) marker(id string) marker {
+	return marker{path: filepath.Join(r.StateDir, "codex-"+shortHash(id)+"-excluded.json"), rules: r.rules, covers: r.Excluded, released: true}
 }
 
 // isExcluded reports whether a run found the session in a folder that is still
-// excluded.
-func (r *codexRun) isExcluded(id string) bool {
-	var st codexExcluded
-	return r.Excluded != nil && readState(r.excludedPath(id), &st) && st == codexExcluded{codexStateVersion, r.rules}
+// excluded, or an event that says so waits. The error is ErrUntold.
+func (r *codexRun) isExcluded(id string) (bool, error) {
+	if r.Excluded == nil {
+		return false, nil
+	}
+	if excluded, err := r.marker(id).excluded(); excluded || err != nil {
+		return excluded, err
+	}
+	folders, untold := r.Waiting.named(id)
+	if folders = r.excludedOf(folders); len(folders) == 0 && !untold {
+		return false, nil
+	}
+	_ = r.marker(id).keep(folders, untold, 0) // else that event goes on waiting
+	return true, nil
 }
 
-// exclude keeps that the session was in an excluded folder, and notes it once.
-func (r *codexRun) exclude(id string) {
-	if r.isExcluded(id) {
-		return
+// excludedOf is those of the folders that are excluded, one that cannot be decoded
+// among them.
+func (r *codexRun) excludedOf(folders []string) []string {
+	return slices.DeleteFunc(slices.Clone(folders), func(dir string) bool { return !r.Excluded(dir) })
+}
+
+// exclude keeps that the session was in an excluded folder, with the folders that
+// an event named (marker.keep), and notes it once.
+func (r *codexRun) exclude(id string, folders []string, untold bool) error {
+	before, _ := r.marker(id).excluded()
+	err := r.marker(id).keep(folders, untold, markerWait)
+	if !before {
+		r.note("the Codex session %s is not stored further, its hook events included: it was in an excluded folder (noted once)", id)
 	}
-	raw, err := json.Marshal(codexExcluded{codexStateVersion, r.rules})
-	if err == nil {
-		err = os.MkdirAll(r.StateDir, 0o700)
-	}
-	if err == nil {
-		err = writeFile(r.excludedPath(id), raw)
-	}
-	if err != nil {
+	return err
+}
+
+// left is exclude for a folder that a line named. When it cannot be kept, the next
+// look finds the line again.
+func (r *codexRun) left(id string) {
+	if err := r.exclude(id, nil, false); err != nil {
 		r.note("the state cannot be saved: %v", err)
 	}
-	r.note("the Codex session %s is not stored further, its hook events included: it was in an excluded folder (noted once)", id)
+}
+
+// CodexWaiting is the folders that the waiting events of Codex name. An event from an
+// excluded folder waits when it could not be kept that its session is excluded. It
+// is safe for concurrent use; nil knows of none.
+type CodexWaiting struct {
+	// Events calls visit with the JSON of each event in the write-ahead log.
+	Events func(visit func(event []byte))
+
+	mu    sync.Mutex
+	at    time.Time
+	names map[string]*codexNamed // by session
+}
+
+type codexNamed struct {
+	folders []string
+	untold  bool // a folder that cannot be told
+}
+
+// named is the folders that the waiting events of the session name.
+func (w *CodexWaiting) named(id string) (folders []string, untold bool) {
+	if w == nil {
+		return nil, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.names == nil || time.Since(w.at) > waitingFor {
+		w.names, w.at = map[string]*codexNamed{}, time.Now()
+		w.Events(func(raw []byte) {
+			var event session.Doc
+			if json.Unmarshal(raw, &event) != nil {
+				return
+			}
+			id, _ := event.String("session_id")
+			if agent, _ := event.String("clued_agent"); agent != session.AgentCodex || id == "" {
+				return
+			}
+			n := w.names[id]
+			if n == nil {
+				n = &codexNamed{}
+				w.names[id] = n
+			}
+			folders, known := codex.EventFolders(event)
+			for _, dir := range folders {
+				if !slices.Contains(n.folders, dir) {
+					n.folders = append(n.folders, dir)
+				}
+			}
+			n.untold = n.untold || !known
+		})
+	}
+	if n := w.names[id]; n != nil {
+		return n.folders, n.untold
+	}
+	return nil, false
 }
 
 // codexLooked is how far the files that can be of a session were looked

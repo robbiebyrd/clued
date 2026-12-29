@@ -1707,7 +1707,9 @@ after a minute; a held lock skips the run) and `<session_id>.json`:
 ("Excluded folders" below). A third file, `<session_id>-excluded.json`,
 `{"version": 1, "rules": "<hash of excludePaths>", "folders": ["…"]}` with mode `0600`, says that the
 session was in an excluded folder. `folders` is those that a hook event named, and empty when a
-line did.
+line did. `<session_id>-excluded.lock` is held while that file is written, so that hooks which run
+at once each add their folder: a `flock`, whose file stays (on Windows, a file that is stale after a
+minute). A hook waits for it for at most 250 ms.
 
 A run whose lock has another content, because a later run took it over, writes no
 state and leaves the lock.
@@ -1780,7 +1782,7 @@ folder is never sent. The rule for a line, and which files are the session's, ar
   come back. The file stays, and counts again when its folder is excluded again.
 - A `<session_id>-excluded.json` that is damaged, of another version or without `folders` excludes
   the session under all `excludePaths`. While it cannot be read, the events wait.
-- When it cannot be written, an event from an excluded folder waits in the write-ahead log.
+- When it cannot be written, or its lock cannot be had in time, an event from an excluded folder waits in the write-ahead log.
   Each hook looks there for such an event of the session, and drops its own when there is one. A folder that a line
   named is found again by each hook's look.
 - That a session is excluded is in a file of its own because the state is written under the lock only,
@@ -1982,6 +1984,23 @@ again. What was read until then is kept in the state, so the next look goes on t
 With `codexCapture` off only the event itself and the state count. The rest of the run
 goes on for the other sessions.
 
+After a change of `excludePaths` the file that says that a session was excluded
+(`codex-…-excluded.json`, below) is judged by the present ones, as in section 4.4:
+
+| The file | The session |
+|---|---|
+| has the present `rules` | stays excluded |
+| has other `rules`, and one of its `folders` is still excluded, or `untold` is set | stays excluded; the file gets the present `rules` |
+| has other `rules`, and none of its `folders` is excluded | is looked through from the start, which excludes it again when a line names an excluded folder, and else is sent again, with the lines written meanwhile. The file stays, and counts again when its folder is excluded again |
+| has no `folders`, as released versions wrote it, and other `rules` | the same: it is looked through from the start. A folder that only an event named is not known then |
+| is damaged or of another version | is excluded, whatever `excludePaths` say |
+| cannot be read | is not sent: its events wait in the write-ahead log, its lines in their file, and one line in `hook.log` says so once |
+
+When that file cannot be written, or its lock cannot be had within 250 ms, an event that names an excluded folder waits in the
+write-ahead log. Each hook looks there for such an event of the session, and until the
+file can be written drops its own events and sends no line. A folder that a line named
+is found again by each hook's look.
+
 **In steps.** The hook event is stored before any line. Then the run sends batches for
 at most 3 of the relay's 5 seconds; only the search for the place of a file that is
 new to it may take until the relay's end. What is left is for the next run, of any
@@ -2074,8 +2093,16 @@ status` keeps under `limits/`, or else the server's newest one.
      "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "cuts": 0, "session_model": "…", "models": [{"model": "…", "seq": 7, "at": "…"}]}}}
   ```
 
-- `codex-<the same>-excluded.json`, `{"version": 1, "rules": "<hash of excludePaths>"}`:
-  the session was in an excluded folder. The next run removes the other two files. This
+- `codex-<the same>-excluded.json`,
+  `{"version": 1, "rules": "<hash of excludePaths>", "folders": ["…"], "untold": true}`:
+  the session was in an excluded folder. `folders` is the excluded ones that hook events
+  named, as whole paths or as the `file:` address of the event, one that cannot be decoded
+  among them, which is excluded by any `excludePaths`. It is empty when a line named the
+  folder. `untold`, else left out, says that an event meant a folder that cannot be told
+  (section 4.3.1), which counts as excluded by any `excludePaths` too. Released versions
+  wrote neither field. They take a file that has them as their own: it counts while its
+  `rules` are the present ones, and after a change of `excludePaths` they look the session
+  through again, without its `folders`. The next run removes the other two files. This
   one stays, because an event can have said it, which no file does.
 
 - `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
@@ -2092,12 +2119,16 @@ status` keeps under `limits/`, or else the server's newest one.
 - `codex-long.json`, `{"lock": "codex-17.lock", "until": "<RFC3339>"}`, while a long try
   goes on, of whichever folder.
 
+- `codex-<the same>-excluded.lock`, held while `codex-<the same>-excluded.json` is written, as
+  in section 4.4. It stays.
+
 - `codex.lock`, `codex-sweep.lock`, `codex-long.lock` and `codex-00.lock` to `codex-63.lock`, which the
   sessions share. They stay.
 
 The state holds no content. A state that is missing, damaged or of another version,
 or one made with other `excludePaths`, is made anew from what the server has, by the
-rules of section 4.3.1. Without the state of the folder the run looks back 24 hours
+rules of section 4.3.1, but for `codex-<…>-excluded.json` ("Events of excluded
+sessions"). Without the state of the folder the run looks back 24 hours
 again. A session's state goes 30 days after its last change. The state of Claude Code's
 sessions, above, is not touched.
 
