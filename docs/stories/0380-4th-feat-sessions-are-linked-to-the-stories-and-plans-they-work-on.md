@@ -3,12 +3,13 @@ id: 0380-4th
 title: Sessions are linked to the stories and plans they work on
 purpose: The next session on a branch should see which stories and plans the work is about, finished ones included.
 type: feat
-status: in_progress
+status: complete
 priority: "2"
 effort: M
 created: "2026-12-29T04:58:50.577Z"
-updated: "2026-12-29T05:17:02.445Z"
+updated: "2026-12-29T05:38:17.637Z"
 started: "2026-12-29T05:17:02.445Z"
+completed: "2026-12-29T05:38:17.637Z"
 tags:
   - capture
   - context
