@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
@@ -374,9 +375,11 @@ func TestSessionStartStartsNoDaemonInRemoteMode(t *testing.T) {
 	if n := srv.count("POST", sessionapi.Prefix+"/hook-events"); n != 1 {
 		t.Errorf("hook-events requests = %d, want 1 (the SessionStart event)", n)
 	}
-	if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, time.Second); err == nil {
-		conn.Close()
-		t.Errorf("something listens on the daemon port %s", port)
+	if porttest.Kept { // elsewhere another process may have got the port
+		if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, time.Second); err == nil {
+			conn.Close()
+			t.Errorf("something listens on the daemon port %s", port)
+		}
 	}
 	// Hooks stay registered whichever mode is in use.
 	if _, err := os.Stat(filepath.Join(home, ".claude/settings.json")); err != nil {

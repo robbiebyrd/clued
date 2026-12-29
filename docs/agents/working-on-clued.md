@@ -51,6 +51,11 @@ Keep `gofmt` clean and `go vet` silent, for Windows too
 (`GOOS=windows go vet ./...`); CI fails on any of them. A test file that
 uses Unix-only calls (`syscall.Kill`) starts with `//go:build unix`.
 
+A test that needs a port to give away, or one where nothing answers, takes
+it from `porttest`, never from a listener it has closed: another process can
+get such a port before the test uses it. It checks that nothing answers
+only where `porttest.Kept`.
+
 ### MCP tool text
 
 Tool descriptions, parameter descriptions and server instructions of both

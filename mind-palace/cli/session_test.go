@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
@@ -693,15 +694,11 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// freeAddr returns a loopback address nothing is listening on.
+// freeAddr returns a loopback address nothing is listening on: the test's own
+// until it ends, where porttest.Kept.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
+	return porttest.Addr(t)
 }
 
 func healthy(addr string) bool {
@@ -743,7 +740,7 @@ func TestSessionDaemonServesHealthAndStopsOnCancel(t *testing.T) {
 	if code := rc.stop(t); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
-	if healthy(addr) {
+	if porttest.Kept && healthy(addr) {
 		t.Error("daemon still answers after cancel")
 	}
 	if _, err := os.Lstat(sock); !errors.Is(err, os.ErrNotExist) {

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -31,11 +32,10 @@ func whoamiServer(t *testing.T, token string) (*httptest.Server, *atomic.Int32) 
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/whoami", auth.WhoamiHandler("9.9.9"))
 	h := auth.Middleware(stubSource{token: token})(mux)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := porttest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
 		h.ServeHTTP(w, r)
 	}))
-	t.Cleanup(srv.Close)
 	return srv, &n
 }
 

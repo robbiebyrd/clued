@@ -32,7 +32,7 @@ type otlpEnv struct {
 	Env      map[string]string `json:"env"`
 }
 
-// freePort is a loopback port nothing listens on, set as CLUED_OTLP_PORT.
+// freeOTLPPort is a loopback port nothing listens on, set as CLUED_OTLP_PORT.
 func freeOTLPPort(t *testing.T) int {
 	t.Helper()
 	_, port, _ := net.SplitHostPort(freeAddr(t))

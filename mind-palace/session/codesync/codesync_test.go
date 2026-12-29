@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/code"
 	"github.com/robbiebyrd/clued/mind-palace/code/memcode"
 	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -127,8 +128,7 @@ func newHarness(t *testing.T, files map[string]string, opts codeapi.Options) *ha
 		opts.Open = h.stores.open
 	}
 	opts.Account = func(*http.Request) (string, bool) { return account, true }
-	h.srv = httptest.NewServer(codeapi.Handler(opts))
-	t.Cleanup(h.srv.Close)
+	h.srv = porttest.Serve(t, codeapi.Handler(opts))
 	on := true
 	h.cfg = session.Config{ServerURL: h.srv.URL, ServerToken: "tok", CodeSync: &on}
 	return h
