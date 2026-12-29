@@ -935,6 +935,11 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 			f := newCodexFixture(t, st, func(o *Options) {
 				o.Config.ExcludePaths, o.Warm = cfg.ExcludePaths, warm.warm
 				to(o)
+				// The record of the session is stored after the hook is answered.
+				o.Git = func(context.Context, string) (string, string) {
+					time.Sleep(20 * time.Millisecond)
+					return "", ""
+				}
 			})
 			if !gate {
 				f.d.ingest.MayStore = nil
@@ -946,6 +951,9 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 				f.sendDoc(t, map[string]any{"hook_event_name": kind, "session_id": "s1", "cwd": cwd, "transcript_path": path, "tool_name": "Bash", "tool_use_id": "t1"})
 			}
 			post("PreToolUse", repo)
+			// The store writes no record of a session once it is known as excluded,
+			// and without a record there is no trace.
+			f.settle()
 			post("PostToolUse", "/secret/x")
 			f.settle()
 			before := warm.count(repo)
@@ -958,7 +966,7 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 					t.Errorf("trace = %s", trace)
 				}
 			case <-time.After(5 * time.Second):
-				t.Error("no trace is sent")
+				t.Errorf("no trace is sent; the daemon logged:\n%s", f.logs.String())
 			}
 			if n := f.warmRootCount(); n != 0 {
 				t.Errorf("%d folders are kept warm after the end", n)
