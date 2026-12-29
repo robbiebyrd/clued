@@ -829,7 +829,8 @@ Nothing stays resident. In remote mode:
   saved while a relay works, so one that is cut off is not repeated. With
   `excludePaths` it also says how far the transcripts were looked through for an
   excluded folder, and `<session>-excluded.json` marks a session that was in one:
-  nothing more of it is sent (PROTOCOL.md §4.4).
+  nothing more of it is sent (PROTOCOL.md §4.4). The daemon of local mode writes the
+  same file when a hook named the folder, so it holds after a change of the mode.
 - A tool result of 16 MiB or more, or a file-history file of more than 12 MiB,
   is too large for every store. It is left out by its size, without being read,
   and the other files go on (PROTOCOL.md §4.3).

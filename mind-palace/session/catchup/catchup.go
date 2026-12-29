@@ -22,6 +22,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
@@ -98,11 +99,11 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return rep, err
 	}
-	lock, held, err := acquireLock(filepath.Join(stateDir, sid+".lock"))
+	lock, held, err := statefile.Acquire(filepath.Join(stateDir, sid+".lock"))
 	if err != nil {
 		return rep, err
 	}
-	defer lock.release()
+	defer lock.Release()
 	if held {
 		rep.Skipped = true
 		return rep, nil

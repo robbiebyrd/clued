@@ -15,6 +15,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 const account = "acc-catchup"
@@ -513,7 +514,7 @@ func TestRunReclaimsStaleLockAndReleasesIt(t *testing.T) {
 	mkdir(t, f.stateDir)
 	lock := filepath.Join(f.stateDir, f.sid+".lock")
 	write(t, lock, "")
-	old := time.Now().Add(-2 * staleAfter)
+	old := time.Now().Add(-2 * statefile.StaleAfter)
 	if err := os.Chtimes(lock, old, old); err != nil {
 		t.Fatal(err)
 	}

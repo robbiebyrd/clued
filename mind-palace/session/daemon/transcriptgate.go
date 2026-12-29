@@ -40,7 +40,7 @@ type transcriptGate struct {
 	looks map[string]*transcriptLook // those under way
 	// later is the transcripts that are tailed once their session is told, by
 	// session.
-	later map[string]string
+	later map[string]laterTail
 	noted map[string]struct{} // the sessions that are logged as waiting
 }
 
@@ -59,7 +59,7 @@ func (d *Daemon) newTranscriptGate() *transcriptGate {
 		return nil
 	}
 	return &transcriptGate{d: d, store: store, budget: codexGateBudget, told: map[string]struct{}{},
-		looks: map[string]*transcriptLook{}, later: map[string]string{}, noted: map[string]struct{}{}}
+		looks: map[string]*transcriptLook{}, later: map[string]laterTail{}, noted: map[string]struct{}{}}
 }
 
 // mayStore is the ingest.Service.MayStore for events that are not Codex's. It has
@@ -69,6 +69,11 @@ func (g *transcriptGate) mayStore(ctx context.Context, event session.Doc) error 
 	id, _ := event.String("session_id")
 	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex || !session.SafeID(id) {
 		return nil
+	}
+	if excluded, err := g.d.folderEvents.Keep(event); excluded && err != nil {
+		// Nothing else would tell the next daemon, so the event waits.
+		g.store.ExcludeByEvent(g.d.opts.AccountID, id)
+		return g.waits(id, fmt.Errorf("%w: it cannot be kept that it was in an excluded folder: %v", errTranscriptUntold, err))
 	}
 	cwd, _ := event.String("cwd")
 	if g.store.FolderExcluded(cwd) || g.store.SessionExcluded(g.d.opts.AccountID, id) {
@@ -95,6 +100,15 @@ func (g *transcriptGate) mayStore(ctx context.Context, event session.Doc) error 
 			return nil
 		}
 		// It was the look of an event that names no file.
+	}
+}
+
+// keep is for an event that waits for codexGate: its folder counts at once.
+func (g *transcriptGate) keep(event session.Doc) {
+	// After an error the event itself says it, in the write-ahead log.
+	if excluded, _ := g.d.folderEvents.Keep(event); excluded {
+		id, _ := event.String("session_id")
+		g.store.ExcludeByEvent(g.d.opts.AccountID, id)
 	}
 }
 
@@ -136,9 +150,15 @@ func (g *transcriptGate) look(id, path, cwd string) *transcriptLook {
 	return look
 }
 
-// lookThrough reads the session's files until a line excludes the session, and
-// then tells the store.
+// lookThrough asks what is kept of the session on disk, then reads its files until a
+// line excludes it, and tells the store.
 func (g *transcriptGate) lookThrough(ctx context.Context, id, path, cwd string) (told bool, err error) {
+	if known, err := g.d.folderEvents.Known(id); err != nil {
+		return false, err
+	} else if known {
+		g.exclude(ctx, id, "a hook event named an excluded folder")
+		return true, nil
+	}
 	files, err := exclusion.Transcripts(g.d.opts.Config.ProjectsDir, id, path)
 	if err == nil {
 		err = readable(files)
@@ -165,36 +185,56 @@ func (g *transcriptGate) lookThrough(ctx context.Context, id, path, cwd string) 
 			return false, err
 		}
 		if excluded {
-			// An event that was stored before this look keeps its record.
-			g.d.ingest.AwaitStored(ctx, id)
-			g.store.ExcludeSession(g.d.opts.AccountID, id)
-			g.d.log.Info("a session is not stored further: its transcript names an excluded folder", "session_id", id)
+			g.exclude(ctx, id, "its transcript names an excluded folder")
 			return true, nil
 		}
 	}
 	return true, nil
 }
 
+// exclude has the store keep nothing more of the session.
+func (g *transcriptGate) exclude(ctx context.Context, id, why string) {
+	// An event that was stored before this look keeps its record.
+	g.d.ingest.AwaitStored(ctx, id)
+	g.store.ExcludeSession(g.d.opts.AccountID, id)
+	g.d.log.Info("a session is not stored further: "+why, "session_id", id)
+}
+
+// laterTail is a transcript of which no line may be stored yet.
+type laterTail struct {
+	path string
+	// codex says that codexGate could not tell of the event, which named no agent.
+	codex bool
+}
+
 // tailLater keeps the transcript of an event that waits: no line may be stored
-// before the event may.
-func (g *transcriptGate) tailLater(id, path string) {
-	if path == "" {
+// before the event may. An event of Codex names none.
+func (g *transcriptGate) tailLater(event session.Doc, id, path string, codexUntold bool) {
+	if agent, _ := event.String("clued_agent"); path == "" || agent == session.AgentCodex {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.later[id] = path
+	g.later[id] = laterTail{path, codexUntold}
 }
 
 // tailTold tails the transcripts whose sessions are told by now.
 func (g *transcriptGate) tailTold() {
 	ready := map[string]string{}
 	g.mu.Lock()
-	for id, path := range g.later {
-		if _, told := g.told[id]; told || g.store.SessionExcluded(g.d.opts.AccountID, id) {
-			ready[id] = path
-			delete(g.later, id)
+	for id, tail := range g.later {
+		if !g.store.SessionExcluded(g.d.opts.AccountID, id) {
+			if _, told := g.told[id]; !told {
+				continue
+			}
+			if tail.codex {
+				if excluded, err := g.d.codexEvents.Known(id); excluded || err != nil {
+					continue
+				}
+			}
 		}
+		ready[id] = tail.path
+		delete(g.later, id)
 	}
 	g.mu.Unlock()
 	for id, path := range ready {

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 // What needs longer than a hook's part of the time, such as one line of many
@@ -78,7 +80,7 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 		return r.rep
 	}
 	path := filepath.Join(r.StateDir, "codex-long.lock")
-	release, held, err := tryLock(path)
+	release, held, err := statefile.TryLock(path)
 	if err != nil {
 		r.note("%v", err)
 	}
@@ -107,13 +109,13 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 	lock := r.lockPath(id)
 	raw, err := json.Marshal(codexLongTry{Lock: filepath.Base(lock), Until: time.Now().Add(codexLongWait + r.Budget + codexAfterLong).UTC()})
 	if err == nil {
-		err = writeFile(r.longPath(), raw)
+		err = statefile.WriteFile(r.longPath(), raw)
 	}
 	if err != nil {
 		r.note("the state cannot be saved: %v", err)
 	}
 	defer os.Remove(r.longPath())
-	release, held, err = waitLock(ctx, lock, time.Now().Add(codexLongWait), nil)
+	release, held, err = statefile.WaitLock(ctx, lock, time.Now().Add(codexLongWait), nil)
 	if err != nil {
 		r.note("%v", err)
 	}
@@ -205,13 +207,13 @@ func (r *codexRun) heldForLong(lock string) bool {
 	return readState(r.longPath(), &try) && try.Lock == filepath.Base(lock) && time.Now().Before(try.Until)
 }
 
-// keepFresh keeps a lock that is held for longer than staleAfter from being
+// keepFresh keeps a lock that is held for longer than statefile.StaleAfter from being
 // taken over where a lock is only a file, until stop is called.
 func keepFresh(path string) (stop func()) {
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
-		tick := time.NewTicker(staleAfter / 4)
+		tick := time.NewTicker(statefile.StaleAfter / 4)
 		defer tick.Stop()
 		for {
 			select {

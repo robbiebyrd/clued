@@ -33,6 +33,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
@@ -896,7 +897,7 @@ this machine's account, and prints the counts: sessions, lines and left_out.
 A session the store does not take, because it is excluded (excludePaths) or,
 on a server, stored under another account, is left out whole and counted in
 left_out. It is excluded when its transcript or that of a subagent names an
-excluded folder, or when a hook found that (remote mode); what is stored of it
+excluded folder, or when a hook event named one; what is stored of it
 stays. When a file cannot be read that says so, the session is not stored in
 this run, and counted in untold. A line too large to store is skipped and
 counted in too_large. Both are there only when they are not zero.
@@ -934,6 +935,7 @@ is refused before anything is sent.`,
 				stats, err := backfill.RunCodex(ctx, &codex.Capture{
 					Store: store, AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
 					Git: git, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
+					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
 				return struct {
 					SessionsDir string `json:"sessions_dir"`
@@ -941,11 +943,10 @@ is refused before anything is sent.`,
 				}{cfg.CodexSessionsDir, stats}, err
 			}
 			var known []backfill.Known
-			if cfg.Remote() {
-				// What the hooks found, a folder that only an event named among it.
-				if e := relayExclusion(cfg, filepath.Dir(absPath(a.sess.configPath)), nil, &problems{}); e != nil {
-					known = append(known, e.Known)
-				}
+			// What the hooks or the daemon found, a folder that only an event named
+			// among it.
+			if e := relayExclusion(cfg, filepath.Dir(absPath(a.sess.configPath)), nil, &problems{}); e != nil {
+				known = append(known, e.Known)
 			}
 			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
 			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}

@@ -16,9 +16,11 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 const (
@@ -63,7 +65,7 @@ type Codex struct {
 	ExcludePaths []string
 	Excluded     func(folder string) bool
 	// Waiting is the events in the write-ahead log; nil is allowed.
-	Waiting *CodexWaiting
+	Waiting *exclusion.Waiting
 	Git     func(ctx context.Context, dir string) (origin, branch string)
 	// Sample takes the newest limits sample of a session's lines that were just
 	// sent. No other run has the session meanwhile. nil is allowed.
@@ -153,9 +155,8 @@ func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, er
 	if agent == session.AgentCodex {
 		// Also for a session that is excluded already: other rules can leave only
 		// this folder excluded.
-		folders, known := codex.EventFolders(event)
-		if folders = r.excludedOf(folders); len(folders) > 0 || !known {
-			if err := r.exclude(id, folders, !known); err != nil {
+		if folders, untold := exclusion.CodexFolders(event, r.Excluded); len(folders) > 0 || untold {
+			if err := r.exclude(id, folders, untold); err != nil {
 				return r.rep, fmt.Errorf("%w: the state cannot be saved: %v", ErrUntold, err)
 			}
 			return r.rep, codex.ErrExcluded
@@ -300,7 +301,7 @@ func (r *codexRun) noteOnce(path, format string, args ...any) {
 // untold notes once that nothing of the session is sent until it can be told whether
 // it is excluded.
 func (r *codexRun) untold(id string, err error) {
-	r.noteOnce(r.marker(id).path, "nothing of the Codex session %s is sent: %v (noted once)", id, err)
+	r.noteOnce(r.marker(id).Path, "nothing of the Codex session %s is sent: %v (noted once)", id, err)
 }
 
 // Files is a part of codex.Others. The root is listed once in a run, and again
@@ -323,7 +324,7 @@ func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
 // may have dropped: most are stored, and it cannot say so. There can be more
 // files than it has the time to look at, so it begins where the last one ended.
 func (r *codexRun) sweep(ctx context.Context) {
-	release, held, err := tryLock(filepath.Join(r.StateDir, "codex-sweep.lock"))
+	release, held, err := statefile.TryLock(filepath.Join(r.StateDir, "codex-sweep.lock"))
 	if err != nil {
 		r.note("%v", err)
 	}
@@ -526,7 +527,7 @@ func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool)
 	if named {
 		until = r.deadline
 	}
-	release, held, err := waitLock(ctx, lock, until, func() bool { return r.heldForLong(lock) })
+	release, held, err := statefile.WaitLock(ctx, lock, until, func() bool { return r.heldForLong(lock) })
 	if err != nil {
 		r.note("%v", err)
 	}
