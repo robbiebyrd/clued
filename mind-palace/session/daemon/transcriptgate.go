@@ -300,11 +300,12 @@ func (d *Daemon) transcriptsOf(id, path string) ([]string, error) {
 		mains, there = append(mains, path), err == nil
 	}
 	if !there {
-		// A folder that cannot be listed says nothing of this session.
-		folders, _ := os.ReadDir(d.opts.Config.ProjectsDir)
-		for _, folder := range folders {
-			main := filepath.Join(d.opts.Config.ProjectsDir, folder.Name(), id+".jsonl")
-			if _, err := os.Stat(main); err == nil && main != path {
+		found, err := transcriptsNamed(d.opts.Config.ProjectsDir, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, main := range found {
+			if main != path {
 				mains = append(mains, main)
 			}
 		}
@@ -344,6 +345,33 @@ func (d *Daemon) transcriptsOf(id, path string) ([]string, error) {
 		return nil, nil
 	}
 	return files, nil
+}
+
+// transcriptsNamed is the transcripts with the session's name in the folders of
+// the projects directory. A folder that may not be opened is passed over: nothing
+// says that the session has a file there, and one such folder would hold back the
+// events of every session that has just begun. Any other error can hide the file
+// and is returned.
+func transcriptsNamed(projects, id string) ([]string, error) {
+	folders, err := os.ReadDir(projects)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var found []string
+	passed := func(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) }
+	for _, entry := range folders {
+		folder := filepath.Join(projects, entry.Name())
+		info, err := os.Stat(folder) // an entry can be a link
+		if err == nil && info.IsDir() {
+			if _, err = os.Stat(filepath.Join(folder, id+".jsonl")); err == nil {
+				found = append(found, filepath.Join(folder, id+".jsonl"))
+			}
+		}
+		if err != nil && !passed(err) {
+			return nil, err
+		}
+	}
+	return found, nil
 }
 
 // gatedTelemetry is the store of the OTLP receiver. A record of telemetry can be

@@ -1439,7 +1439,8 @@ is judged as it is stored. Without `excludePaths` no file is read for this.
 
 - The file is the event's `transcript_path`, when the daemon would tail it (absolute, under
   `projectsDir`). When the event names no such file, or the file is not there, it is
-  `<projectsDir>/<any folder>/<session_id>.jsonl`. When that is not there either, the event is
+  `<projectsDir>/<any folder>/<session_id>.jsonl`; a folder that may not be opened is
+  passed over there, and any other error makes the event wait. When that is not there either, the event is
   stored: the session has only begun, and its lines are judged as they come. A file outside
   `projectsDir` is never read.
 - An event waits for this for at most a second, of the two that the hook gives the

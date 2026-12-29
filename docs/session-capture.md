@@ -107,7 +107,9 @@ record as its first event made it, and nothing more is written, also after the
 daemon was started again: before it stores anything of a session, it looks for
 such a folder in the session's transcript and those of its subagents. When that
 takes more than a second, or one of them cannot be read, the events wait in the
-write-ahead log, a private file, until it is known. In remote mode there is no
+write-ahead log, a private file, until it is known. A record of Claude Code's
+telemetry has no log to wait in: when it is not known within a second, it is
+stored. In remote mode there is no
 daemon, and what a Claude Code session does after it left the folder is sent to
 the server. `session forget` takes back what was stored, and `retentionDays`
 bounds how long MongoDB keeps the rest. With `captureContent` set to `false` only metadata is
