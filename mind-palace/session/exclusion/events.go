@@ -128,11 +128,15 @@ func CodexFolders(event session.Doc, rule *codex.FolderRule) (folders []string, 
 type Events struct {
 	marker  func(sessionID string) Marker
 	waiting *Waiting
+	codex   bool
 
 	mu sync.Mutex
 	// asked is the sessions of which nothing was kept when they came, with what
 	// FolderRule.Now was before.
 	asked map[string]string
+
+	renewing sync.Mutex
+	renewed  map[string]time.Time // when the marker of a session was last asked to be renewed
 }
 
 // NewEvents is for the events of Claude Code, by the rule that its events have in
@@ -170,11 +174,12 @@ func NewCodexEvents(cfg session.Config) *Events {
 	return &Events{
 		marker:  func(id string) Marker { return CodexMarker(dir, id, rules, rule) },
 		waiting: NewCodexWaiting(waitingIn(cfg), rule),
+		codex:   true,
 	}
 }
 
 func waitingIn(cfg session.Config) func(visit func(line []byte)) {
-	return func(visit func(line []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }
+	return func(visit func(line []byte)) { _ = wal.WaitingEvents(cfg.WalPath, visit) }
 }
 
 // Keep reports whether the event names an excluded folder, and keeps then that its
@@ -185,6 +190,7 @@ func (e *Events) Keep(event session.Doc) (excluded bool, err error) {
 	if e == nil {
 		return false, nil
 	}
+	e.renew(event)
 	named, untold := e.waiting.named(event)
 	folders, err := among(e.waiting.rule, named)
 	if len(folders) == 0 && !untold {
@@ -192,6 +198,31 @@ func (e *Events) Keep(event session.Doc) (excluded bool, err error) {
 	}
 	id, _ := event.String("session_id")
 	return true, cmp.Or(e.marker(id).Keep(folders, untold, MarkerWait), err)
+}
+
+// renew says that the session goes on, at most once in renewAfter: the daemon asks for
+// a marker only once in each run. An event that names no agent can be of either.
+func (e *Events) renew(event session.Doc) {
+	id, _ := event.String("session_id")
+	if agent, _ := event.String("clued_agent"); id == "" || agent != "" && (agent == session.AgentCodex) != e.codex {
+		return
+	}
+	e.renewing.Lock()
+	due := time.Since(e.renewed[id]) >= renewAfter
+	if due {
+		if e.renewed == nil {
+			e.renewed = map[string]time.Time{}
+		}
+		e.renewed[id] = time.Now()
+	}
+	e.renewing.Unlock()
+	if !due {
+		return
+	}
+	m := e.marker(id)
+	if st, known, err := m.load(); err == nil {
+		m.renew(st, known)
+	}
 }
 
 // Known reports whether an event put the session into an excluded folder before

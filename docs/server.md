@@ -831,6 +831,8 @@ Nothing stays resident. In remote mode:
   excluded folder, and `<session>-excluded.json` marks a session that was in one:
   nothing more of it is sent (PROTOCOL.md §4.4). The daemon of local mode writes the
   same file when a hook named the folder, so it holds after a change of the mode.
+  The start of a session removes such files once their transcripts are gone and
+  30 days have passed (PROTOCOL.md §4.3, "Old markers").
 - A tool result of 16 MiB or more, or a file-history file of more than 12 MiB,
   is too large for every store. It is left out by its size, without being read,
   and the other files go on (PROTOCOL.md §4.3).

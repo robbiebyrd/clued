@@ -187,6 +187,9 @@ order they answer one event:
   SessionEnd the session's trace, and last the code sync with what is left,
   at most 3 seconds). The warming keeps the context cache of the event's
   project warm in remote mode (in local mode the daemon warms its own).
+- **`old-markers`** (background, at a session's start): in remote mode it removes the
+  files that mark sessions of excluded folders, once their transcripts are gone and
+  30 days have passed (in local mode the daemon does). The agent does not wait for it.
 - **`codex-long-try`** (background, Codex only, after the others): in remote mode it
   gives a transcript line that the capture had no time for up to 60 seconds. Codex
   does not wait for it.

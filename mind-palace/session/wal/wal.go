@@ -471,7 +471,7 @@ func (r *replay) eventFiles(path string) error {
 // Waiting calls visit with the session and the folder of each event that waits, as
 // WaitingEvents finds them.
 func Waiting(path string, visit func(sessionID, cwd string)) {
-	WaitingEvents(path, func(line []byte) {
+	_ = WaitingEvents(path, func(line []byte) {
 		var event struct {
 			SessionID string `json:"session_id"`
 			Cwd       string `json:"cwd"`
@@ -484,15 +484,24 @@ func Waiting(path string, visit func(sessionID, cwd string)) {
 
 // WaitingEvents calls visit with each line of the log and of the event files that is
 // not done with; not each is an event. It takes no lock, and passes what it cannot
-// read: Flush reports that.
-func WaitingEvents(path string, visit func(line []byte)) {
+// read: the error says that there can be more events. Flush reports that too.
+func WaitingEvents(path string, visit func(line []byte)) error {
 	if path == "" {
-		return
+		return nil
 	}
-	data, _ := os.ReadFile(resolve(path))
-	files, _ := eventFiles(path)
+	var errs []error
+	read := func(path string) []byte {
+		data, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) { // else it was replayed
+			errs = append(errs, err)
+		}
+		return data
+	}
+	data := read(resolve(path))
+	files, err := eventFiles(path)
+	errs = append(errs, err)
 	for _, file := range files {
-		event, _ := os.ReadFile(file.path)
+		event := read(file.path)
 		data = append(append(data, '\n'), event...)
 	}
 	for line := range bytes.Lines(data) {
@@ -500,6 +509,7 @@ func WaitingEvents(path string, visit func(line []byte)) {
 			visit(line)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // eventFile replays one event file. One that holds no whole event is still

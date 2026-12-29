@@ -36,7 +36,7 @@ const (
 // Marker is the file that says of one session that it was in an excluded folder.
 // The hooks write it in remote mode and the daemon in local mode, in the same place,
 // so that a change of the mode loses none. The daemon writes one only for a folder
-// that a hook event named: it finds a line that names one again.
+// that a hook event named: it finds a line that names one again. Cleaner removes it.
 type Marker struct {
 	Path  string
 	Rules string // RulesHash of the present excludePaths
@@ -58,6 +58,9 @@ type marked struct {
 	// Untold is set when an event of Codex meant a folder that cannot be told. That
 	// counts as excluded, whatever the rules are.
 	Untold bool `json:"untold,omitempty"`
+	// Seen is the hash of the folder in which a clean-up last saw a transcript of the
+	// session. An older clued that writes the file leaves it out.
+	Seen string `json:"seen,omitempty"`
 }
 
 // RulesHash is the Rules of a Marker for excludePaths.
@@ -104,8 +107,8 @@ func (m Marker) load() (st *marked, known bool, err error) {
 	return st, known, nil
 }
 
-func (m Marker) save(folders []string, untold bool) error {
-	raw, err := json.Marshal(marked{markerVersion, m.Rules, append([]string{}, folders...), untold})
+func (m Marker) save(st marked) error {
+	raw, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
@@ -122,6 +125,7 @@ func (m Marker) Excluded() (bool, error) {
 	if err != nil || st == nil {
 		return false, err
 	}
+	m.renew(st, known)
 	if !known || st.Rules == m.Rules {
 		return true, nil
 	}
@@ -141,7 +145,8 @@ func (m Marker) Excluded() (bool, error) {
 // for one write, and waited for as long as wait; there is none when the marker says it
 // all already.
 func (m Marker) Keep(named []string, untold bool, wait time.Duration) error {
-	if _, _, done, err := m.with(named, untold); done || err != nil {
+	if st, done, err := m.with(named, untold); done || err != nil {
+		m.renew(&st, done && st.Version == markerVersion)
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(m.Path), 0o700); err != nil {
@@ -155,33 +160,33 @@ func (m Marker) Keep(named []string, untold bool, wait time.Duration) error {
 		return errors.New("another process is writing it")
 	}
 	defer release()
-	folders, untold, done, err := m.with(named, untold)
+	st, done, err := m.with(named, untold)
 	if done || err != nil {
 		return err
 	}
-	return m.save(folders, untold)
+	return m.save(st)
 }
 
 func (m Marker) lockPath() string { return strings.TrimSuffix(m.Path, ".json") + ".lock" }
 
 // with is what the marker has to say with the folders added, and done when it does.
-func (m Marker) with(named []string, untold bool) (folders []string, all, done bool, err error) {
+func (m Marker) with(named []string, untold bool) (next marked, done bool, err error) {
 	st, known, err := m.load()
 	if err != nil {
-		return nil, false, false, err
+		return marked{}, false, err
 	}
 	there := st != nil
 	if !there {
 		st = &marked{}
 	} else if !known {
-		return nil, false, true, nil // it says enough
+		return marked{}, true, nil // it says enough
 	}
-	folders = st.Folders
+	folders := append([]string{}, st.Folders...)
 	for _, folder := range named {
 		if !slices.Contains(folders, folder) {
 			folders = append(folders, folder)
 		}
 	}
-	all = st.Untold || untold
-	return folders, all, there && st.Rules == m.Rules && len(folders) == len(st.Folders) && all == st.Untold, nil
+	next = marked{markerVersion, m.Rules, folders, st.Untold || untold, st.Seen}
+	return next, there && st.Rules == m.Rules && len(folders) == len(st.Folders) && next.Untold == st.Untold, nil
 }

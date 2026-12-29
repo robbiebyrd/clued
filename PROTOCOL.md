@@ -441,6 +441,7 @@ answers first) and timeout:
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
+| `old-markers` | background | `session.start` | 15 | 10 s |
 | `codex-long-try` | background | every event of Codex | 20 | 80 s |
 
 Without `--background` the synchronous listeners run one after the other in
@@ -962,6 +963,10 @@ running`, touching neither the socket nor the WAL.
 mode). For the events of section 4.8 it warms the context cache with 2 s at
 most; its problems are lines of `hook.log` like the capture's.
 
+**Listener `old-markers`** (remote mode only; it returns at once in local
+mode, where the daemon does the same). It removes the markers of excluded
+sessions that cannot come back (section 4.3, "Old markers"), and logs nothing.
+
 **Listener `codex-long-try`** (Codex only, after all others; remote mode with
 `codexCapture` on, else it returns at once). When a line of a rollout waits for a
 long try, it gives it one, for up to 60 seconds (section 4.4.2, "Long tries").
@@ -1468,7 +1473,9 @@ came from an excluded folder: `<config dir>/catchup/<session_id>-excluded.json`,
 
 - `folders` is the excluded folders that events named, and for Codex also those that a command was
   started in. `"untold": true`, else left out, says that an event of Codex meant a folder that cannot
-  be told (section 4.3.1), which counts as excluded by any `excludePaths`. The file holds nothing else of the session. A session that
+  be told (section 4.3.1), which counts as excluded by any `excludePaths`. `"seen": "<16 hex digits>"`, else left out, is
+  the start of the SHA-256 of the path of the folder in which a clean-up last saw a transcript of the session ("Old
+  markers" below). The file holds nothing else of the session. A session that
   only a line excludes gets none: the read finds the line again.
 - It is on disk before the event is answered. While it is written, `…-excluded.lock` beside it is held, by the daemon
   and by the hooks (section 4.4), so that events which come at once each add their folder; an event waits
@@ -1487,9 +1494,40 @@ came from an excluded folder: `<config dir>/catchup/<session_id>-excluded.json`,
   `excludePaths`. For Codex, one without `folders` is of an older clued, and counts under its own `rules` only.
 - The hooks of remote mode write the same files in the same place (sections 4.4 and 4.4.2), so either
   mode goes by what the other found.
-- It is never removed by age, since nothing else says what it says, and `session forget` leaves it, so that nothing
-  more of the session is stored after that either. `hooks/uninstall` removes the folder, also with `--keep-config`.
-- Without `excludePaths` none is read or written.
+- `session forget` leaves it, so that nothing more of the session is stored after that either. A clean-up removes it once
+  the session cannot come back ("Old markers" below). `hooks/uninstall` removes the folder, also with `--keep-config`.
+- Without `excludePaths` none is read, written or removed.
+
+**Old markers.** A marker holds the paths of excluded folders, so it goes when it is of no use any more. In local mode
+the daemon looks at all of them after its start and then once a day, in the background, for at most 5 minutes each
+time. In remote mode the listener `old-markers` does, after the capture of a session's start, for at most 10 seconds
+(section 2.6). No event waits for either. What there was no time for is for the next one. A marker goes when all of this holds, for both agents:
+
+1. Its `seen` is the hash of the present `projectsDir`, or `codexSessionsDir` for Codex: an earlier clean-up saw a transcript of the
+   session in that folder. One of a session whose transcripts lie elsewhere stays, and so do all when the setting
+   changes.
+2. That folder and all folders in it that can hold a transcript could be read, and it holds a transcript of another session. One that is not there, is empty, or
+   has a link in it to something that is not there keeps all markers of that agent.
+3. No transcript of the session is there, in whichever project, and none of its subagents. For Codex: no rollout with
+   the session's thread in its name below `codexSessionsDir`, or in `archived_sessions` beside that folder, and no rollout below
+   `codexSessionsDir` whose first line names the session. Of `archived_sessions` only the file names are listed, and no
+   file is opened. All markers of Codex stay when that folder is there and cannot be listed, while either
+   folder holds a compressed rollout (`.jsonl.zst`: it is not read, so it can be a subagent's), a link or a rollout whose
+   name or first line does not say whose it is, and while `codexCapture` is off, since nothing is listed then.
+4. The time of the file is more than 30 days ago. Each event of the session, whatever its folder, sets it to now when
+   it is older than a day, and so does a clean-up that sees a transcript.
+5. No event of the session waits in the write-ahead log, and all of the log could be read.
+6. The marker can be read, is of version 1 and is not damaged. Nothing changes the time of one that is not.
+
+The clean-up looks again at 4 and 6 under the marker's lock, so a marker that is written at that moment stays, and then
+removes the marker and its `…-excluded.lock`. On Unix one who takes such a lock looks whether its file is still the one at the
+path, and else tries again, so no two hold it. Versions from before this clean-up do not look: while one of them writes a marker at the very
+moment that a newer one removes it, a folder can be lost. They also leave `seen` out when they write a marker, which
+then stays until a clean-up sees a transcript again. A marker whose transcript was gone before any clean-up saw it stays for good.
+
+A session that comes back after that is judged as a new one: by its events, and by its transcript when it has one
+again. So one that was open without any event for over 30 days, and whose transcript was deleted, is stored again when it goes on
+in a folder that is not excluded.
 
 In remote mode each hook is a process of its own, and does the same by what it keeps on disk
 (section 4.4, "Excluded folders"). A server with `excludePaths` of its own does not: it judges
@@ -1793,8 +1831,9 @@ after a minute; a held lock skips the run) and `<session_id>.json`:
 `{"version": 1, "rules": "<hash of excludePaths>", "folders": ["…"]}` with mode `0600`, says that the
 session was in an excluded folder. `folders` is those that a hook event named, and empty when a
 line did. `<session_id>-excluded.lock` is held while that file is written, so that hooks which run
-at once each add their folder: a `flock`, whose file stays (on Windows, a file that is stale after a
-minute). A hook waits for it for at most 250 ms.
+at once each add their folder: a `flock`, whose file goes with the marker (on Windows, a file that is stale after a
+minute). A hook waits for it for at most 250 ms. The marker can also have `seen`, and goes when the session cannot come
+back (section 4.3, "Old markers").
 
 A run whose lock has another content, because a later run took it over, writes no
 state and leaves the lock.
@@ -2192,7 +2231,8 @@ status` keeps under `limits/`, or else the server's newest one.
   wrote neither field. They take a file that has them as their own: it counts while its
   `rules` are the present ones, and after a change of `excludePaths` they look the session
   through again, without its `folders`. The next run removes the other two files. This
-  one stays, because an event can have said it, which no file does.
+  one stays, because an event can have said it, which no file does, until the session cannot
+  come back (section 4.3, "Old markers", which also says what `seen` in it is).
 
 - `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
   be of the session were looked through for an excluded folder (section 4.3.1), at most
@@ -2210,7 +2250,7 @@ status` keeps under `limits/`, or else the server's newest one.
   goes on, of whichever folder.
 
 - `codex-<the same>-excluded.lock`, held while `codex-<the same>-excluded.json` is written, as
-  in section 4.4. It stays.
+  in section 4.4. It goes with that file.
 
 - `codex.lock`, `codex-sweep.lock`, `codex-long.lock` and `codex-00.lock` to `codex-63.lock`, which the
   sessions share. They stay.
