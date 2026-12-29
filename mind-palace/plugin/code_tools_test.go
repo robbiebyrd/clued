@@ -3,7 +3,6 @@ package plugin_test
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -64,12 +64,7 @@ func cluedServer(t *testing.T) (string, string) {
 		t.Fatalf("token create: %v\n%s", err, out)
 	}
 	token := lastField(string(out))
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := porttest.Addr(t)
 	cmd := exec.Command(bin, "server", "run", "--addr", addr, "--tokens", tokens, "--store", "memory", "--code-store", "memory",
 		"--graph", "memory", "--session-config", filepath.Join(dir, "config.json"))
 	cmd.Dir = dir

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 )
 
 // repoRoot returns the plugin root, two levels above this test file's package directory.
@@ -142,16 +143,9 @@ func writeExecutable(t *testing.T, dir, name, body string) string {
 }
 
 // closedPort returns a loopback port nothing listens on, so a test never
-// reaches a real daemon on the default port.
+// reaches a real daemon on the default port. Where porttest.Kept it is the
+// test's own until it ends, and a daemon that is given it can listen on it.
 func closedPort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return strconv.Itoa(port)
+	return strconv.Itoa(porttest.Port(t))
 }

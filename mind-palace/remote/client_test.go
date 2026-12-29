@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -132,7 +133,7 @@ type recorded struct {
 func envelopeServer(t *testing.T, status int, body string) (*httptest.Server, *recorded) {
 	t.Helper()
 	rec := &recorded{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := porttest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		*rec = recorded{
 			method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization"),
@@ -143,7 +144,6 @@ func envelopeServer(t *testing.T, status int, body string) (*httptest.Server, *r
 		w.WriteHeader(status)
 		io.WriteString(w, body)
 	}))
-	t.Cleanup(srv.Close)
 	return srv, rec
 }
 

@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/storeapi"
 	"github.com/robbiebyrd/clued/mind-palace/store"
@@ -305,9 +306,7 @@ func TestRemoteStatusReviewNotesProjectFromDirectoryName(t *testing.T) {
 }
 
 func TestRemoteServerDownKeepsWritingLocallyAndSyncRepairs(t *testing.T) {
-	srv := newRemoteServer(t)
-	url := srv.URL
-	srv.Close() // the server is down: the port refuses connections
+	url := "http://" + freeAddr(t) // the server is down: the port refuses connections
 	remoteMode(t, url)
 	repo := t.TempDir()
 	gitRepo(t, repo, "https://github.com/o/r.git")
@@ -341,7 +340,9 @@ func TestRemoteServerDownKeepsWritingLocallyAndSyncRepairs(t *testing.T) {
 	h := storeapi.Handler(storeapi.Options{Open: back.open})
 	back.Server = httptest.NewUnstartedServer(auth.Middleware(remoteStub{})(h))
 	l, err := listenOn(url)
-	if err != nil {
+	if err != nil && porttest.Kept {
+		t.Fatal(err)
+	} else if err != nil {
 		t.Skipf("cannot reuse the address: %v", err)
 	}
 	back.Listener = l

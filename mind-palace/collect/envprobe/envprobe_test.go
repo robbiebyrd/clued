@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/porttest"
 )
 
 // touch creates empty marker files under root.
@@ -203,13 +204,7 @@ func TestDetectBuildTool(t *testing.T) {
 }
 
 func TestDetectPort(t *testing.T) {
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedPort := closed.Addr().(*net.TCPAddr).Port
-	closed.Close()
-
+	closedPort := porttest.Port(t)
 	open, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

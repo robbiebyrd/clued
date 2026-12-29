@@ -272,9 +272,7 @@ func TestHookRelaySkipsTheCatchUpWithoutATranscriptPath(t *testing.T) {
 }
 
 func TestHookRelayBuffersWhenTheServerIsDown(t *testing.T) {
-	srv := newRelayServer(t, memsession.New())
-	url := srv.srv.URL
-	srv.srv.Close()
+	url := "http://" + freeAddr(t) // nothing answers
 	configPath, projectsDir := relayConfig(t, url, relayToken)
 	tp := transcript(t, projectsDir, "sid-2", `{"n":1}`)
 
@@ -478,9 +476,7 @@ func TestSessionWhoamiFailsOnARejectedToken(t *testing.T) {
 }
 
 func TestSessionWhoamiFailsWhenTheServerIsDown(t *testing.T) {
-	srv := newRelayServer(t, memsession.New())
-	url := srv.srv.URL
-	srv.srv.Close()
+	url := "http://" + freeAddr(t) // nothing answers
 	configPath, _ := relayConfig(t, url, relayToken)
 
 	r := runWhoami(t, configPath)
