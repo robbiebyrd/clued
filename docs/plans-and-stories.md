@@ -431,7 +431,9 @@ have it asked again at once.
 The setting also decides for the copy on a clued server, private or not.
 There is always a file next to that copy, and both hold the same document.
 The sessions the server captured are not affected: they are stored in full,
-only the link from the document to them is missing.
+only the link from the document to them is missing. A session itself always
+knows the stories and plans it worked on
+([Linked artifacts](session-capture.md#linked-artifacts)).
 
 A clued from before this key refuses a config file that has it. Before you
 commit `sessionIds`, update clued for everybody, and also the clued server

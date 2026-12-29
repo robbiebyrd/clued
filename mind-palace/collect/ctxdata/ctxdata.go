@@ -262,11 +262,15 @@ type Link struct {
 // Links is what the current work is linked to, the user's own links first,
 // then the ones named last, at most twenty. Branch is the branch whose
 // sessions they are from; "" when they are the current session's and the
-// newest other one's of the directory.
+// newest other one's of the directory. Stories and Plans are clued's own
+// documents that these sessions made, changed or were asked about, in any
+// status and in the same order, at most twenty together; Items has none of
+// them.
 type Links struct {
 	Meta
-	Branch string
-	Items  []Link
+	Branch         string
+	Items          []Link
+	Stories, Plans []DocSummary
 }
 
 // LimitWindow is one usage limit: the share used and when it resets (zero

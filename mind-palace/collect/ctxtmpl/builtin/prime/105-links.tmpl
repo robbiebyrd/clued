@@ -1,5 +1,8 @@
 {{- section "LINKS"}}
 {{if ne .Links.State "fresh"}}{{.Links.Sentinel}}{{else}}
-{{- range $i, $l := .Links.Items}}{{if $i}}
-{{end}}{{linkLine $l}}{{else}}none{{end}}
+{{- $sep := ""}}
+{{- range .Links.Stories}}{{$sep}}{{docLine "story" .}}{{$sep = "\n"}}{{end}}
+{{- range .Links.Plans}}{{$sep}}{{docLine "plan" .}}{{$sep = "\n"}}{{end}}
+{{- range .Links.Items}}{{$sep}}{{linkLine .}}{{$sep = "\n"}}{{end}}
+{{- if not $sep}}none{{end}}
 {{- end}}

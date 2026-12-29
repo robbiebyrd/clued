@@ -28,7 +28,7 @@ Report the repository state to the user in at most eight lines, one fact per lin
 - the open pull request, if any (BRANCH `pr:`)
 - active stories and plans (STORIES, PLANS)
 - the last captured session and its top commands (SESSION)
-- the tickets, pull requests and documents linked to this branch's sessions (LINKS)
+- the stories, plans, tickets, pull requests and documents linked to this branch's sessions (LINKS)
 - what the previous sessions concluded: the project's memory bundle (pinned note, handoff, recent work, session notes, archive head), within `memory.budgetTokens`; after a compaction only the pinned note, the handoff and the newest checkpoint (MEMORY)
 - the build tool and toolchain (BUILD)
 

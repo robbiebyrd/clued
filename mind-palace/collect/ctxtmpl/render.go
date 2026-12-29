@@ -75,6 +75,7 @@ func funcMap(now func() time.Time, section func(string) string, bounded bool) te
 	m["sessionBody"] = sessionBody
 	m["memoryBody"] = MemoryBody
 	m["linkLine"] = LinkLine
+	m["docLine"] = DocLine
 	m["trunc"] = func(n int, s string) string {
 		if n <= 0 {
 			return ""

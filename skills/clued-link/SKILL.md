@@ -6,7 +6,7 @@ argument-hint: "[ticket keys or links, if you have them ready]"
 
 You are linking the current session to the work items and documents it is about. clued keeps them in the session's metadata; the prime report's LINKS section shows them to the next sessions on the same branch, and context templates read them as `.Links`.
 
-clued already detects the tickets, pull requests and documents that prompts and commands name. Your job is what it cannot know: what is missing, and what is wrong.
+clued already detects the tickets, pull requests and documents that prompts and commands name, and the clued stories and plans that the session works on. Your job is what it cannot know: what is missing, and what is wrong.
 
 ## Locating the plugin
 
@@ -43,7 +43,7 @@ Call `session_links` once, with `add` for the new ones and for detected ones the
 {"add": [{"ref": "ACME-123", "title": "Log in with a passkey"}, {"ref": "https://acme.atlassian.net/wiki/spaces/ENG/pages/123456"}], "remove": ["OPS-7"]}
 ```
 
-Give a `title` only when the user said one or you read it in the artifact itself. Give a `kind` (`ticket`, `pull_request`, `document`, `design`, `link`) only for an address that clued would not recognise, such as an internal wiki's.
+Give a `title` only when the user said one or you read it in the artifact itself. Give a `kind` (`ticket`, `pull_request`, `document`, `design`, `link`) only for an address that clued would not recognise, such as an internal wiki's, and always for a clued story or plan: `{"ref": "0002-a3f", "kind": "story"}`. Leave out its `title`; reports read it from the document.
 
 Without the MCP tool, one command does the same, with a second one for each title:
 

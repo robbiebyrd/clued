@@ -398,12 +398,16 @@ func (s *Service) linksOf(decoded *agenthook.Event) []links.Link {
 
 // link keeps on the session what an event of the time at names, after the
 // session's first-sight upsert. A session the store does not have is handled
-// as markMemoryOff does; a server from before the links keeps none.
+// as markMemoryOff does; a server from before the links keeps none, and one from
+// before the stories and plans keeps the others.
 func (s *Service) link(ctx context.Context, account, sessionID string, found []links.Link, at time.Time) {
 	s.awaitStored(ctx, account, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	err := s.Store.SetSessionMeta(sctx, account, sessionID, links.Fields(found, at))
+	if rest, had := links.WithoutDocuments(found); had && len(rest) > 0 && errors.Is(err, session.ErrLinksUnsupported) {
+		err = s.Store.SetSessionMeta(sctx, account, sessionID, links.Fields(rest, at))
+	}
 	if err != nil && !errors.Is(err, session.ErrNotFound) && !errors.Is(err, session.ErrLinksUnsupported) && ctx.Err() == nil {
 		s.logger().Error("record session links failed", "session_id", sessionID, "err", err)
 	}
