@@ -2,7 +2,10 @@ package exclusion
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -18,12 +21,13 @@ import (
 // asks for many sessions in a row.
 const waitingFor = 5 * time.Second
 
-// Waiting is the excluded folders that waiting events name. An event from one waits
-// when it could not be kept that its session is excluded. It is safe for concurrent
-// use; nil knows of none.
+// Waiting is the folders that waiting events name. An event from an excluded one waits
+// when it could not be kept that its session is excluded, and any event does whose
+// folder cannot be told. It is safe for concurrent use; nil knows of none.
 type Waiting struct {
 	lines func(visit func(line []byte))
 	named func(event session.Doc) (folders []string, untold bool)
+	rule  *codex.FolderRule
 	// has is in the JSON of each event that can count, so that the others in a long
 	// log are not decoded.
 	has string
@@ -33,26 +37,27 @@ type Waiting struct {
 	sessions map[string]*waitingSession
 }
 
+// waitingSession is what the waiting events of a session name. It is judged when the
+// session is asked for: the folder of one session must not hold up another.
 type waitingSession struct {
 	folders []string
-	untold  bool // a folder that cannot be told
+	untold  bool // a folder that an event does not say in full
 }
 
 // NewCodexWaiting is for the events of Codex. lines calls visit with the JSON of each
 // event in the write-ahead log (wal.WaitingEvents).
-func NewCodexWaiting(lines func(visit func(line []byte)), covers func(folder string) bool) *Waiting {
-	return &Waiting{lines: lines, has: `"` + session.AgentCodex + `"`,
-		named: func(event session.Doc) ([]string, bool) { return CodexFolders(event, covers) }}
+func NewCodexWaiting(lines func(visit func(line []byte)), rule *codex.FolderRule) *Waiting {
+	return &Waiting{lines: lines, has: `"` + session.AgentCodex + `"`, named: codexNames, rule: rule}
 }
 
 // Named is the excluded folders that the waiting events of the session name, untold
-// for one that cannot be told.
-func (w *Waiting) Named(sessionID string) (folders []string, untold bool) {
+// for one that its event does not say in full. The error is ErrUntold, for a folder
+// that cannot be told now, whatever the others are.
+func (w *Waiting) Named(sessionID string) (folders []string, untold bool, err error) {
 	if w == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.sessions == nil || time.Since(w.at) > waitingFor {
 		w.sessions, w.at = map[string]*waitingSession{}, time.Now()
 		w.lines(func(line []byte) {
@@ -78,22 +83,42 @@ func (w *Waiting) Named(sessionID string) (folders []string, untold bool) {
 			s.untold = s.untold || untold
 		})
 	}
-	if s := w.sessions[sessionID]; s != nil {
-		return s.folders, s.untold
+	s := w.sessions[sessionID] // is not changed any more
+	w.mu.Unlock()
+	if s == nil {
+		return nil, false, nil
 	}
-	return nil, false
+	folders, err = among(w.rule, s.folders)
+	return folders, s.untold, err
 }
 
-// CodexFolders is the folders that a hook event of Codex names and covers excludes,
-// one that cannot be decoded among them, and untold for one that cannot be told. An
-// event of another agent names none.
-func CodexFolders(event session.Doc, covers func(folder string) bool) (folders []string, untold bool) {
+// among is rule.Among with ErrUntold.
+func among(rule *codex.FolderRule, folders []string) ([]string, error) {
+	excluded, err := rule.Among(context.Background(), folders...)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrUntold, err)
+	}
+	return excluded, err
+}
+
+// codexNames is the folders that a hook event of Codex names, and untold for one that
+// it does not say in full. An event of another agent names none.
+func codexNames(event session.Doc) (folders []string, untold bool) {
 	id, _ := event.String("session_id")
 	if agent, _ := event.String("clued_agent"); agent != session.AgentCodex || id == "" {
 		return nil, false
 	}
 	folders, known := codex.EventFolders(event)
-	return slices.DeleteFunc(slices.Clone(folders), func(dir string) bool { return !covers(dir) }), !known
+	return folders, !known
+}
+
+// CodexFolders is the folders that a hook event of Codex names and rule excludes, one
+// that cannot be decoded among them, and untold for one that the event does not say in
+// full. The error is ErrUntold, for a folder that cannot be told now.
+func CodexFolders(event session.Doc, rule *codex.FolderRule) (folders []string, untold bool, err error) {
+	named, untold := codexNames(event)
+	folders, err = among(rule, named)
+	return folders, untold, err
 }
 
 // Events keeps on disk which sessions a hook event put into an excluded folder, for
@@ -104,27 +129,30 @@ type Events struct {
 	marker  func(sessionID string) Marker
 	waiting *Waiting
 
-	mu    sync.Mutex
-	asked map[string]bool // the sessions of which nothing was kept when they came
+	mu sync.Mutex
+	// asked is the sessions of which nothing was kept when they came, with what
+	// FolderRule.Now was before.
+	asked map[string]string
 }
 
 // NewEvents is for the events of Claude Code, by the rule that its events have in
 // the store. Those of Codex are left out.
 func NewEvents(cfg session.Config) *Events {
 	paths, _ := redact.NewPaths(cfg.ExcludePaths) // the store reports the bad ones
-	rule := redact.Excluding(redact.Wrap(nil, nil, paths))
-	if rule == nil {
+	store := redact.Excluding(redact.Wrap(nil, nil, paths, redact.LocalFolders()))
+	if store == nil {
 		return nil
 	}
+	rule := store.Rule()
 	dir, rules := filepath.Join(cfg.Dir(), DirName), RulesHash(cfg.ExcludePaths)
 	return &Events{
 		marker: func(id string) Marker {
-			return Marker{Path: MarkerPath(dir, id), Rules: rules, Covers: rule.FolderExcluded}
+			return Marker{Path: MarkerPath(dir, id), Rules: rules, Covers: rule}
 		},
-		waiting: &Waiting{lines: waitingIn(cfg), named: func(event session.Doc) ([]string, bool) {
+		waiting: &Waiting{lines: waitingIn(cfg), rule: rule, named: func(event session.Doc) ([]string, bool) {
 			id, _ := event.String("session_id")
 			cwd, _ := event.String("cwd")
-			if agent, _ := event.String("clued_agent"); agent == session.AgentCodex || !session.SafeID(id) || cwd == "" || !rule.FolderExcluded(cwd) {
+			if agent, _ := event.String("clued_agent"); agent == session.AgentCodex || !session.SafeID(id) || cwd == "" {
 				return nil, false
 			}
 			return []string{cwd}, false
@@ -134,14 +162,14 @@ func NewEvents(cfg session.Config) *Events {
 
 // NewCodexEvents is for the events of Codex, by the rule of package codex.
 func NewCodexEvents(cfg session.Config) *Events {
-	covers := redact.ExcludedFolder(cfg.ExcludePaths)
-	if covers == nil {
+	rule := redact.FolderRule(cfg.ExcludePaths)
+	if rule == nil {
 		return nil
 	}
 	dir, rules := filepath.Join(cfg.Dir(), DirName), RulesHash(cfg.ExcludePaths)
 	return &Events{
-		marker:  func(id string) Marker { return CodexMarker(dir, id, rules, covers) },
-		waiting: NewCodexWaiting(waitingIn(cfg), covers),
+		marker:  func(id string) Marker { return CodexMarker(dir, id, rules, rule) },
+		waiting: NewCodexWaiting(waitingIn(cfg), rule),
 	}
 }
 
@@ -150,43 +178,55 @@ func waitingIn(cfg session.Config) func(visit func(line []byte)) {
 }
 
 // Keep reports whether the event names an excluded folder, and keeps then that its
-// session was in it. After an error that is not on disk, and the event has to wait.
+// session was in it. After an error the event has to wait: that is not on
+// disk, or one of its folders cannot be told now (ErrUntold), and nothing else would
+// say so later.
 func (e *Events) Keep(event session.Doc) (excluded bool, err error) {
 	if e == nil {
 		return false, nil
 	}
-	folders, untold := e.waiting.named(event)
+	named, untold := e.waiting.named(event)
+	folders, err := among(e.waiting.rule, named)
 	if len(folders) == 0 && !untold {
-		return false, nil
+		return false, err
 	}
 	id, _ := event.String("session_id")
-	return true, e.marker(id).Keep(folders, untold, MarkerWait)
+	return true, cmp.Or(e.marker(id).Keep(folders, untold, MarkerWait), err)
 }
 
 // Known reports whether an event put the session into an excluded folder before
 // this process began: a marker says it, or an event that waits because the marker
 // could not be written. What comes later this process is given itself, so a session
-// of which nothing is known is asked for once. The error is ErrUntold.
+// of which nothing is known is asked for once. The error is ErrUntold: such a session is
+// asked for again.
 func (e *Events) Known(sessionID string) (bool, error) {
 	if e == nil {
 		return false, nil
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.asked[sessionID] {
+	judged, asked := e.asked[sessionID]
+	e.mu.Unlock() // a folder that does not answer holds up its own session only
+	if asked && e.waiting.rule.Holds(judged) {
 		return false, nil
 	}
+	judged = e.waiting.rule.Now()
 	m := e.marker(sessionID)
 	if excluded, err := m.Excluded(); excluded || err != nil {
 		return excluded, err
 	}
-	if folders, untold := e.waiting.Named(sessionID); len(folders) > 0 || untold {
+	folders, untold, err := e.waiting.Named(sessionID)
+	if len(folders) > 0 || untold {
 		_ = m.Keep(folders, untold, 0) // else that event goes on waiting
 		return true, nil
 	}
-	if e.asked == nil {
-		e.asked = map[string]bool{}
+	if err != nil {
+		return false, err
 	}
-	e.asked[sessionID] = true
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.asked == nil {
+		e.asked = map[string]string{}
+	}
+	e.asked[sessionID] = judged
 	return false, nil
 }

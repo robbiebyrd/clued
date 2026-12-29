@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -30,8 +31,9 @@ type codexGate struct {
 	look   *codex.Capture
 	budget time.Duration
 	// whole is the sessions of which every file was looked through. From then on
-	// the files that an event names are enough: the watch has the others.
-	whole map[string]bool
+	// the files that an event names are enough: the watch has the others, until it
+	// cannot look through one or a pattern is resolved that was not (FolderRule.Now).
+	whole *sync.Map
 	// waits is told of an event of which it is not known yet.
 	waits func(sessionID string, why error)
 	// left reports whether a session of Codex is known as excluded.
@@ -45,11 +47,11 @@ type codexGate struct {
 // newCodexGate is nil without excludePaths. With codexCapture off no file is read,
 // and only the events themselves say where a session was.
 func (d *Daemon) newCodexGate() *codexGate {
-	excluded := redact.ExcludedFolder(d.opts.Config.ExcludePaths)
+	excluded := redact.FolderRule(d.opts.Config.ExcludePaths)
 	if excluded == nil {
 		return nil
 	}
-	g := &codexGate{lock: make(chan struct{}, 1), budget: codexGateBudget, whole: map[string]bool{}, waits: d.codexWaits, left: d.hasLeft,
+	g := &codexGate{lock: make(chan struct{}, 1), budget: codexGateBudget, whole: &d.codexWhole, waits: d.codexWaits, left: d.hasLeft,
 		events: d.codexEvents, leave: d.leaveCodex,
 		look: &codex.Capture{Store: d.opts.Store, AccountID: d.opts.AccountID, Excluded: excluded, Left: d.codexLeft}}
 	if d.codex != nil {
@@ -76,6 +78,10 @@ func (g *codexGate) mayStore(ctx context.Context, event session.Doc) error {
 			return err
 		}
 		return codex.ErrExcluded
+	} else if err != nil {
+		err = fmt.Errorf("%w: %v", errCodexUntold, err)
+		g.waits(id, err)
+		return err
 	}
 	if g.left(id) {
 		return codex.ErrExcluded
@@ -113,12 +119,13 @@ func (g *codexGate) told(ctx context.Context, id string, event session.Doc) erro
 		return errCodexUntold
 	}
 	var others codex.Others
-	if !g.whole[id] {
+	if judged, whole := g.whole.Load(id); !whole || !g.look.Excluded.Holds(judged.(string)) {
 		others = codexFolderNow{g.look.Root}
 	}
+	unresolved := g.look.Excluded.Now()
 	whole, err := g.look.MayStoreEvent(ctx, event, others)
 	if whole {
-		g.whole[id] = true
+		g.whole.Store(id, unresolved)
 	}
 	if err != nil && !errors.Is(err, codex.ErrExcluded) {
 		return fmt.Errorf("%w: %v", errCodexUntold, err)

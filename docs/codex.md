@@ -427,6 +427,8 @@ more of that file and keeps what it has. With a clued server the same is one lin
   minutes, if it follows the file. For an old session, or with a clued server, run the
   import again.
 - `store-error` or `unreadable`: MongoDB, or the file or folder, cannot be reached.
+  With `excludePaths` set, `unreadable` can also mean that a folder the session was in
+  is on a share that does not answer.
   The daemon keeps trying. So do the hooks, every ten minutes for up to 30 days, also
   after the session has ended: once the file can be read again, the next hook of any
   session sends what is missing. An import does not: run it again. With

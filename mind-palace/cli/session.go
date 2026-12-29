@@ -125,7 +125,7 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 			return nil, err
 		}
 		a.sess.cleanOrigins = originCleaner(store)
-		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson())
+		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson(), redact.LocalFolders())
 	}
 	return a.sess.store, nil
 }
@@ -198,7 +198,8 @@ func (a *App) closeForwarder() {
 // redacted values; a nil publisher (remote mode) skips it. The daemon and
 // `server run` pass their event hub, the other commands
 // App.sessionPublisher's. opts are the redacting store's: every caller but
-// `server run`, which serves many accounts, passes redact.OnePerson.
+// `server run`, which serves many accounts of other machines, passes
+// redact.OnePerson and redact.LocalFolders.
 //
 // Between the two, linestore.Wrap stores the neutral record of each
 // transcript line beside it. It MUST stay inside the redacting store: the
@@ -241,7 +242,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson()), nil
+		return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson(), redact.LocalFolders()), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
@@ -934,7 +935,7 @@ is refused before anything is sent.`,
 				host := hostinfo.Read()
 				stats, err := backfill.RunCodex(ctx, &codex.Capture{
 					Store: store, AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
-					Git: git, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
+					Git: git, Excluded: redact.FolderRule(cfg.ExcludePaths),
 					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
 				return struct {

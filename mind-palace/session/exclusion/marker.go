@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
@@ -37,9 +38,11 @@ const (
 // so that a change of the mode loses none. The daemon writes one only for a folder
 // that a hook event named: it finds a line that names one again.
 type Marker struct {
-	Path   string
-	Rules  string                   // RulesHash of the present excludePaths
-	Covers func(folder string) bool // by the present excludePaths
+	Path  string
+	Rules string // RulesHash of the present excludePaths
+	// Covers is by the present excludePaths. After an error, such as
+	// redact.ErrFolderUntold, it is not told whether the session is excluded.
+	Covers *codex.FolderRule
 	// Released says that released versions wrote such a file without folders, which
 	// counts under the rules that it names only.
 	Released bool
@@ -81,8 +84,8 @@ func CodexMarkerPath(dir, sessionID string) string {
 
 // CodexMarker is the Marker of a session of Codex. Released versions wrote no folders
 // into it, and take what is written now for their own.
-func CodexMarker(dir, sessionID, rules string, covers func(folder string) bool) Marker {
-	return Marker{Path: CodexMarkerPath(dir, sessionID), Rules: rules, Covers: covers, Released: true}
+func CodexMarker(dir, sessionID, rules string, covers *codex.FolderRule) Marker {
+	return Marker{Path: CodexMarkerPath(dir, sessionID), Rules: rules, Released: true, Covers: covers}
 }
 
 // load is what the file says, nil when it is not there. known is false for one that
@@ -122,8 +125,10 @@ func (m Marker) Excluded() (bool, error) {
 	if !known || st.Rules == m.Rules {
 		return true, nil
 	}
-	if !st.Untold && !slices.ContainsFunc(st.Folders, m.Covers) {
-		return false, nil
+	if !st.Untold {
+		if covered, err := among(m.Covers, st.Folders); len(covered) == 0 {
+			return false, err
+		}
 	}
 	_ = m.Keep(st.Folders, st.Untold, 0) // else the next one asks the folders again
 	return true, nil

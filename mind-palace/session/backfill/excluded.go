@@ -57,7 +57,9 @@ func (g *gate) judge(ctx context.Context, t transcript, lines []session.Transcri
 		return nil
 	}
 	for _, c := range g.copies[t.sessionID] {
-		if g.rule.FolderExcluded(c.projectPath) {
+		if excluded, err := g.rule.JudgeFolder(ctx, c.projectPath); err != nil {
+			return fmt.Errorf("%w: %v", errUntold, err)
+		} else if excluded {
 			return errNotTaken
 		}
 	}
@@ -91,8 +93,8 @@ func (g *gate) names(ctx context.Context, t transcript, lines []session.Transcri
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if g.rule.LineExcluded(l.Line, cwd) {
-			return true, nil
+		if excluded, err := g.rule.JudgeLine(ctx, l.Line, cwd); excluded || err != nil {
+			return excluded, err
 		}
 	}
 	for _, c := range g.copies[t.sessionID] {

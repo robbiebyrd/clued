@@ -32,9 +32,9 @@ func markers(t *testing.T) map[string]func(rules ...string) (exclusion.Marker, f
 		"Codex": func(rules ...string) (exclusion.Marker, func(string) error) {
 			c := g.c
 			c.ExcludePaths = rules
-			c.Excluded = func(dir string) bool {
+			c.Excluded = byName(func(dir string) bool {
 				return slices.ContainsFunc(rules, func(rule string) bool { return strings.HasPrefix(dir, rule) })
-			}
+			})
 			return c.run().marker(codexThread), func(cwd string) error {
 				_, err := c.MayStore(context.Background(), session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": cwd})
 				return err

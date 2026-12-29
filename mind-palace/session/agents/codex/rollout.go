@@ -352,6 +352,8 @@ type Rollout struct {
 	Cursor
 	// Next is the seq of the next file's first line, 0 when there is none.
 	Next int `json:"next,omitempty"`
+	// Unresolved is what FolderRule.Now was when the lines before the cursor were judged.
+	Unresolved string `json:"unresolved,omitempty"`
 	// LastAt is, with Capture.Past, when the last stored line was written.
 	LastAt time.Time `json:"-"`
 }
@@ -415,14 +417,14 @@ const (
 	Copied       = "copy"          // the same file is there under another name or folder
 	PreviousFile = "previous-file" // the file before it in the thread is not stored
 	NotTaken     = "not-taken"     // the store did not keep the file's entry
-	Unreadable   = "unreadable"    // the file or its folder cannot be read; it is tried again
+	Unreadable   = "unreadable"    // the file or its folder cannot be read, or not be judged by excludePaths; it is tried again
 	StoreError   = "store-error"   // the store fails; it is tried again
 )
 
 // Failure is the reason to report for an error that is none of the package's.
 func Failure(err error) string {
 	var file *fs.PathError
-	if errors.As(err, &file) {
+	if errors.As(err, &file) || errors.Is(err, errUnchecked) || errors.Is(err, ErrFolderUntold) {
 		return Unreadable
 	}
 	return StoreError
@@ -436,7 +438,59 @@ var (
 	ErrExcluded = errors.New("the session is in an excluded folder")
 	// ErrWait means that the file changed while it was looked at.
 	ErrWait = errors.New("the file is changing")
+	// ErrFolderUntold means that it cannot be told whether a folder is excluded: its
+	// file system does not say where the symlinks of its name lead.
+	ErrFolderUntold = errors.New("it cannot be told whether a folder is excluded: its file system does not answer")
 )
+
+// FolderRule is the rule of excludePaths for folders; nil excludes none.
+type FolderRule struct {
+	// Judge reports whether a folder is excluded from capture. After an error, such as
+	// ErrFolderUntold, that is not told: nothing of the session may be stored then, and
+	// nothing be kept that takes the folder for one outside.
+	Judge func(ctx context.Context, folder string) (bool, error)
+	// Unresolved is the patterns that Judge knows by the written name only until their
+	// file system answers: their places in excludePaths, with a space between, "" for
+	// none. It never gets more in one process. nil is for a rule that has none.
+	Unresolved func() string
+}
+
+// Among is those of the folders that are excluded. The error is for one that is not
+// told. The first of those is waited for only, so that many cost no more time.
+func (r *FolderRule) Among(ctx context.Context, folders ...string) (excluded []string, err error) {
+	for _, folder := range folders {
+		is, untold := r.Judge(ctx, folder)
+		if is {
+			excluded = append(excluded, folder)
+		} else if untold != nil && err == nil {
+			err = untold
+			ended, cancel := context.WithCancel(ctx)
+			cancel()
+			ctx = ended
+		}
+	}
+	return excluded, err
+}
+
+// Now is Unresolved. Who keeps that a session was in no excluded folder keeps with it
+// what Now was before the look, and asks Holds later.
+func (r *FolderRule) Now() string {
+	if r == nil || r.Unresolved == nil {
+		return ""
+	}
+	return r.Unresolved()
+}
+
+// Holds reports whether it still goes that a folder is outside which was judged while
+// these patterns were unresolved: each of them is so now. Else the look has to be made
+// again.
+func (r *FolderRule) Holds(unresolved string) bool {
+	if unresolved == "" {
+		return true
+	}
+	now := strings.Fields(r.Now())
+	return !slices.ContainsFunc(strings.Fields(unresolved), func(at string) bool { return !slices.Contains(now, at) })
+}
 
 // Capture stores rollout files. It holds what the live capture of the daemon,
 // the relay's catch-up and the backfill share. One goroutine uses it.
@@ -445,9 +499,10 @@ type Capture struct {
 	AccountID string
 	Host      *session.HostInfo
 	Root      Root
-	// Excluded reports whether a folder is excluded from capture; nil means
-	// that none is.
-	Excluded func(folder string) bool
+	// Excluded is the rule of excludePaths; nil means that no folder is excluded.
+	// While it cannot tell a folder of a session, nothing of the session is stored,
+	// and the line or event that names the folder counts as not looked at.
+	Excluded *FolderRule
 	// Git is a folder's repository and branch, for a session whose first line
 	// names none; nil leaves them out.
 	Git func(ctx context.Context, dir string) (origin, branch string)
@@ -475,9 +530,11 @@ type Capture struct {
 	// it cannot be told, and nothing of the session is stored. nil knows nothing.
 	Known func(sessionID string) (bool, error)
 
-	asked    map[string]bool      // sessions of which Known knew nothing
-	excluded map[string]bool      // sessions seen in an excluded folder
-	began    map[string]time.Time // when sessions began, for sessionExcluded
+	asked map[string]string // sessions of which Known knew nothing, with unresolved
+	// unresolved is what Excluded.Now was when the present look began.
+	unresolved string
+	excluded   map[string]bool      // sessions seen in an excluded folder
+	began      map[string]time.Time // when sessions began, for sessionExcluded
 }
 
 // Looked says that a file has no excluded folder in the lines before Offset.
@@ -496,6 +553,8 @@ type Looked struct {
 	Cwd       string `json:"cwd,omitempty"`
 	LastStart int64  `json:"last_start,omitempty"`
 	LastHash  string `json:"last_hash,omitempty"`
+	// Unresolved is what FolderRule.Now was before the look.
+	Unresolved string `json:"unresolved,omitempty"`
 }
 
 // cursor is where the look ended. The lines before it are not counted.
@@ -511,6 +570,7 @@ const chunkBytes = 2 << 20
 // or one of the file system or the store, after which Pull can be called
 // again with the same Rollout.
 func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
+	defer c.begin()()
 	f, err := c.Root.Open(r.Rel)
 	if err != nil {
 		return err
@@ -524,7 +584,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 
 	var doc session.Doc
 	if r.Placed() {
-		if err := c.mayStore(r.SessionID); err != nil {
+		if err := c.mayStore(ctx, r.SessionID); err != nil {
 			return err
 		}
 		if doc, err = c.session(ctx, r.SessionID); err != nil {
@@ -722,6 +782,14 @@ func (c *Cursor) lastLine(f io.ReaderAt) (same bool, err error) {
 	return last == c.LastHash, err
 }
 
+// begin notes how far the rule can be told as a look begins, until end. Pull can call
+// itself through Others.End.
+func (c *Capture) begin() (end func()) {
+	before := c.unresolved
+	c.unresolved = c.Excluded.Now()
+	return func() { c.unresolved = before }
+}
+
 // place finds the seq of the file's first line and how much of the file is
 // stored, and records the file with its session. Only then may a line of it
 // be stored: a file that is in no list has no lines in the store, unless the
@@ -747,7 +815,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 	if r.ThreadID != thread {
 		return r, nil, &Stopped{UnknownName}
 	}
-	r.Cursor.Cwd = r.Meta.Cwd
+	r.Cursor.Cwd, r.Unresolved = r.Meta.Cwd, c.unresolved
 
 	marks, err := c.index(ctx, r, f, size)
 	if err == nil {
@@ -780,7 +848,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 // linebatch.MaxLines-th line and the one at the end, and refuses a file that
 // was ever in an excluded folder, before anything of it is stored.
 func (c *Capture) index(ctx context.Context, r *Rollout, f *os.File, size int64) (marks []Cursor, err error) {
-	if err := c.mayStore(r.SessionID, r.Meta.Cwd); err != nil {
+	if err := c.mayStore(ctx, r.SessionID, r.Meta.Cwd); err != nil {
 		return nil, err
 	}
 	at := r.Cursor
@@ -791,7 +859,7 @@ func (c *Capture) index(ctx context.Context, r *Rollout, f *os.File, size int64)
 		if at.Lines%linebatch.MaxLines == 0 {
 			marks = append(marks, at)
 		}
-		return c.mayStoreLine(r.SessionID, &at, l, nil)
+		return c.mayStoreLine(ctx, r.SessionID, &at, l, nil)
 	})
 	if err == nil {
 		c.lookedThrough(r.Rel, r.SessionID, at, nil, false) // for the other files of the session
@@ -801,16 +869,21 @@ func (c *Capture) index(ctx context.Context, r *Rollout, f *os.File, size int64)
 
 // mayStore is ErrExcluded for a session that was in one of the folders, or in
 // any other excluded one before, and remembers it. The store can know that of an
-// event, and what it keeps nothing of does not count as stored.
-func (c *Capture) mayStore(sessionID string, folders ...string) error {
+// event, and what it keeps nothing of does not count as stored. Any other error means
+// that it cannot be told now.
+func (c *Capture) mayStore(ctx context.Context, sessionID string, folders ...string) error {
 	if c.Excluded == nil {
 		return nil
 	}
 	st := session.ExcluderOf(c.Store)
-	if slices.ContainsFunc(folders, c.Excluded) || st != nil && st.SessionExcluded(c.AccountID, sessionID) {
+	covered, untold := c.Excluded.Among(ctx, folders...)
+	if len(covered) > 0 || st != nil && st.SessionExcluded(c.AccountID, sessionID) {
 		c.exclude(sessionID)
 	}
-	if c.Known != nil && !c.excluded[sessionID] && !c.asked[sessionID] {
+	if c.Known != nil && !c.excluded[sessionID] {
+		if judged, asked := c.asked[sessionID]; asked && c.Excluded.Holds(judged) {
+			return outside(untold)
+		}
 		known, err := c.Known(sessionID)
 		if err != nil {
 			return unchecked(err)
@@ -819,13 +892,21 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 			c.exclude(sessionID)
 		} else {
 			if c.asked == nil {
-				c.asked = map[string]bool{}
+				c.asked = map[string]string{}
 			}
-			c.asked[sessionID] = true
+			c.asked[sessionID] = c.unresolved
 		}
 	}
 	if c.excluded[sessionID] {
 		return ErrExcluded
+	}
+	return outside(untold)
+}
+
+// outside is the answer for folders of which none is known to be excluded.
+func outside(untold error) error {
+	if untold != nil {
+		return unchecked(untold)
 	}
 	return nil
 }
@@ -854,17 +935,18 @@ func (c *Capture) exclude(sessionID string) {
 // that cannot be read then counts only for a session that is known to have a file.
 // whole says that all files of the session were looked through, and no folder was
 // left out. It reads only. Any other error means that a file could not be looked
-// through, or not be reached.
+// through, or not be reached, or that a folder cannot be told.
 func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others Others) (whole bool, err error) {
 	if c.Excluded == nil {
 		return false, nil
 	}
+	defer c.begin()()
 	id, _ := event.String("session_id")
 	folders, known := EventFolders(event)
 	if !known {
 		c.exclude(id)
 	}
-	if err := c.mayStore(id, folders...); err != nil || c.Root == "" {
+	if err := c.mayStore(ctx, id, folders...); err != nil || c.Root == "" {
 		return false, err
 	}
 	named := false
@@ -923,9 +1005,10 @@ func (r *readable) Files(changed time.Time) (Listing, error) {
 
 // mayStoreLine moves the cursor behind a line of the session and is mayStore for
 // the folders that the line names, below the one that would be sent with it. A
-// folder that cannot be told counts as an excluded one. out, when it is not nil, becomes the line.
-func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Line) error {
-	seq := at.Lines
+// folder that the line does not say in full counts as an excluded one. After an
+// error the cursor stays before the line. out, when it is not nil, becomes the line.
+func (c *Capture) mayStoreLine(ctx context.Context, sessionID string, at *Cursor, l rawLine, out *Line) error {
+	seq, before := at.Lines, *at
 	line := at.take(l, out, c.Excluded != nil)
 	if c.Excluded == nil || line == nil {
 		return nil
@@ -934,7 +1017,11 @@ func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Lin
 	if !known {
 		c.exclude(sessionID)
 	}
-	return c.mayStore(sessionID, folders...)
+	err := c.mayStore(ctx, sessionID, folders...)
+	if err != nil {
+		*at = before // it was not looked at
+	}
+	return err
 }
 
 // sessionExcluded looks for an excluded folder in the other files of r's
@@ -1006,10 +1093,13 @@ func (c *Capture) beginning(sessionID string, files []File) time.Time {
 // fileExcluded looks for an excluded folder in what a file of the session has
 // more than at the last look. A file that did not change since is not opened.
 func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File) error {
-	if err := cmp.Or(ctx.Err(), c.mayStore(sessionID)); err != nil {
+	if err := cmp.Or(ctx.Err(), c.mayStore(ctx, sessionID)); err != nil {
 		return err
 	}
 	last := c.Looked[file.Rel]
+	if !c.Excluded.Holds(last.Unresolved) {
+		last = Looked{}
+	}
 	known := func(size int64, at time.Time) bool { return last.Size == size && last.ModTime.Equal(at) }
 	switch last.SessionID {
 	case "":
@@ -1088,7 +1178,7 @@ func (c *Capture) lookOn(ctx context.Context, rel, sessionID string, f *os.File,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return c.mayStoreLine(sessionID, at, l, nil)
+		return c.mayStoreLine(ctx, sessionID, at, l, nil)
 	})
 	if err != nil && !errors.Is(err, ErrExcluded) && ctx.Err() != nil {
 		c.lookedThrough(rel, sessionID, *at, nil, false)
@@ -1105,7 +1195,10 @@ func (c *Capture) unsentExcluded(ctx context.Context, r *Rollout, f *os.File, si
 		return nil
 	}
 	at := r.Cursor
-	if last := c.Looked[r.Rel]; last.SessionID == r.SessionID && last.Offset > at.Offset && last.Offset <= size {
+	if !c.Excluded.Holds(r.Unresolved) { // what is stored can name such a folder
+		at = Cursor{Cwd: r.Meta.Cwd}
+	}
+	if last := c.Looked[r.Rel]; c.Excluded.Holds(last.Unresolved) && last.SessionID == r.SessionID && last.Offset > at.Offset && last.Offset <= size {
 		done := last.cursor()
 		if same, err := done.lastLine(f); err != nil {
 			return err
@@ -1117,12 +1210,18 @@ func (c *Capture) unsentExcluded(ctx context.Context, r *Rollout, f *os.File, si
 		return err
 	}
 	c.lookedThrough(r.Rel, r.SessionID, at, nil, false) // whole once it is stored
+	r.Unresolved = c.unresolved
 	return nil
 }
 
-// unchecked is the error for a file that could not be looked through.
+var errUnchecked = errors.New("a file that can be of the session cannot be looked through for an excluded folder")
+
+// unchecked is the error for what could not be looked through, or not be judged.
 func unchecked(err error) error {
-	return fmt.Errorf("a file that can be of the session cannot be looked through for an excluded folder: %w", err)
+	if errors.Is(err, errUnchecked) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errUnchecked, err)
 }
 
 // firstLineTime is how long a file whose first line has no end may be one that
@@ -1136,7 +1235,7 @@ func (c *Capture) lookedThrough(rel, sessionID string, at Cursor, info fs.FileIn
 	if c.Excluded == nil {
 		return
 	}
-	l := Looked{SessionID: sessionID, Size: -1, Partial: !whole, Offset: at.Offset, LastStart: at.LastStart, LastHash: at.LastHash}
+	l := Looked{SessionID: sessionID, Size: -1, Partial: !whole, Offset: at.Offset, LastStart: at.LastStart, LastHash: at.LastHash, Unresolved: c.unresolved}
 	if at.Offset > 0 { // else its first line says it, and it can be an excluded one
 		l.Cwd = at.Cwd
 	}
@@ -1550,7 +1649,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 				return errFull
 			}
 			var line Line
-			if err := c.mayStoreLine(r.SessionID, &at, l, &line); err != nil {
+			if err := c.mayStoreLine(ctx, r.SessionID, &at, l, &line); err != nil {
 				return err
 			}
 			switch {
@@ -1574,7 +1673,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 			if err != nil {
 				return err
 			}
-			if err := c.mayStore(r.SessionID); err != nil {
+			if err := c.mayStore(ctx, r.SessionID); err != nil {
 				return err // the store may have left them out
 			}
 			b.TooLarge = append(tooLarge, b.TooLarge...)

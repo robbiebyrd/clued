@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,23 +53,23 @@ type Exclusion struct {
 	rules string // the hash of the excludePaths
 
 	mu    sync.Mutex
-	found map[string]bool                      // the sessions that this process found
-	cwds  map[string]string                    // the folder that a session's last event named
-	looks map[string]map[string]tail.FileStamp // by session, then as in looked
+	found map[string]bool   // the sessions that this process found
+	cwds  map[string]string // the folder that a session's last event named
+	looks map[string]looked // by session
 
-	waiting   map[string]string // an excluded folder of a waiting event, by session
+	waiting   map[string][]string // the folders of the waiting events, by session
 	waitingAt time.Time
 }
 
 // NewExclusion is nil when excludePaths covers no folder.
 func NewExclusion(excludePaths []string, projectsDir, stateDir string) *Exclusion {
 	paths, _ := redact.NewPaths(excludePaths) // the store reports the bad ones
-	rule := redact.Excluding(redact.Wrap(nil, nil, paths))
+	rule := redact.Excluding(redact.Wrap(nil, nil, paths, redact.LocalFolders()))
 	if rule == nil {
 		return nil
 	}
 	return &Exclusion{ProjectsDir: projectsDir, StateDir: stateDir, rule: rule, rules: rulesHash(excludePaths),
-		found: map[string]bool{}, cwds: map[string]string{}, looks: map[string]map[string]tail.FileStamp{}}
+		found: map[string]bool{}, cwds: map[string]string{}, looks: map[string]looked{}}
 }
 
 func rulesHash(excludePaths []string) string { return exclusion.RulesHash(excludePaths) }
@@ -77,8 +78,10 @@ func rulesHash(excludePaths []string) string { return exclusion.RulesHash(exclud
 // Rules, the hash of excludePaths, excludes: up to Offset. One that has the size and
 // time of its stamp has nothing new. The keys are paths below the projects directory.
 type looked struct {
-	Rules string                    `json:"rules"`
-	Files map[string]tail.FileStamp `json:"files"`
+	Rules string `json:"rules"`
+	// Unresolved is what codex.FolderRule.Now was before the look.
+	Unresolved string                    `json:"unresolved,omitempty"`
+	Files      map[string]tail.FileStamp `json:"files"`
 }
 
 const (
@@ -95,15 +98,21 @@ const (
 
 // MayStore is codex.ErrExcluded for an event of a session that was in an excluded
 // folder, as an earlier run found it, or as the event or the session's files say.
-// ErrUntold means that a file could not be read, or not before ctx ended. Events
-// of Codex are not judged (Codex.MayStore).
+// ErrUntold means that a file could not be read, or not before ctx ended, or that a
+// folder of the event cannot be told (redact.ErrFolderUntold). Events of Codex are
+// judged by Codex.MayStore, but for the last.
 func (e *Exclusion) MayStore(ctx context.Context, event session.Doc) error {
+	if err := e.rule.EventTold(ctx, event); err != nil {
+		return fmt.Errorf("%w: %v", ErrUntold, err)
+	}
 	id, _ := event.String("session_id")
 	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex || !session.SafeID(id) {
 		return nil
 	}
 	cwd, _ := event.String("cwd")
-	if e.rule.FolderExcluded(cwd) {
+	if excluded, err := e.rule.JudgeFolder(ctx, cwd); err != nil {
+		return fmt.Errorf("%w: %v", ErrUntold, err)
+	} else if excluded {
 		// Also for a session that is excluded already: other rules can leave only
 		// this folder excluded.
 		if err := e.exclude(id, cwd); err != nil {
@@ -135,7 +144,8 @@ func (e *Exclusion) MayStore(ctx context.Context, event session.Doc) error {
 
 // Known is MayStore without a look at the session's files: codex.ErrExcluded for one
 // that an earlier run found, or of which an event from an excluded folder waits.
-// ErrUntold means that what is kept of it cannot be read.
+// ErrUntold means that what is kept of it cannot be read, or that the folder of such an
+// event cannot be told now.
 func (e *Exclusion) Known(sessionID string) error {
 	if !session.SafeID(sessionID) {
 		return nil
@@ -145,11 +155,12 @@ func (e *Exclusion) Known(sessionID string) error {
 	} else if excluded {
 		return codex.ErrExcluded
 	}
-	if folder := e.waitingFolder(sessionID); folder != "" {
-		_ = e.exclude(sessionID, folder) // else that event goes on waiting
+	folders, err := e.waitingFolders(sessionID)
+	if len(folders) > 0 {
+		_ = e.exclude(sessionID, folders...) // else that event goes on waiting
 		return codex.ErrExcluded
 	}
-	return nil
+	return err
 }
 
 // look looks through what is new in the session's files, and reports how many bytes
@@ -165,21 +176,27 @@ func (e *Exclusion) look(ctx context.Context, id, path string) (read int64, err 
 	if err != nil {
 		return 0, untold(err)
 	}
+	rule := e.rule.Rule()
+	unresolved := rule.Now()
 	e.mu.Lock()
-	last, known := e.looks[id]
+	before, known := e.looks[id]
 	cwd := e.cwds[id]
 	e.mu.Unlock()
 	if !known {
 		// A state that cannot be read has looked at nothing.
 		if st, err := loadState(e.statePath(id)); err == nil && st.Looked != nil && st.Looked.Rules == e.rules {
-			last = st.Looked.Files
+			before = *st.Looked
 		}
+	}
+	var last map[string]tail.FileStamp
+	if rule.Holds(before.Unresolved) {
+		last = before.Files
 	}
 	now := make(map[string]tail.FileStamp, len(files))
 	defer func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.looks[id] = now
+		e.looks[id] = looked{Rules: e.rules, Unresolved: unresolved, Files: now}
 	}()
 	asked := cwd != "" || e.Cwd == nil
 	for i, file := range files {
@@ -211,7 +228,7 @@ func (e *Exclusion) look(ctx context.Context, id, path string) (read int64, err 
 			read += max(stamp.Offset-from, 0)
 		}
 		if excluded {
-			_ = e.exclude(id, "") // the next look finds the line again
+			_ = e.exclude(id) // the next look finds the line again
 			return read, codex.ErrExcluded
 		}
 		if err != nil {
@@ -238,7 +255,8 @@ func (e *Exclusion) statePath(id string) string { return filepath.Join(e.StateDi
 func (e *Exclusion) lookedAt(id string) *looked {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return &looked{Rules: e.rules, Files: maps.Clone(e.looks[id])}
+	l := e.looks[id]
+	return &looked{Rules: e.rules, Unresolved: l.Unresolved, Files: maps.Clone(l.Files)}
 }
 
 // keep writes how far the session was looked through into its state, unless another
@@ -261,7 +279,7 @@ func (e *Exclusion) keep(id string) {
 }
 
 func (e *Exclusion) marker(id string) exclusion.Marker {
-	return exclusion.Marker{Path: exclusion.MarkerPath(e.StateDir, id), Rules: e.rules, Covers: e.rule.FolderExcluded}
+	return exclusion.Marker{Path: exclusion.MarkerPath(e.StateDir, id), Rules: e.rules, Covers: e.rule.Rule()}
 }
 
 // Excluded reports whether the session is known to have been in an excluded folder,
@@ -286,19 +304,15 @@ func (e *Exclusion) isExcluded(id string) (bool, error) {
 	return e.marker(id).Excluded()
 }
 
-// exclude keeps that the session was in an excluded folder, and the folder when an
-// event named it. The error means that it is not kept.
-func (e *Exclusion) exclude(id, folder string) error {
+// exclude keeps that the session was in an excluded folder, and the folders when
+// events named them. The error means that it is not kept.
+func (e *Exclusion) exclude(id string, folders ...string) error {
 	before, _ := e.isExcluded(id)
 	e.mu.Lock()
 	e.found[id] = true
 	e.mu.Unlock()
 	if !before && e.Note != nil {
 		e.Note(fmt.Sprintf("the session %s is not stored further, its hook events included: it was in an excluded folder (noted once)", id))
-	}
-	var folders []string
-	if folder != "" {
-		folders = []string{folder}
 	}
 	err := e.marker(id).Keep(folders, false, exclusion.MarkerWait)
 	if err != nil && !errors.Is(err, ErrUntold) && !before && e.Note != nil {
@@ -307,23 +321,29 @@ func (e *Exclusion) exclude(id, folder string) error {
 	return err
 }
 
-// waitingFolder is the excluded folder that an event of the session names which
-// waits in the write-ahead log, "" when none does.
-func (e *Exclusion) waitingFolder(id string) string {
+// waitingFolders is the excluded folders that events of the session name which wait in
+// the write-ahead log. The error is ErrUntold, for one that cannot be told now. Only
+// this session's are judged, so that the folder of another one holds up nothing.
+func (e *Exclusion) waitingFolders(id string) ([]string, error) {
 	if e.Waiting == nil {
-		return ""
+		return nil, nil
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.waiting == nil || time.Since(e.waitingAt) > waitingFor {
-		e.waiting, e.waitingAt = map[string]string{}, time.Now()
+		e.waiting, e.waitingAt = map[string][]string{}, time.Now()
 		e.Waiting(func(sessionID, cwd string) {
-			if cwd != "" && e.rule.FolderExcluded(cwd) {
-				e.waiting[sessionID] = cwd
+			if cwd != "" && !slices.Contains(e.waiting[sessionID], cwd) {
+				e.waiting[sessionID] = append(e.waiting[sessionID], cwd)
 			}
 		})
 	}
-	return e.waiting[id]
+	named := e.waiting[id]
+	e.mu.Unlock()
+	excluded, err := e.rule.Rule().Among(context.Background(), named...)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrUntold, err)
+	}
+	return excluded, err
 }
 
 // leaving is the store of a run. It takes nothing more of the session once another
@@ -345,7 +365,7 @@ func (s leaving) write(do func() error) error {
 	}
 	err := do()
 	if st := session.ExcluderOf(s.Store); st != nil && st.SessionExcluded(s.account, s.id) {
-		_ = s.e.exclude(s.id, "") // the next look finds the line again
+		_ = s.e.exclude(s.id) // the next look finds the line again
 		return codex.ErrExcluded
 	}
 	return err
