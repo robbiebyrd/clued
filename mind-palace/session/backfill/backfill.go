@@ -27,9 +27,10 @@ type GitInfo func(ctx context.Context, dir string) (origin, branch string)
 
 // Stats counts the sessions found, without those left out, the transcript
 // lines upserted, the sessions left out because the store does not take
-// them, and the lines skipped because they are too large to store.
+// them, the lines skipped because they are too large to store, and the sessions
+// left out because it cannot be told whether they were in an excluded folder.
 type Stats struct {
-	Sessions, Lines, LeftOut, TooLarge int
+	Sessions, Lines, LeftOut, TooLarge, Untold int
 }
 
 // errNotTaken is processSession's for a session the store left out.
@@ -44,17 +45,22 @@ type transcript struct {
 // slog.Default(). An unreadable projectsDir yields empty Stats. A failing
 // file is logged and skipped. A session the store does not take, because it
 // is excluded or stored under another account, is left out whole and counted;
-// one warning names the first of them. Run returns an error only when ctx is
+// one warning names the first of them. One was excluded when its transcript or that
+// of a subagent names an excluded folder of the store's, or when one of known says
+// so; what earlier runs stored of it stays. When that cannot be told, the session is
+// left out of this run, with an error in the log. Run returns an error only when ctx is
 // cancelled. Every write is made under session.WithReplay: backfill replays
 // history, so it publishes no events, however often it runs.
-func Run(ctx context.Context, store session.Store, projectsDir, accountID string, git GitInfo, logger *slog.Logger) (Stats, error) {
+func Run(ctx context.Context, store session.Store, projectsDir, accountID string, git GitInfo, logger *slog.Logger, known ...Known) (Stats, error) {
 	ctx = session.WithReplay(ctx)
 	if logger == nil {
 		logger = slog.Default()
 	}
 	transcripts := findTranscripts(projectsDir)
 
-	var lines, tooLarge atomic.Int64
+	gate := newGate(store, projectsDir, accountID, transcripts, known)
+
+	var lines, tooLarge, untold atomic.Int64
 	leftOut := make([]bool, len(transcripts))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, concurrency)
@@ -66,10 +72,13 @@ func Run(ctx context.Context, store session.Store, projectsDir, accountID string
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			stored, large, err := processSession(ctx, store, t, accountID, git)
+			stored, large, err := processSession(ctx, store, gate, t, accountID, git)
 			if errors.Is(err, errNotTaken) {
 				leftOut[i] = true
 				return
+			}
+			if errors.Is(err, errUntold) {
+				untold.Add(1)
 			}
 			if err != nil {
 				logger.Error("backfill error", "file", t.filePath, "error", err)
@@ -81,7 +90,7 @@ func Run(ctx context.Context, store session.Store, projectsDir, accountID string
 	}
 	wg.Wait()
 
-	stats := Stats{Lines: int(lines.Load()), TooLarge: int(tooLarge.Load())}
+	stats := Stats{Lines: int(lines.Load()), TooLarge: int(tooLarge.Load()), Untold: int(untold.Load())}
 	first := ""
 	for i, out := range leftOut {
 		if !out {
@@ -91,11 +100,11 @@ func Run(ctx context.Context, store session.Store, projectsDir, accountID string
 			first = transcripts[i].sessionID
 		}
 	}
-	stats.Sessions = len(transcripts) - stats.LeftOut
+	stats.Sessions = len(transcripts) - stats.LeftOut - stats.Untold
 	if stats.LeftOut > 0 {
 		logger.Warn("backfill left out sessions that are excluded or stored under another account", "sessions", stats.LeftOut, "first_session_id", first)
 	}
-	logger.Info("backfill complete", "sessions", stats.Sessions, "lines", stats.Lines, "left_out", stats.LeftOut, "too_large", stats.TooLarge)
+	logger.Info("backfill complete", "sessions", stats.Sessions, "lines", stats.Lines, "left_out", stats.LeftOut, "too_large", stats.TooLarge, "untold", stats.Untold)
 	return stats, ctx.Err()
 }
 
@@ -125,14 +134,14 @@ func findTranscripts(projectsDir string) []transcript {
 
 // processSession stores one session and returns how many of its lines are
 // stored and how many are too large for that.
-func processSession(ctx context.Context, store session.Store, t transcript, accountID string, git GitInfo) (stored, tooLarge int, err error) {
+func processSession(ctx context.Context, store session.Store, gate *gate, t transcript, accountID string, git GitInfo) (stored, tooLarge int, err error) {
 	info, err := os.Stat(t.filePath)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, gate.unread(err)
 	}
 	content, err := os.ReadFile(t.filePath)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, gate.unread(err)
 	}
 	var batch []session.TranscriptLine
 	for _, raw := range strings.Split(string(content), "\n") {
@@ -145,6 +154,9 @@ func processSession(ctx context.Context, store session.Store, t transcript, acco
 			Line:      parseLine(raw),
 			AccountID: accountID,
 		})
+	}
+	if err := gate.judge(ctx, t, batch); err != nil {
+		return 0, 0, err
 	}
 	// The session starts at its first line and was last seen at its last
 	// (the file's modification time when no line is dated): a new session's

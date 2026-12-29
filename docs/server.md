@@ -826,7 +826,10 @@ Nothing stays resident. In remote mode:
   (byte offset, line sequence, per-artifact size and mtime), with a
   `<session>.lock` that serializes concurrent hooks of one session; a relay
   that finds the lock held leaves the work to the next hook. The state is also
-  saved while a relay works, so one that is cut off is not repeated.
+  saved while a relay works, so one that is cut off is not repeated. With
+  `excludePaths` it also says how far the transcripts were looked through for an
+  excluded folder, and `<session>-excluded.json` marks a session that was in one:
+  nothing more of it is sent (PROTOCOL.md §4.4).
 - A tool result of 16 MiB or more, or a file-history file of more than 12 MiB,
   is too large for every store. It is left out by its size, without being read,
   and the other files go on (PROTOCOL.md §4.3).

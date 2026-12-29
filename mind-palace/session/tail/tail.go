@@ -5,7 +5,7 @@
 package tail
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,21 +124,38 @@ func ReadLines(path string, offset int64) (lines []Line, end int64, err error) {
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return nil, offset, err
 	}
-	data, err := io.ReadAll(f)
+	end, err = EachLine(f, offset, func(l Line) error {
+		lines = append(lines, l)
+		return nil
+	})
 	if err != nil {
 		return nil, offset, err
 	}
-	complete := bytes.LastIndexByte(data, '\n') + 1
-	pos := 0
-	for pos < complete {
-		nl := bytes.IndexByte(data[pos:complete], '\n')
-		raw := strings.TrimSuffix(string(data[pos:pos+nl]), "\r")
-		pos += nl + 1
-		if strings.TrimSpace(raw) != "" {
-			lines = append(lines, Line{Text: raw, End: offset + int64(pos)})
+	return lines, end, nil
+}
+
+// EachLine visits the lines that ReadLines returns, one at a time. offset is
+// where in the file r starts. It ends with the first error of r or of visit; end
+// is the offset past the last complete line read.
+func EachLine(r io.Reader, offset int64, visit func(Line) error) (end int64, err error) {
+	in := bufio.NewReaderSize(r, 64<<10)
+	for {
+		raw, err := in.ReadString('\n')
+		if err == io.EOF {
+			return offset, nil
+		}
+		if err != nil {
+			return offset, err
+		}
+		offset += int64(len(raw))
+		raw = strings.TrimSuffix(raw[:len(raw)-1], "\r")
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if err := visit(Line{Text: raw, End: offset}); err != nil {
+			return offset, err
 		}
 	}
-	return lines, offset + int64(complete), nil
 }
 
 // DecodeLine parses a transcript line as JSON; a line that is not JSON is

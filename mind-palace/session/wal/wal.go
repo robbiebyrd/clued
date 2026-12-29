@@ -468,6 +468,29 @@ func (r *replay) eventFiles(path string) error {
 	return err
 }
 
+// Waiting calls visit with the session and the folder of each event that waits. It
+// takes no lock, and passes what it cannot read: Flush reports that.
+func Waiting(path string, visit func(sessionID, cwd string)) {
+	if path == "" {
+		return
+	}
+	data, _ := os.ReadFile(resolve(path))
+	files, _ := eventFiles(path)
+	for _, file := range files {
+		event, _ := os.ReadFile(file.path)
+		data = append(append(data, '\n'), event...)
+	}
+	for line := range bytes.Lines(data) {
+		var event struct {
+			SessionID string `json:"session_id"`
+			Cwd       string `json:"cwd"`
+		}
+		if !dropped(line) && json.Unmarshal(line, &event) == nil {
+			visit(event.SessionID, event.Cwd)
+		}
+	}
+}
+
 // eventFile replays one event file. One that holds no whole event is still
 // being written, until it is older than tornAfter. An object that parses is
 // whole: no part of one does. A file that is gone is as good as removed.

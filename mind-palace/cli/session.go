@@ -243,7 +243,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson()), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
-	tools.MayStore = relayMayStore(cfg, filepath.Dir(absPath(a.sess.configPath)), &problems{})
+	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
 	if a.sess.configPath != "" {
 		tools.ConfigPath = absPath(a.sess.configPath)
 	}
@@ -895,8 +895,11 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 this machine's account, and prints the counts: sessions, lines and left_out.
 A session the store does not take, because it is excluded (excludePaths) or,
 on a server, stored under another account, is left out whole and counted in
-left_out. A line too large to store is skipped and counted in too_large,
-which is there only then.
+left_out. It is excluded when its transcript or that of a subagent names an
+excluded folder, or when a hook found that (remote mode); what is stored of it
+stays. When a file cannot be read that says so, the session is not stored in
+this run, and counted in untold. A line too large to store is skipped and
+counted in too_large. Both are there only when they are not zero.
 
 With --codex it loads Codex's rollout files under codexSessionsDir instead,
 and nothing of Claude Code: run both commands for both. It works with
@@ -937,10 +940,20 @@ is refused before anything is sent.`,
 					backfill.CodexStats
 				}{cfg.CodexSessionsDir, stats}, err
 			}
-			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger)
+			var known []backfill.Known
+			if cfg.Remote() {
+				// What the hooks found, a folder that only an event named among it.
+				if e := relayExclusion(cfg, filepath.Dir(absPath(a.sess.configPath)), nil, &problems{}); e != nil {
+					known = append(known, e.Known)
+				}
+			}
+			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
 			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
 			if stats.TooLarge > 0 {
 				counts["too_large"] = stats.TooLarge
+			}
+			if stats.Untold > 0 {
+				counts["untold"] = stats.Untold
 			}
 			return counts, err
 		}),

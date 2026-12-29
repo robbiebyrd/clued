@@ -191,10 +191,11 @@ type Daemon struct {
 	// plainOTLPWarned is when a plain-HTTP OTLP export was last logged
 	// (Unix nanoseconds).
 	plainOTLPWarned atomic.Int64
-	codex           *codexWatch // nil without Config.CodexCapture
-	codexGone       sync.Map    // the sessions that codexLeft logged
-	codexHeld       sync.Map    // the sessions that codexWaits logged
-	codexGate       *codexGate  // nil without Config.ExcludePaths
+	codex           *codexWatch     // nil without Config.CodexCapture
+	codexGone       sync.Map        // the sessions that codexLeft logged
+	codexHeld       sync.Map        // the sessions that codexWaits logged
+	codexGate       *codexGate      // nil without Config.ExcludePaths
+	transcripts     *transcriptGate // nil for a store that excludes no folder
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -254,6 +255,17 @@ func New(opts Options) *Daemon {
 	if d.codexGate = d.newCodexGate(); d.codexGate != nil {
 		d.ingest.MayStore = d.codexGate.mayStore
 	}
+	if d.transcripts = d.newTranscriptGate(); d.transcripts != nil {
+		codexs := d.ingest.MayStore
+		d.ingest.MayStore = func(ctx context.Context, event session.Doc) error {
+			if codexs != nil {
+				if err := codexs(ctx, event); err != nil {
+					return err
+				}
+			}
+			return d.transcripts.mayStore(ctx, event)
+		}
+	}
 	return d
 }
 
@@ -303,8 +315,12 @@ func isOTLPPath(p string) bool { return p == otlp.PathLogs || p == otlp.PathMetr
 // telemetry is the OTLP handler storing under the daemon's account.
 func (d *Daemon) telemetry() http.Handler {
 	accountID := d.opts.AccountID
+	store := d.opts.Store
+	if d.transcripts != nil {
+		store = gatedTelemetry{store, d.transcripts}
+	}
 	return otlp.Handler(otlp.Options{
-		Store:   d.opts.Store,
+		Store:   store,
 		Logger:  d.log,
 		Account: func(*http.Request) (string, bool) { return accountID, true },
 	})
@@ -390,9 +406,11 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// Store calls outlive the request: a client that hangs up must not turn a
 	// committed write into a WAL duplicate. A rejected insert is in the WAL
 	// (and logged) by the time Handle returns, so the hook is answered ok.
-	tr, _ := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
+	tr, err := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
-		if !d.codexEvent(body, tr.SessionID) {
+		if errors.Is(err, errTranscriptUntold) {
+			d.transcripts.tailLater(tr.SessionID, tr.TranscriptPath)
+		} else if !d.codexEvent(body, tr.SessionID) {
 			d.trackSession(tr.SessionID, tr.TranscriptPath)
 		}
 		if tr.Event != nil && tr.Event.Kind == agenthook.KindSessionEnd && d.opts.OTel != nil {
@@ -502,6 +520,9 @@ func (d *Daemon) flushWAL(ctx context.Context) {
 	if err := d.ingest.FlushWAL(ctx); err != nil {
 		d.log.Warn("WAL flush failed", "err", err)
 	}
+	if d.transcripts != nil {
+		d.transcripts.tailTold() // now that the events that waited are stored
+	}
 }
 
 // trackSession starts capturing a session's transcript and artifacts the
@@ -529,7 +550,7 @@ func (d *Daemon) trackSession(sessionID, transcriptPath string) {
 	}
 	// Clean resolves any ".." segments, so a prefix check against the
 	// projects directory is enough to keep the tailed path inside it.
-	path := filepath.Clean(transcriptPath)
+	path := filepath.Clean(transcriptPath) // as transcriptFile has it
 	if !filepath.IsAbs(path) || !strings.HasPrefix(path, projectsPrefix(d.opts.Config.ProjectsDir)) {
 		d.log.Warn("transcript_path is outside the projects directory; not tailed", "session_id", sessionID, "transcript_path", transcriptPath)
 		return

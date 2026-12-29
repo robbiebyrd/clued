@@ -687,7 +687,7 @@ func TestNothingThatCluedWritesOfAnExcludedSessionIsSent(t *testing.T) {
 
 	cfg := app.sessionConfig()
 	st, notes := memsession.New(), &problems{}
-	svc := relayService(cfg, r.configDir, st, notes)
+	svc, _ := relayService(cfg, r.configDir, st, notes)
 	in := limits.Input{SessionID: codexSession, Cwd: "/work", ContextWindow: map[string]any{"used_percentage": 10.0}}
 	if err := relaySample(context.Background(), svc, t.TempDir(), in, time.Now()); err != nil || notes.String() != "" {
 		t.Errorf("sample: %v, notes %q", err, notes)

@@ -506,7 +506,7 @@ func (a *App) postSnapshot(ctx context.Context, root string, result prime.Result
 		return err
 	}
 	svc := &ingest.Service{Store: store, AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath,
-		MayStore: relayMayStore(cfg, filepath.Dir(absPath(a.sess.configPath)), &problems{})}
+		MayStore: a.mayStore(cfg, store)}
 	err = snapshot.Insert(ctx, svc, snapshotEvent(root, result))
 	if errors.Is(err, snapshot.ErrNoSession) || errors.Is(err, codex.ErrExcluded) {
 		return nil // no session to attach the report to, or an excluded one: nothing to store
