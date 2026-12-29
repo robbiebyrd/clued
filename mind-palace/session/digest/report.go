@@ -181,11 +181,11 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		if len(sr.Rows) == 0 {
 			continue
 		}
-		if opts.WithoutPrivate {
-			sr.stripPrivate()
-		}
-		if opts.clean != nil {
+		switch {
+		case opts.clean != nil: // before a span is dropped: no rule knows a secret by what is left of it
 			sr.mask(opts.clean)
+		case opts.WithoutPrivate:
+			sr.stripPrivate()
 		}
 		rep.Sessions = append(rep.Sessions, sr)
 	}

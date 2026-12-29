@@ -36,7 +36,7 @@ type escape struct{ from, to, at, end int }
 // nestedStrings are the strings of s, a JSON object, whose text is not what s
 // holds. ok is false for a text without any and for one that is no JSON object.
 func nestedStrings(s string) (found []nestedString, ok bool) {
-	if !strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{") || strings.IndexByte(s, '\\') < 0 || !json.Valid([]byte(s)) {
+	if strings.IndexByte(s, '\\') < 0 || !isObject(s) {
 		return nil, false
 	}
 	for at := 0; ; {
@@ -50,6 +50,11 @@ func nestedStrings(s string) (found []nestedString, ok bool) {
 			found = append(found, decodeNested(raw, from))
 		}
 	}
+}
+
+// isObject reports whether s is a JSON object.
+func isObject(s string) bool {
+	return strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{") && json.Valid([]byte(s))
 }
 
 // decodeNested decodes raw, what the quotes of a valid JSON string hold, as

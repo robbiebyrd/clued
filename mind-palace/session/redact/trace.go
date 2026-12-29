@@ -35,14 +35,26 @@ func (r *Redactor) Hidden(t Text) []Hidden {
 
 // trace is t as Value masks it, and the edits of t.Public that make it.
 func (r *Redactor) trace(t Text) (masked string, done []edit) {
-	masked, done = replace(t.Public, t.spans), t.spans
-	if t.nested {
-		if edits, _, ok := nestedEdits(r.rules, masked); ok {
-			return compose(masked, done, edits)
+	if hasTag(t.whole) {
+		masked, done, _ = maskTagged(r.rules, t.whole, t.cuts, t.role)
+		return masked, t.inPublic(done)
+	}
+	masked, done, _ = read(r.rules, t.Public, t.spans, t.role)
+	return masked, done
+}
+
+// read is s, a string of role at, with the edits done and then masked by the
+// rules, which read a string that is JSON as nestedEdits says. all are the edits
+// of s that make the result, and fired the names of the rules that matched.
+func read(rules []Rule, s string, done []edit, at role) (masked string, all []edit, fired []string) {
+	now := replace(s, done)
+	if (place{role: at}).holdsJSON() {
+		if edits, names, ok := nestedEdits(rules, now); ok {
+			masked, all = compose(now, done, edits)
+			return masked, all, names
 		}
 	}
-	masked, done, _ = follow(r.rules, masked, done)
-	return masked, done
+	return follow(rules, now, done)
 }
 
 // follow runs the rules on now, which the edits done made of a first text. It

@@ -90,6 +90,12 @@ func inTagStart(c byte) bool {
 	return '0' <= c && c <= '9' || strings.IndexByte(`<\/ux{}cCfF`, c) >= 0
 }
 
+// hasTag reports whether s has a tag.
+func hasTag(s string) bool {
+	_, found := nextTag(s, 0)
+	return found
+}
+
 // hasOpenTag reports whether s has an opening tag.
 func hasOpenTag(s string) bool {
 	for t := range PrivateTags(s) {

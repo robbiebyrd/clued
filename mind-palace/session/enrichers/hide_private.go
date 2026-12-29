@@ -29,17 +29,23 @@ import (
 //
 // The secrets of the line are masked with r, nil for the built-in rules, before
 // the texts are taken from it: a text is the start, a line or the file's name of
-// a longer one, and no rule knows a secret by such a part.
+// a longer one, and no rule knows a secret by such a part. The rules read the line
+// with its spans too (redact.Redactor.Public): what a span leaves of a secret is
+// such a part as well.
 func HidePrivate(activity, whole session.Doc, r *capture.Redactor) {
-	line, found := capture.WithoutPrivate(whole["line"])
 	stored := activity.Map("enrichments")
 	a, d := stored.Map(ActivityKindName), stored.Map(ToolResultDetailName)
 	if d["tool"] == ResultBash {
 		d = nil
 	}
-	if hasText(a, activityTexts) || hasText(d, resultDetailTexts) { // else no part of a secret shows
-		masked, fired := capture.OrBuiltin(r).Value(line)
-		line, found = masked, found || len(fired) > 0
+	var (
+		line  any
+		found bool
+	)
+	if hasText(a, activityTexts) || hasText(d, resultDetailTexts) {
+		line, found = capture.OrBuiltin(r).Public(whole["line"])
+	} else { // no part of a secret shows
+		line, found = capture.WithoutPrivate(whole["line"])
 	}
 	unknown := false
 	if found {

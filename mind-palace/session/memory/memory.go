@@ -124,8 +124,7 @@ func (s *Service) redactor() *redact.Redactor { return redact.OrBuiltin(s.Redact
 
 // clean drops private spans and masks secrets.
 func (s *Service) clean(text string) string {
-	text, _ = s.redactor().String(StripPrivate(text))
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(s.redactor().PublicText(text))
 }
 
 // Note is one memory record as the tools show it.
