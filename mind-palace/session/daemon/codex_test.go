@@ -106,6 +106,17 @@ func (f *codexFixture) write(t *testing.T, name, text string) string {
 	return path
 }
 
+// replace gives the file at path another text in one step. os.WriteFile empties it
+// first, and the daemon can look in between. The daemon opens a path anew for each
+// look, so another file at the path is to it what one rewritten in place is.
+func (f *codexFixture) replace(t *testing.T, path, text string) {
+	t.Helper()
+	next := filepath.Join(f.tmp, "next")
+	if err := errors.Join(os.WriteFile(next, []byte(text), 0o600), os.Rename(next, path)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // recorded puts a recorded rollout into the folder.
 func (f *codexFixture) recorded(t *testing.T, path string) (name, text string) {
 	t.Helper()
@@ -553,11 +564,9 @@ func TestARewrittenCodexFileIsReported(t *testing.T) {
 			f := newCodexFixture(t, nil, nil).start()
 			path := f.write(t, rolloutName("10-00-00", codexThread), text)
 			f.holds(t, codexThread, "", text)
-			if err := os.WriteFile(path, []byte(change), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			f.replace(t, path, change)
 			eventually(t, "the report of "+reason, func() bool { return f.stopped(reason) != nil })
-			time.Sleep(80 * time.Millisecond) // it is tried again, and logged once
+			time.Sleep(2 * codexRecheckIdle * f.d.codex.recheck) // it is tried again, and logged once
 			if n := strings.Count(f.logs.String(), "level=WARN"); n != 1 {
 				t.Errorf("%d warnings:\n%s", n, f.logs)
 			}
