@@ -57,7 +57,7 @@ func runCodex(t testing.TB, st session.Store, root string, change ...func(*codex
 
 // excluding is a capture with excludePaths, as the daemon has them.
 func excluding(patterns ...string) func(*codex.Capture) {
-	return func(c *codex.Capture) { c.Excluded = redact.ExcludedFolder(patterns) }
+	return func(c *codex.Capture) { c.Excluded = redact.FolderRule(patterns) }
 }
 
 func write(t testing.TB, root, rel, text string) string {

@@ -209,3 +209,35 @@ func TestRunJudgesNothingWithoutExcludedFolders(t *testing.T) {
 		t.Errorf("stats = %+v", stats)
 	}
 }
+
+// The same for a folder that only a symlink makes an excluded one, in either
+// direction.
+func TestRunLeavesOutThroughSymlinks(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(base, "real"), filepath.Join(base, "link")
+	if err := errors.Join(os.MkdirAll(filepath.Join(real, "client-a"), 0o700), os.Symlink(real, link)); err != nil {
+		t.Fatal(err)
+	}
+	for pattern, cwd := range map[string]string{link: real, real: link} {
+		for _, inSubagent := range []bool{false, true} {
+			dir, inner := t.TempDir(), memsession.New()
+			st, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{pattern + "/client-*"}}, redact.OnePerson(), redact.LocalFolders())
+			if err != nil {
+				t.Fatal(err)
+			}
+			named := strings.ReplaceAll(outside, "/elsewhere", cwd+"/client-a")
+			if inSubagent {
+				writeSession(t, dir, "-elsewhere", "s1", outside)
+				writeSubagent(t, dir, "-elsewhere", "s1", named)
+			} else {
+				writeSession(t, dir, "-elsewhere", "s1", outside+named)
+			}
+			if stats := run(t, st, dir, "acc", nil); stats != (backfill.Stats{LeftOut: 1}) || isStored(t, inner, "s1") {
+				t.Errorf("%s excluded, the session in %s: %+v", pattern, cwd, stats)
+			}
+		}
+	}
+}

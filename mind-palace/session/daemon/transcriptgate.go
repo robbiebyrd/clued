@@ -26,17 +26,19 @@ var errTranscriptUntold = errors.New("it is not known yet whether the session's 
 // tells the store, which then drops all of the session, as it does when a line
 // that it is given names the folder. The rule for a line is the store's own.
 //
-// A session is looked through once in a run. After that the marks of the store
-// hold for it, since every later line and event goes through the store.
+// A session is looked through once in a run, and again when a pattern is resolved that
+// was not then. After that the marks of the store hold for it, since every later line
+// and event goes through the store.
 type transcriptGate struct {
 	d      *Daemon
 	store  *redact.Store
 	budget time.Duration // how long an event waits for a look
 
 	mu sync.Mutex
-	// told is the sessions that need no look any more. Like the sessions that
+	// told is the sessions that need no look any more, with what codex.FolderRule.Now
+	// was before theirs. Like the sessions that
 	// the ingest service has seen, it is one key each for the daemon's life.
-	told  map[string]struct{}
+	told  map[string]string
 	looks map[string]*transcriptLook // those under way
 	// later is the transcripts that are tailed once their session is told, by
 	// session.
@@ -58,25 +60,33 @@ func (d *Daemon) newTranscriptGate() *transcriptGate {
 	if store == nil {
 		return nil
 	}
-	return &transcriptGate{d: d, store: store, budget: codexGateBudget, told: map[string]struct{}{},
+	return &transcriptGate{d: d, store: store, budget: codexGateBudget, told: map[string]string{},
 		looks: map[string]*transcriptLook{}, later: map[string]laterTail{}, noted: map[string]struct{}{}}
 }
 
 // mayStore is the ingest.Service.MayStore for events that are not Codex's. It has
 // only two answers: nil, also for an excluded session, whose events the store
-// drops, and that it is not known yet.
+// drops, and that it is not known yet. Of an event of Codex it asks only whether its
+// folders can be told, for which the codexGate has no word.
 func (g *transcriptGate) mayStore(ctx context.Context, event session.Doc) error {
 	id, _ := event.String("session_id")
+	if err := g.store.EventTold(ctx, event); err != nil {
+		return g.waits(id, fmt.Errorf("%w: %v", errTranscriptUntold, err))
+	}
 	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex || !session.SafeID(id) {
 		return nil
 	}
-	if excluded, err := g.d.folderEvents.Keep(event); excluded && err != nil {
+	if excluded, err := g.d.folderEvents.Keep(event); err != nil {
 		// Nothing else would tell the next daemon, so the event waits.
-		g.store.ExcludeByEvent(g.d.opts.AccountID, id)
+		if excluded {
+			g.store.ExcludeByEvent(g.d.opts.AccountID, id)
+		}
 		return g.waits(id, fmt.Errorf("%w: it cannot be kept that it was in an excluded folder: %v", errTranscriptUntold, err))
 	}
 	cwd, _ := event.String("cwd")
-	if g.store.FolderExcluded(cwd) || g.store.SessionExcluded(g.d.opts.AccountID, id) {
+	if excluded, err := g.store.JudgeFolder(ctx, cwd); err != nil {
+		return g.waits(id, fmt.Errorf("%w: %v", errTranscriptUntold, err))
+	} else if excluded || g.store.SessionExcluded(g.d.opts.AccountID, id) {
 		return nil // the store drops it, so it need not wait in a file either
 	}
 	named, _ := event.String("transcript_path")
@@ -103,8 +113,10 @@ func (g *transcriptGate) mayStore(ctx context.Context, event session.Doc) error 
 	}
 }
 
-// keep is for an event that waits for codexGate: its folder counts at once.
+// keep is for an event that waits for codexGate: its folder counts at once, and one
+// that cannot be told holds up the session.
 func (g *transcriptGate) keep(event session.Doc) {
+	_ = g.store.EventTold(g.d.ctx, event)
 	// After an error the event itself says it, in the write-ahead log.
 	if excluded, _ := g.d.folderEvents.Keep(event); excluded {
 		id, _ := event.String("session_id")
@@ -124,12 +136,19 @@ func (g *transcriptGate) waits(id string, why error) error {
 	return why
 }
 
+// isTold reports whether the session needs no look, by all patterns that are resolved
+// by now. The caller has the lock.
+func (g *transcriptGate) isTold(id string) bool {
+	judged, told := g.told[id]
+	return told && g.store.Rule().Holds(judged)
+}
+
 // look is the look at the session that is under way, or a new one; nil when there
 // need be none.
 func (g *transcriptGate) look(id, path, cwd string) *transcriptLook {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if _, told := g.told[id]; told {
+	if g.isTold(id) {
 		return nil
 	}
 	if look := g.looks[id]; look != nil {
@@ -138,12 +157,13 @@ func (g *transcriptGate) look(id, path, cwd string) *transcriptLook {
 	look := &transcriptLook{done: make(chan struct{})}
 	g.looks[id] = look
 	g.d.background(func() { // not at all once the daemon stops: the event then waits
+		unresolved := g.store.Rule().Now()
 		look.told, look.err = g.lookThrough(g.d.ctx, id, path, cwd)
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		delete(g.looks, id)
 		if look.told {
-			g.told[id] = struct{}{}
+			g.told[id] = unresolved
 		}
 		close(look.done)
 	})
@@ -224,7 +244,7 @@ func (g *transcriptGate) tailTold() {
 	g.mu.Lock()
 	for id, tail := range g.later {
 		if !g.store.SessionExcluded(g.d.opts.AccountID, id) {
-			if _, told := g.told[id]; !told {
+			if !g.isTold(id) { // the next event looks again
 				continue
 			}
 			if tail.codex {

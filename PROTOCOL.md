@@ -1480,7 +1480,8 @@ came from an excluded folder: `<config dir>/catchup/<session_id>-excluded.json`,
   no line is stored. An event of Claude Code goes by its own marker only, one of Codex by Codex's, and one
   that names no agent by both: it waits while either cannot be read, and its folder counts at once.
 - After a change of `excludePaths` it counts when one of its `folders` is still excluded or `untold` is set, and gets the
-  new `rules`. Else the session is stored again if no line excludes it. The file stays, and counts
+  new `rules`. While the file system of such a folder does not answer ("Symlinks" below) and no other one is excluded, nothing of
+  the session is stored. Else the session is stored again if no line excludes it. The file stays, and counts
   again when its folder is excluded again.
 - One that is damaged, of another version or without `folders` excludes the session under all
   `excludePaths`. For Codex, one without `folders` is of an older clued, and counts under its own `rules` only.
@@ -1495,6 +1496,52 @@ In remote mode each hook is a process of its own, and does the same by what it k
 each event and line as it comes, and after a restart it no longer knows which sessions were in
 such a folder. `session backfill` goes by the same files and by the marker (section 9). The other commands that write from a process of their own, such as
 `session import`, judge what they write themselves.
+
+**Symlinks.** On the user's machine (the daemon, the hooks, and the commands and stdio MCP
+tools that write from a process of their own) a folder is excluded by the name it is given with,
+or by the one its symlinks lead to, and a pattern counts as it is written and with the symlinks in
+its fixed part followed, which is the folders before the first one with `*`, `?`, `[` or `\` (which on Windows is only the separator).
+Such a sign in the name of the folder that a link leads to is a plain character. So
+`~/work/client-*` holds when `~/work` is a link and the agent reports the real path, and the other
+way round; a link that only a glob matches (`~/work/client-a` itself) is not followed from the
+pattern. It is one rule for all agents.
+
+- A server goes by the names only, for its own `excludePaths` and for those of an account: the
+  paths are of another machine, and it asks its file system for none.
+- A folder that is gone counts by the deepest one above it that is still there, and so does one that
+  will not resolve later either: without permission, by a link that leads to itself, by a name that
+  is too long. A link whose target is not there, as on a volume that is not mounted, is followed all
+  the same, by what it says. `..` after a link
+  counts both ways: taken from the name, and as the system resolves it. A `file:` address is
+  followed as the path it stands for. A relative name, and a path of another system (`C:\work`
+  on Linux), match only a pattern written like them.
+- Where a name leads is asked at most once a second. For that second a link that is made or
+  changed is not noticed: what is written then is judged by the old answer, so a session can be
+  stored that the new link excludes, or be excluded by the old one. What was judged is not judged
+  again. A folder that a pattern led to stays excluded until the process ends, also when the link
+  leads elsewhere.
+- A file system that does not answer is waited for half a second; one that answers with an error
+  which can pass (a stale handle, a time-out, a server that is down, and any error that is not one of
+  those above) is asked again after a second. Meanwhile its last answer counts.
+  When it never gave one, it is not told whether the folder is excluded, and nothing of the
+  session is stored or sent until it is, whatever folder its later events and lines name, also by
+  another hook or after a restart, which find the waiting event; only for an OTLP record the rule
+  above stays. An event waits in the write-ahead
+  log, a line of a Claude Code transcript waits in the daemon, and any other write fails and is
+  tried again as after any error of the store. A rollout file of Codex that names such a folder
+  counts as one that cannot be read (section 4.3.1). `session backfill` counts the session in
+  `untold`, and with `--codex` has the file in `stopped` as `unreadable`. No session is excluded
+  for it, nothing is kept that says the folder is outside, and other sessions go on.
+- A pattern on such a file system holds up nothing: until its first answer it counts as it is
+  written only, so a session in a folder that only its links cover is stored or sent meanwhile, when
+  that folder itself can be told. `daemon.log`, or `hook.log` in remote mode, names each such pattern once, by its place
+  and not by its text (`excludePaths[2]`, from 0). What was judged meanwhile is judged again once the pattern
+  resolves: a session of Claude Code at its next hook event, one of Codex then too and before more
+  lines of its files are stored; the files are read from their start. Nothing more of it is stored if it was
+  in such a folder. What was stored until then stays, also lines of a transcript of Claude Code that the daemon stores before
+  that next event, and what `session backfill` or `session import` stored. The states of
+  the hooks keep for that in `unresolved` the places of the patterns that did not resolve when the
+  files were looked through (sections 4.4 and 4.4.2).
 
 An event of Codex names a rollout file instead. With `codexCapture` off the
 rule above holds for it too: the path is outside `projectsDir`, so it is not
@@ -1585,7 +1632,7 @@ a minute, and at one that does not every ten minutes.
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
 | `store-error` | The store has failed for this file for 3 minutes |
-| `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session |
+| `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session, or when the file system of a folder that the session names does not answer (section 4.3, "Symlinks") |
 
 The last two pass by themselves. The daemon logs the first failure and tries
 again after 2 seconds, doubled up to a minute, and it takes the file off the list
@@ -1597,7 +1644,7 @@ the lines after it. Each start of the daemon reads such a file again from that
 line on.
 
 **Excluded folders.** A session that was in a folder under `excludePaths`, by the name
-in the file or by the one its symlinks lead to, stores nothing more. A folder that is
+in the file or by the one its symlinks lead to (section 4.3, "Symlinks"), stores nothing more. A folder that is
 gone counts by the deepest one above it that is still there. It is one session
 with its subagents: a single file with such a folder, of the session's own thread or
 of a subagent, stops all of them. Every folder that a line names counts: that of the
@@ -1741,7 +1788,8 @@ after a minute; a held lock skips the run) and `<session_id>.json`:
 ```
 
 `looked`, only with `excludePaths`, is how far each file of the session was looked through
-("Excluded folders" below). A third file, `<session_id>-excluded.json`,
+("Excluded folders" below). It has `"unresolved": "<places>"` when patterns did not resolve then (section
+4.3, "Symlinks"). A third file, `<session_id>-excluded.json`,
 `{"version": 1, "rules": "<hash of excludePaths>", "folders": ["…"]}` with mode `0600`, says that the
 session was in an excluded folder. `folders` is those that a hook event named, and empty when a
 line did. `<session_id>-excluded.lock` is held while that file is written, so that hooks which run
@@ -1796,8 +1844,8 @@ folder is never sent. The rule for a line, and which files are the session's, ar
    of the event, then reads what is new in the transcript and in those of the subagents, for at
    most a second. This needs no lock.
 2. When the session is excluded, the event is dropped, the file above is written and one line in
-   `hook.log` names the session. When it cannot be told, because a file cannot be read or the time is over, the
-   event waits in the write-ahead log, nothing is caught up, and `hook.log` says so.
+   `hook.log` names the session. When it cannot be told, because a file cannot be read, the file system of a folder does not answer
+   (section 4.3, "Symlinks") or the time is over, the event waits in the write-ahead log, nothing is caught up, and `hook.log` says so.
    (The trace of a `SessionEnd` that waits goes to the collector of `otelEndpoint` as always: it holds only
    what the server has.)
    Each later hook asks again when it replays the log.
@@ -1827,6 +1875,9 @@ folder is never sent. The rule for a line, and which files are the session's, ar
   which another run can hold for as long as it sends, and because an older clued drops the
   field: a folder that only an event named is in no transcript, so no later look would find it.
   When that file is lost, neither does it.
+- `rules` is of the patterns as they are written, in both files. When a symlink changes and `excludePaths` does not,
+  an excluded session stays so, and what was looked through is not looked through again: a line
+  written before counts by where the link led when it was read.
 - Without `excludePaths` no file is read for this, and neither `looked` nor the third file is
   written.
 
@@ -2016,7 +2067,7 @@ another hook can have found the folder meanwhile. A batch that is on its way by 
 most 500 lines, is still stored, and nothing after it. When an excluded
 folder is found, the event is dropped, the state keeps that for the session, and one
 line in `hook.log` names it. When it cannot be told in that time, or a file cannot be
-read or reached (section 4.3.1), the event waits in the write-ahead log, `hook.log`
+read or reached (section 4.3.1), or the file system of a folder does not answer, the event waits in the write-ahead log, `hook.log`
 says so, and each replay asks
 again. What was read until then is kept in the state, so the next look goes on there.
 With `codexCapture` off only the event itself and the state count. The rest of the run
@@ -2147,7 +2198,8 @@ status` keeps under `limits/`, or else the server's newest one.
   be of the session were looked through for an excluded folder (section 4.3.1), at most
   10,000 files. One that has the same size and time is not opened again, unless it is
   `partial`: then only the lines before `offset` were looked at, because it is of
-  another session or the run was cut off:
+  another session or the run was cut off. `"unresolved": "<places>"`, else left out, here and with a
+  file of the state above, names the patterns that did not resolve then (section 4.3, "Symlinks"):
 
   ```json
   {"version": 1, "rules": "<hash of excludePaths>",
@@ -5632,7 +5684,7 @@ the reason, and `untold`, there only when it is not zero, counts it, not `sessio
 `session backfill --codex` stores Codex's rollout files under
 `codexSessionsDir` instead, by the rules of section 4.3.1 and by the marker of Codex (section 4.3) and
 the events that wait, and reads nothing
-under `projectsDir`; a file whose marker cannot be read is in `stopped` as `unreadable`; without the flag nothing under `codexSessionsDir` is opened
+under `projectsDir`; a file whose marker cannot be read, or that names a folder whose file system does not answer, is in `stopped` as `unreadable`; without the flag nothing under `codexSessionsDir` is opened
 or listed. The two are separate commands because every session start runs the
 first one, and only the second depends on what a server can store. It prints
 
@@ -6019,7 +6071,7 @@ the environment:
 | `peerGuard` | `CLUED_PEER_GUARD` | `true` | the `peer-guard` listener of `hook run` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys; of one without its `-----END` line, the first line and the text of the key that follows it, when that has 20 characters or more in a row), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), `url-login` (the login in an address, below), each match replaced by `[REDACTED:<rule>]`, also right after a written escape (below; the escape stays), and `<private>…</private>` spans by `[PRIVATE]`. Spans nest: one runs from its opening tag to the closing tag that pairs with it, spans inside it included, and gives one mark; when no closing tag pairs with it, it runs to the end of the text, also where the text only names the opening tag. A closing tag with no opening tag before it masks nothing and stays, unless it stands in a credential. A tag also counts when signs of it are written as escapes, as in JSON or a program held in the string (the `arguments` of a Codex call, a script): `<` as `\u003c`, `\u{3c}` (with any zeros before it), `\x3c`, `\74` or `\074`, `>` as the same with `3e` and `76`, and the `/` of a closing tag as `\/` or the same with `2f` and `57`; hexadecimal digits in either case, one or more backslashes before each, which are masked with the tag, and each sign in its own way. Nothing is decoded for this, so a span that runs over the end of a string in such a text leaves it invalid. The word `private` counts only as it is, and no percent code or HTML entity counts. An escaped closing tag ends only what an escaped opening tag began: a span that `<private>` opened runs on to the `</private>` that pairs with it among the tags without escapes, or to the end. The rules read a string with a tag in it, a closing tag alone included, in three ways: with the marks in the place of its spans; without its tags but with what they hold, so that a credential with a tag written into it is one again; and as it is, for a rule that matches the signs of a tag. What any of these readings finds is masked at its place in the string, and so is what the spans hold. A match within a span gets the mark of the span, a span within a match that of the rule, and where the two overlap otherwise both marks stand side by side in the order of the text: `https://me:pa<private>ss@host and more</private> tail` becomes `https://[REDACTED:url-login][PRIVATE] tail`. In a line of a patch or a diff (below), what a reading adds to the first is masked line by line, so the line breaks, the signs and the starts of the headers stay. The rules read each string alone, also where a span runs on from an earlier one. A span that its string leaves open runs on through the later strings of the same list, in order, whether or not it is closed there, and each string wholly inside it becomes one `[PRIVATE]`, so the list keeps its length: the strings that are items of the list (the arguments of a command) and the field `text` of the items that are objects (the content blocks of a message or of a tool's result). It also runs on through the `lines` of all hunks of one `structuredPatch`. There the first character of a line (`+`, `-`, a space or `\`) stays, as in `+[PRIVATE]`, and the removed lines and the added ones are read apart, each with the unchanged lines: a line with `-` neither opens nor closes a span for a line with `+`, and an unchanged line is masked when it is private in either. The string `unified_diff`, in which Codex records the change of one file, is read line by line by the same rule, from its first line to its last: its line breaks and its hunk headers (`@@ -a,b +c,d @@`) stay, text after such a header is an unchanged line, and a line that begins with `---` or `+++` is a removed or an added one. No span runs on into it or out of it. It is known by its key alone. The patch that Codex's tool `apply_patch` is called with (`*** Begin Patch`) is read line by line too, in two places, each known by the name of the tool beside it, wherever the object stands and in any order of its fields: `input` beside `name` `"apply_patch"` (the call in a rollout) and `tool_input.command` beside `tool_name` `"apply_patch"` (a hook event). In a `*** Update File:` part its lines are read by the same rule, `@@` stays and text after it is an unchanged line; in an `*** Add File:` part every line is an added one. A blank line and the `***` lines stay, but the name of a file is masked as a text of its own, as it is in `agent_event`. A span ends with the part of its file, so the masked patch has the same files, hunks and line counts. In the script that Codex's tool `exec` is called with, which can call `apply_patch`, a span never ends: everything from the first opening tag to the end of the script becomes one `[PRIVATE]`, whatever closing tags follow, so the rest of the script is not stored; what is before the tag stays. The script is known in the same way: the string `input` beside `name` `"exec"` (the call in a rollout; no hook event holds the script). Any other text that holds a diff or a patch (a patch in a shell command, the output of `git diff`) is read as one text, in which the closing tag of a removed line ends the span for the added lines too. No span runs on from one field of an object to another, to any other field of a block, into or out of a list inside the list, or from one record to the next. An `original` ("Line documents", below) is masked in the same way. Every string of a hook event, transcript and subagent line, text blob, OpenTelemetry attribute and fact read from the lines (the session's title, for one) is masked, and the keys of their objects by the same built-in rules (not by `redactPatterns`, which could match a field's name); a key that is then the same as another one gets ` (2)`, ` (3)`, … in the order of the original keys, so no entry is lost. A written escape is one such as `\n`, `\012`, `\x0A`, `\u003c` or `\U0000000a` in JSON or a program held in a text, or `%0A` in an address (a percent code counts when it holds a digit). `\a` does not count before `sk-`, so a folder or branch written `\ask-…` stays as it is; a Windows folder such as `\nsk-…` does not, when 20 or more letters, digits, `-` or `_` follow `sk-`. A credential right after a terminal colour code, `\cJ`, `\xA` or `\u22` is not recognised. `url-login` masks the user name and password of `scheme://user:password@host`, and what is before the host of an http or https address (`https://token@host`). Scheme, host and path stay: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name alone of another address (`ssh://git@host`) stays too. Each sign of the address can be written as itself, as an escape (`\/`, `\:`, `\u002f`, `\x2f`) or as a percent code of one to three levels (`%2F`, `%252F`, `%25252F`), also `://` in part: `https:\/\/`, `https\://`, `https%3A%2F%2F`, `https%3A//` and `https:%2F%2F` are all read. A login ends where an address in a text does, so write a password with special characters with their percent codes, as git expects them (`%5C` for a backslash). A password is not recognised when it has one of these as it is: a space, a control or invisible character, `"`, `<`, `>`, `/`, `?`, `#`; a backslash that begins no escape; a `%` before the number of a control character (`%0A`); `&quot;`, `&lt;` or `&gt;`; one of `'`, `` ` ``, `[`, `]` or a punctuation mark that is not ASCII (`§`, `–`), unless an ASCII letter or digit or one of `@!$%*^~_-` follows; or, after one to five digits at its start, which can be a port, one of `,` `;` <code>&#124;</code> `(` `)` `[` `]` `{` `}` `'` `` ` `` or a character that is not ASCII (in an address with percent codes also `&` or `+`). A user name, or a token alone, is recognised when it has only letters, digits and `-._~!$&*+=^%{}`, a token alone only those of ASCII. The `git_branch` of a session is stored as it is; only the link made from it obeys the rules (section 4.7.1). A masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`), in texts only, not in the keys of an object; one that does not compile is logged and skipped. They and the built-in rules read a string as it is. A string that is a JSON object under the key `arguments`, `input` or `output`, or as an item or the `text` of an item of a list there (the `arguments` of a Codex call, the `input` of a custom tool, an `output` of older versions), is read in two ways, in each reading of a string with a private tag (above, `redactAtCapture`): as it is, and by the decoded text of each string and key in it that has an escape. What either finds is masked where it stands in the string: a match that begins or ends inside an escape (`\n`, `\u0041`, a surrogate pair) takes all of it, matches that overlap get one mark, that of the longest, and no other byte changes. The object stays valid JSON, unless a match in the string as it is goes over the end of one of the strings in it; such a match that only a private tag brings about is masked string by string, a number in it as a string. The decoded texts are read one by one, so no match in them goes from one into the next. A string that is no valid JSON object, a script for the tool `exec` and JSON that is quoted inside one of the decoded texts are not decoded |
-| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd`, `payload.item.cwd` and `payload.thread_settings.cwd`, the `cwd` of each environment in `payload.state.environments.environments`, and the `workdir` or `working_directory` of a command) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). A folder in the line that is no absolute path is below the `cwd` sent with it, or without one below the session's `cwd`. An address that cannot be decoded, a relative folder with neither, and a command with an `environment_id` that names no absolute path count as a matching directory, because the folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). What was stored before stays. A daemon that was started again knows it from the session's transcript, which it reads before it stores anything of the session, and from the marker that it writes when a hook event named the directory (section 4.3), and a hook in remote mode from the same files and from what earlier hooks found (section 4.4); a server that was started again does not. The daemon stores a session's record a moment after its first event; when a hook event from a matching directory comes in between, the record is still stored if there is none, as the first event made it: its `session_id`, `cwd`, `transcript_path` and time, the account and host, and the git origin and branch of that `cwd`. That is so only when the first event that the daemon saw named a directory that does not match, and not for a Codex session; a server that gets the record after such an event drops it. For a rollout file, the capture of Codex goes by the same folders before it sends a line: it stores nothing more of the session, its hook events included, also in later processes (sections 4.3.1 and 4.4.2). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
+| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. On the user's machine symlinks are followed, in the directory and in the patterns; a server goes by the names only (section 4.3, "Symlinks"). A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd`, `payload.item.cwd` and `payload.thread_settings.cwd`, the `cwd` of each environment in `payload.state.environments.environments`, and the `workdir` or `working_directory` of a command) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). A folder in the line that is no absolute path is below the `cwd` sent with it, or without one below the session's `cwd`. An address that cannot be decoded, a relative folder with neither, and a command with an `environment_id` that names no absolute path count as a matching directory, because the folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). What was stored before stays. A daemon that was started again knows it from the session's transcript, which it reads before it stores anything of the session, and from the marker that it writes when a hook event named the directory (section 4.3), and a hook in remote mode from the same files and from what earlier hooks found (section 4.4); a server that was started again does not. The daemon stores a session's record a moment after its first event; when a hook event from a matching directory comes in between, the record is still stored if there is none, as the first event made it: its `session_id`, `cwd`, `transcript_path` and time, the account and host, and the git origin and branch of that `cwd`. That is so only when the first event that the daemon saw named a directory that does not match, and not for a Codex session; a server that gets the record after such an event drops it. For a rollout file, the capture of Codex goes by the same folders before it sends a line: it stores nothing more of the session, its hook events included, also in later processes (sections 4.3.1 and 4.4.2). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches, both by the name only |
 | `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title`, `title_kind`, `links` and `user_links` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
 | `captureLinks` | `CLUED_CAPTURE_LINKS` | `true` (absent) | `false` stops the detection of the tickets, pull requests and documents that a session names (section 4.7.1); those the user adds are stored all the same. The variable takes a boolean |
 | `ticketProjects` | `CLUED_TICKET_PROJECTS` | `[]` | The ticket projects (`["ACME", "OPS"]`; the variable: `ACME,OPS`) whose bare keys (`ACME-123`) count as tickets. Empty: every key does whose project is not a known other name such as `UTF` or `SHA`. The address of a ticket always counts |

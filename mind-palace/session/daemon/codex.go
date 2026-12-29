@@ -106,7 +106,7 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 	}
 	w.capture = &codex.Capture{
 		Store: d.opts.Store, AccountID: d.opts.AccountID, Host: &d.opts.Host, Root: w.root,
-		Git: d.opts.Git, Stored: w.stored, Excluded: redact.ExcludedFolder(d.opts.Config.ExcludePaths),
+		Git: d.opts.Git, Stored: w.stored, Excluded: redact.FolderRule(d.opts.Config.ExcludePaths),
 		Left: d.codexLeft, Known: d.codexEvents.Known,
 	}
 	return w
@@ -346,6 +346,7 @@ func (w *codexWatch) End(ctx context.Context, rel string) (int, error) {
 // it is a change.
 func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) error {
 	f.size, f.mtime = info.Size(), info.ModTime()
+	w.d.notePatterns()
 	err := w.capture.Pull(ctx, f.Rollout, w)
 	w.sample(ctx, time.Now())
 	if ctx.Err() != nil {
@@ -362,6 +363,7 @@ func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) e
 		f.again = now
 	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded):
 	default:
+		w.d.codexWhole.Delete(f.SessionID) // the events ask all its files again
 		w.fail(f, now, err)
 		return err
 	}

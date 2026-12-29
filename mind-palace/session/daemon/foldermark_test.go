@@ -479,7 +479,7 @@ func TestAMarkerHoldsAfterAChangeOfTheMode(t *testing.T) {
 	hooks := func(f *codexFixture) (*catchup.Exclusion, catchup.Codex) {
 		dir := filepath.Dir(f.marker())
 		return catchup.NewExclusion(rules, f.d.opts.Config.ProjectsDir, dir),
-			catchup.Codex{StateDir: dir, ExcludePaths: rules, Excluded: redact.ExcludedFolder(rules)}
+			catchup.Codex{StateDir: dir, ExcludePaths: rules, Excluded: redact.FolderRule(rules)}
 	}
 	ctx := context.Background()
 	t.Run("to remote", func(t *testing.T) {
@@ -568,7 +568,7 @@ func TestADaemonAndAHookThatWriteAMarkerAtOnce(t *testing.T) {
 				marker = exclusion.CodexMarkerPath(dir, codexThread)
 				event = func(cwd string) session.Doc { return codexEventIn(cwd, "", "") }
 				hook = func(cwd string) error {
-					c := catchup.Codex{StateDir: dir, ExcludePaths: rules, Excluded: redact.ExcludedFolder(rules)}
+					c := catchup.Codex{StateDir: dir, ExcludePaths: rules, Excluded: redact.FolderRule(rules)}
 					_, err := c.MayStore(context.Background(), event(cwd))
 					return err
 				}

@@ -845,7 +845,7 @@ func TestAnEventWaitsNoLongerThanItsTime(t *testing.T) {
 	gate.budget = 50 * time.Millisecond
 	begun, goOn := make(chan bool), make(chan bool)
 	once := sync.OnceFunc(func() { close(begun) })
-	gate.look.Excluded = func(string) bool { once(); <-goOn; return false }
+	gate.look.Excluded.Judge = func(context.Context, string) (bool, error) { once(); <-goOn; return false, nil }
 	event := func(id string) session.Doc {
 		return session.Doc{"session_id": id, "clued_agent": "codex", "cwd": "/work"}
 	}

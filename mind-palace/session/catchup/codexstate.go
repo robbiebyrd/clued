@@ -266,9 +266,9 @@ func (r *codexRun) isExcluded(id string) (bool, error) {
 	if excluded, err := r.marker(id).Excluded(); excluded || err != nil {
 		return excluded, err
 	}
-	folders, untold := r.Waiting.Named(id)
+	folders, untold, err := r.Waiting.Named(id)
 	if len(folders) == 0 && !untold {
-		return false, nil
+		return false, err
 	}
 	_ = r.marker(id).Keep(folders, untold, 0) // else that event goes on waiting
 	return true, nil

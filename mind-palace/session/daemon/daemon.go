@@ -27,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
@@ -38,6 +39,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlp"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
@@ -194,6 +196,9 @@ type Daemon struct {
 	plainOTLPWarned atomic.Int64
 	codex           *codexWatch       // nil without Config.CodexCapture
 	codexGone       sync.Map          // the sessions that codexLeft logged
+	codexWhole      sync.Map          // codexGate.whole
+	folderRule      *codex.FolderRule // of excludePaths, with its places; for notePatterns
+	patternsNoted   sync.Map          // those places that it logged
 	codexHeld       sync.Map          // the sessions that codexWaits logged
 	codexGate       *codexGate        // nil without Config.ExcludePaths
 	folderEvents    *exclusion.Events // of Claude Code; nil without excludePaths
@@ -259,9 +264,11 @@ func New(opts Options) *Daemon {
 	if d.codexGate = d.newCodexGate(); d.codexGate != nil {
 		d.ingest.MayStore = d.codexGate.mayStore
 	}
+	d.folderRule = redact.FolderRule(opts.Config.ExcludePaths)
 	if d.transcripts = d.newTranscriptGate(); d.transcripts != nil {
 		codexs := d.ingest.MayStore
 		d.ingest.MayStore = func(ctx context.Context, event session.Doc) error {
+			d.notePatterns()
 			if codexs != nil {
 				if err := codexs(ctx, event); err != nil {
 					if errors.Is(err, errCodexUntold) {
@@ -274,6 +281,15 @@ func New(opts Options) *Daemon {
 		}
 	}
 	return d
+}
+
+// notePatterns logs once for each pattern of excludePaths that does not resolve.
+func (d *Daemon) notePatterns() {
+	for _, at := range strings.Fields(d.folderRule.Now()) {
+		if _, known := d.patternsNoted.LoadOrStore(at, true); !known {
+			d.log.Warn("a pattern of excludePaths counts by its written name only until its file system says where its symlinks lead", "pattern", "excludePaths["+at+"]")
+		}
+	}
 }
 
 // Handler serves the daemon's TCP address: GET /health and, without

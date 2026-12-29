@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -791,8 +792,96 @@ func TestASubagentIsPlacedByItsFirstLine(t *testing.T) {
 	}
 }
 
+// While a folder cannot be told, nothing of its session is stored and no line that
+// names it counts as looked at, also when the time is over just then.
+func TestAFolderThatCannotBeToldStoresNothing(t *testing.T) {
+	open := messages("before", 0, 3)
+	for name, text := range map[string]string{
+		"the first line": madeUp(thread, "2026-12-23T10:00:00Z", "/far", 1),
+		"a later line":   madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1) + open + turn("/far", "m") + messages("after", 0, 1),
+	} {
+		for _, answer := range []error{nil, codex.ErrExcluded} {
+			for _, late := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %v, late %v", name, answer, late), func(t *testing.T) {
+					root, st := t.TempDir(), linestore.Wrap(memsession.New())
+					rel := write(t, root, nameOf("10-00-00", thread), text)
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					told := false
+					f := follow(st, root)
+					f.Excluded = &codex.FolderRule{Judge: func(_ context.Context, dir string) (bool, error) {
+						if dir != "/far" {
+							return false, nil
+						}
+						if !told {
+							if late {
+								cancel()
+							}
+							return false, codex.ErrFolderUntold
+						}
+						return answer != nil, nil
+					}}
+					err := f.Pull(ctx, codex.NewRollout(rel), f)
+					if err == nil || errors.Is(err, codex.ErrExcluded) || !late && codex.Failure(err) != codex.Unreadable {
+						t.Errorf("err = %v", err)
+					}
+					look := &codex.Capture{Root: codex.Root(root), Excluded: f.Excluded}
+					ev := session.Doc{"session_id": thread, "clued_agent": "codex", "cwd": "/work", "transcript_path": filepath.Join(root, rel)}
+					if _, err := look.MayStoreEvent(ctx, ev, nil); err == nil || errors.Is(err, codex.ErrExcluded) {
+						t.Errorf("event: %v", err)
+					}
+					if n := len(stored(t, st, thread, "")); n != 0 {
+						t.Errorf("%d lines are stored", n)
+					}
+					told = true
+					next := follow(st, root) // another process, with what the first ones kept
+					next.Excluded = f.Excluded
+					for _, looked := range []map[string]codex.Looked{f.Looked, look.Looked} {
+						next.Looked = maps.Clone(looked)
+						if _, err := (&codex.Capture{Root: codex.Root(root), Excluded: f.Excluded, Looked: looked}).MayStoreEvent(context.Background(), ev, nil); !errors.Is(err, answer) {
+							t.Errorf("event after the answer: %v, want %v", err, answer)
+						}
+					}
+					if err := next.pull(rel); !errors.Is(err, answer) {
+						t.Errorf("err = %v, want %v", err, answer)
+					}
+					if answer == nil {
+						same(t, "the thread", st, thread, "", text)
+					} else if n := len(stored(t, st, thread, "")); n != 0 {
+						t.Errorf("%d lines are stored of an excluded session", n)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Of many folders that do not answer, one is waited for, and an excluded one is found
+// behind them.
+func TestManyFoldersThatCannotBeTold(t *testing.T) {
+	waits := 0
+	rule := &codex.FolderRule{Judge: func(ctx context.Context, dir string) (bool, error) {
+		if dir == "/secret" {
+			return true, nil
+		}
+		if ctx.Err() == nil {
+			waits++
+		}
+		return false, codex.ErrFolderUntold
+	}}
+	excluded, err := rule.Among(context.Background(), "/a", "/b", "/secret", "/c")
+	if waits != 1 || !slices.Equal(excluded, []string{"/secret"}) || !errors.Is(err, codex.ErrFolderUntold) {
+		t.Errorf("%d waits, excluded = %q, err = %v", waits, excluded, err)
+	}
+}
+
+// byName is a rule that can always tell.
+func byName(covers func(folder string) bool) *codex.FolderRule {
+	return &codex.FolderRule{Judge: func(_ context.Context, folder string) (bool, error) { return covers(folder), nil }}
+}
+
 func TestAnExcludedFolderStoresNothing(t *testing.T) {
-	excluded := func(dir string) bool { return strings.HasPrefix(dir, "/secret") }
+	excluded := byName(func(dir string) bool { return strings.HasPrefix(dir, "/secret") })
 	normal := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1200)
 	sub := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/work"}}`+"\n", child, thread) + messages("child", 0, 2)
 	t.Run("from the first line", func(t *testing.T) {
@@ -1245,7 +1334,7 @@ func TestASubagentOfAnExcludedSessionIsNotStoredBeforeIt(t *testing.T) {
 		return fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/work"}}`+"\n", id, thread)
 	}
 	f := follow(st, root)
-	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	must(t, f.pull(write(t, root, nameOf("10-00-01", child), sub(child))))
 	appendTo(t, root, rel, turn("/secret", "m"))
 	const other = "01a2b000-0000-7000-8000-000000000003"
@@ -1261,7 +1350,7 @@ func TestASubagentOfAnExcludedSessionIsNotStoredBeforeIt(t *testing.T) {
 // subagent's, whichever is read first and in every process.
 func TestASubagentInAnExcludedFolderEndsTheSession(t *testing.T) {
 	const sibling = "01a2b000-0000-7000-8000-000000000003"
-	excluded := func(dir string) bool { return dir == "/secret" }
+	excluded := byName(func(dir string) bool { return dir == "/secret" })
 	sub := func(id, cwd string) string {
 		return fmt.Sprintf(`{"timestamp":"2026-12-23T10:00:05Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":"2026-12-23T10:00:05Z","cwd":%q}}`+"\n", id, thread, cwd) + messages(id, 0, 2)
 	}
@@ -1316,7 +1405,7 @@ func TestAnExcludedSubagentIsFoundWithoutTheFirstFile(t *testing.T) {
 	must(t, os.Chtimes(old, at, at))
 	later := write(t, root, nameOf("11-00-00", thread+"_01a2b000-0000-7000-8000-000000000009"), madeUp(thread, "2026-12-23T11:00:00Z", "/work", 2))
 	f := follow(st, root)
-	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	if err := f.pull(later); !errors.Is(err, codex.ErrExcluded) {
 		t.Errorf("err = %v, want ErrExcluded", err)
 	}
@@ -1332,7 +1421,7 @@ func TestAnExcludedSubagentThatComesLaterIsFoundFirst(t *testing.T) {
 	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 2)
 	rel := write(t, root, nameOf("10-00-00", thread), text)
 	f := follow(st, root)
-	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	must(t, f.pull(rel))
 	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/secret"}}`+"\n", child, thread))
 	appendTo(t, root, rel, messages("the helper's answer", 0, 1))
@@ -1347,7 +1436,7 @@ func TestALookForAnotherSessionIsNoLook(t *testing.T) {
 	const other = "01a2b000-0000-7000-8000-000000000003"
 	root, st := t.TempDir(), linestore.Wrap(memsession.New())
 	f := follow(st, root)
-	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
 	rel := write(t, root, nameOf("10-00-00", thread), text)
 	sub := write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/work"}}`+"\n", child, thread))
@@ -1368,7 +1457,7 @@ func TestABacklogBeforeAnExcludedFolderIsNotStored(t *testing.T) {
 	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
 	rel := write(t, root, nameOf("10-00-00", thread), text)
 	f := follow(st, root)
-	f.Excluded, f.Chunk = func(dir string) bool { return dir == "/secret" }, 1000
+	f.Excluded, f.Chunk = byName(func(dir string) bool { return dir == "/secret" }), 1000
 	must(t, f.pull(rel))
 	appendTo(t, root, rel, messages("backlog", 0, 50)+turn("/secret", "m"))
 	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
@@ -1384,7 +1473,7 @@ func TestALookThatIsCutOffGoesOn(t *testing.T) {
 	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
 	rel := write(t, root, nameOf("10-00-00", thread), text)
 	f := follow(st, root)
-	f.Excluded = func(string) bool { return false }
+	f.Excluded = byName(func(string) bool { return false })
 	must(t, f.pull(rel))
 	more := messages("later", 0, 1)
 	appendTo(t, root, rel, more)
@@ -1393,12 +1482,12 @@ func TestALookThatIsCutOffGoesOn(t *testing.T) {
 	ctx, cancel := context.WithCancel(bg)
 	defer cancel()
 	var seen []string
-	f.Excluded = func(dir string) bool {
+	f.Excluded = byName(func(dir string) bool {
 		if seen = append(seen, dir); dir == "/a" {
 			cancel()
 		}
 		return false
-	}
+	})
 	if err := f.Pull(ctx, f.files[rel], f); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want Canceled", err)
 	}

@@ -61,9 +61,9 @@ type Codex struct {
 	// Paths are the files that the hook event names. They come first.
 	Paths []string
 	// ExcludePaths is the setting, and Excluded what it says of a folder
-	// (redact.ExcludedFolder).
+	// (redact.FolderRule).
 	ExcludePaths []string
-	Excluded     func(folder string) bool
+	Excluded     *codex.FolderRule
 	// Waiting is the events in the write-ahead log; nil is allowed.
 	Waiting *exclusion.Waiting
 	Git     func(ctx context.Context, dir string) (origin, branch string)
@@ -143,23 +143,31 @@ func (c Codex) Run(ctx context.Context) CodexReport {
 // excluded folder: the state says it, or the event, or what is new in the files of
 // the session that it names, when there is a Root. It asks the server nothing,
 // waits for no other run, and keeps what it found. Any other error means that it
-// could not be told before ctx ended, or that the folder which the event names
-// cannot be kept: the event has to wait then, since no file says it to the next hook.
+// could not be told before ctx ended or while the file system of a folder does not
+// answer, or that the folder which the event names cannot be kept: the event has to
+// wait then, since no file says it to the next hook.
 func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, error) {
 	id, _ := event.String("session_id")
 	if c.Excluded == nil || id == "" {
 		return CodexReport{}, nil
 	}
 	r := c.run()
+	r.notePatterns()
 	agent, _ := event.String("clued_agent")
 	if agent == session.AgentCodex {
 		// Also for a session that is excluded already: other rules can leave only
 		// this folder excluded.
-		if folders, untold := exclusion.CodexFolders(event, r.Excluded); len(folders) > 0 || untold {
+		folders, untold, err := exclusion.CodexFolders(event, r.Excluded)
+		if len(folders) > 0 || untold {
 			if err := r.exclude(id, folders, untold); err != nil {
 				return r.rep, fmt.Errorf("%w: the state cannot be saved: %v", ErrUntold, err)
 			}
-			return r.rep, codex.ErrExcluded
+			if err == nil {
+				return r.rep, codex.ErrExcluded
+			}
+		}
+		if err != nil {
+			return r.rep, err
 		}
 	} else if agent != "" { // one that names none is clued's own, of any session
 		r.Waiting = nil
@@ -200,6 +208,21 @@ func (r *codexRun) goOnFrom(id string, before, after map[string]codex.Looked) {
 		return
 	}
 	r.saveLooked(id, all)
+}
+
+// notePatterns notes once which patterns of excludePaths do not resolve.
+func (r *codexRun) notePatterns() {
+	places := r.Excluded.Now()
+	if places == "" {
+		return
+	}
+	if err := os.MkdirAll(r.StateDir, 0o700); err != nil {
+		r.note("%v", err)
+		return
+	}
+	for _, at := range strings.Fields(places) {
+		r.noteOnce("excludePaths "+r.rules+" "+at, "excludePaths[%s] counts by its written name only: its file system does not say where its symlinks lead (noted once)", at)
+	}
 }
 
 func (r *codexRun) goesOn(ctx context.Context) bool {

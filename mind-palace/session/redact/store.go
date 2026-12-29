@@ -15,7 +15,6 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
-	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 )
 
@@ -45,36 +44,19 @@ func NewPaths(patterns []string) (p Paths, errs []error) {
 	return p, errs
 }
 
-// Real is the patterns, and those that a symlink in their fixed part makes
-// another path of. An agent can name a folder by its real path where the user
-// excluded it by the link's.
-func (p Paths) Real() Paths {
-	out := slices.Clone(p)
-	for _, pat := range p {
-		fixed, rest := pat, ""
-		for strings.ContainsAny(fixed, `*?[\`) && filepath.Dir(fixed) != fixed {
-			rest = filepath.Join(filepath.Base(fixed), rest)
-			fixed = filepath.Dir(fixed)
-		}
-		if real := realFolder(fixed); real != filepath.Clean(fixed) {
-			out = append(out, filepath.Join(real, rest))
-		}
+// splitPattern is the folders of a pattern before the first one with a sign of a
+// glob, and the rest. Windows has "\" between folders, and no sign for it.
+func splitPattern(pat string) (fixed, rest string) {
+	signs := `*?[\`
+	if filepath.Separator == '\\' {
+		signs = `*?[`
 	}
-	return out
-}
-
-// realFolder is dir without symlinks: the deepest folder of it that is still
-// there, and the rest of the name.
-func realFolder(dir string) string {
-	real, err := filepath.EvalSymlinks(dir)
-	if err == nil {
-		return real
+	fixed = pat
+	for strings.ContainsAny(fixed, signs) && filepath.Dir(fixed) != fixed {
+		rest = filepath.Join(filepath.Base(fixed), rest)
+		fixed = filepath.Dir(fixed)
 	}
-	at := strings.LastIndexByte(filepath.ToSlash(dir), '/') // not filepath.Dir, which takes ".." from the name
-	if at < 1 {
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(realFolder(dir[:at]), dir[at+1:])
+	return fixed, rest
 }
 
 // Excludes reports whether path, or a directory above it, matches.
@@ -102,33 +84,6 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 			return "", false
 		}
 		dir = parent
-	}
-}
-
-// ExcludedFolder reports whether excludePaths covers a folder, as it is named
-// or as the folder that its symlinks lead to; nil when there are no patterns.
-// As in the store, a folder can be a file: address, and one that cannot be
-// decoded counts as covered. Bad patterns are reported where the store is
-// opened.
-func ExcludedFolder(patterns []string) func(string) bool {
-	paths, _ := NewPaths(patterns)
-	if len(paths) == 0 {
-		return nil
-	}
-	paths = paths.Real()
-	return func(dir string) bool {
-		dir, ok := value.Folder(dir)
-		if !ok || paths.Excludes(filepath.Clean(dir)) {
-			return true
-		}
-		// A ".." after a symlink leads elsewhere when the system resolves it
-		// than when it is taken from the name.
-		for _, dir := range []string{dir, filepath.Clean(dir)} {
-			if paths.Excludes(realFolder(dir)) {
-				return true
-			}
-		}
-		return false
 	}
 }
 
@@ -160,6 +115,11 @@ type Store struct {
 	// onePerson is OnePerson's: the marks then name no account.
 	onePerson bool
 	links     LinkRule
+	// local is LocalFolders' rule for a folder; nil goes by the name only.
+	local *localPaths
+	// undecided is the folders that hook events of a session named and that cannot be
+	// told yet (EventTold).
+	undecided map[session.SessionRef][]string
 }
 
 // Option changes what FromConfig's store does by default.
@@ -172,6 +132,17 @@ type Option func(*Store)
 // serves many accounts must not use it: one could exclude another's
 // session.
 func OnePerson() Option { return func(s *Store) { s.onePerson = true } }
+
+// LocalFolders says that the folders of the sessions and of excludePaths are on
+// this machine: a folder is then excluded also when only a symlink, in its own name
+// or in that of a pattern, makes it one that a pattern covers. A write that names a
+// folder of which that cannot be told, because its file system does not answer, fails
+// with ErrFolderUntold; one of Claude Code's transcript lines, or of a session's
+// record, waits for the answer until its context ends. A server must not use it: it
+// would ask its own file system for the paths of another machine.
+func LocalFolders() Option {
+	return func(s *Store) { s.local = localRule(s.Exclude) }
+}
 
 // LinkRule masks a value of session.LinksField or session.UserLinksField with r.
 type LinkRule func(r *Redactor, links any) any
@@ -231,7 +202,7 @@ func Wrap(inner session.Store, r *Redactor, exclude Paths, opts ...Option) sessi
 	if r == nil && len(exclude) == 0 {
 		return inner
 	}
-	st := &Store{Store: inner, R: r, Exclude: exclude}
+	st := &Store{Store: inner, R: r, Exclude: exclude} // by the name of a folder only, without LocalFolders
 	for _, opt := range opts {
 		opt(st)
 	}
@@ -279,7 +250,9 @@ func (s *Store) markLocked(accountID, sessionID string) {
 	if s.excluded == nil {
 		s.excluded = map[session.SessionRef]bool{}
 	}
-	s.excluded[s.markKey(accountID, sessionID)] = true
+	key := s.markKey(accountID, sessionID)
+	s.excluded[key] = true
+	delete(s.undecided, key) // not before the mark is there: another write asks for either
 }
 
 // AnnounceSession makes the Store a session.Announcer. The record has to name a
@@ -293,8 +266,10 @@ func (s *Store) markLocked(accountID, sessionID string) {
 // was handled after the announced one. A transcript line can be older than both, and
 // ExcludeSession does not say when the session was in the folder.
 func (s *Store) AnnounceSession(first session.Session) {
-	if len(s.Exclude) == 0 || first.Cwd == "" || first.Agent == session.AgentCodex ||
-		s.excludes(first.AccountID, first.SessionID, first.ProjectPath, first.Cwd) {
+	if len(s.Exclude) == 0 || first.Cwd == "" || first.Agent == session.AgentCodex {
+		return
+	}
+	if excluded, err := s.excludes(context.Background(), false, first.AccountID, first.SessionID, first.ProjectPath, first.Cwd); excluded || err != nil {
 		return
 	}
 	s.mu.Lock()
@@ -348,33 +323,75 @@ func (s *Store) isExcluded(accountID, sessionID string) bool {
 
 // excludes marks and reports a session of the account whose path is
 // excluded, or reports one already marked. A path may be a file: address; one
-// that cannot be decoded counts as excluded, because its folder may be.
-func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
-	if s.covers(paths...) {
+// that cannot be decoded counts as excluded, because its folder may be. The error
+// is covers'; a session that is marked has none.
+func (s *Store) excludes(ctx context.Context, patient bool, accountID, sessionID string, paths ...string) (bool, error) {
+	covered, err := s.coversWith(ctx, patient, accountID, sessionID, paths...)
+	if covered {
 		s.mark(accountID, sessionID)
-		return true
+		return true, nil
 	}
-	return s.isExcluded(accountID, sessionID)
+	return s.told(accountID, sessionID, err)
 }
 
-// covers reports whether one of the paths is excluded.
-func (s *Store) covers(paths ...string) bool {
-	return len(s.Exclude) > 0 && slices.ContainsFunc(paths, func(p string) bool {
-		folder, ok := value.Folder(p)
-		return !ok || s.Exclude.Excludes(folder)
-	})
+// told is whether the session is marked, and err when it is not.
+func (s *Store) told(accountID, sessionID string, err error) (bool, error) {
+	if s.isExcluded(accountID, sessionID) {
+		return true, nil
+	}
+	return false, err
+}
+
+// covers reports whether one of the paths is excluded. The error is
+// ErrFolderUntold, and only LocalFolders has it; a patient caller gets it when ctx
+// ends, any other after realpath.Limit.
+func (s *Store) covers(ctx context.Context, patient bool, paths ...string) (bool, error) {
+	if len(s.Exclude) == 0 {
+		return false, nil
+	}
+	if s.local != nil {
+		return s.local.covers(ctx, patient, paths...)
+	}
+	return s.Exclude.names(paths...), nil
+}
+
+// coversWith is covers, and for the folders of the session's events that could not be
+// told when they came: until they are, nothing of the session is stored. When one is
+// excluded they stay until the caller has marked the session.
+func (s *Store) coversWith(ctx context.Context, patient bool, accountID, sessionID string, paths ...string) (bool, error) {
+	covered, err := s.covers(ctx, patient, paths...)
+	if covered || err != nil || s.local == nil {
+		return covered, err
+	}
+	key := s.markKey(accountID, sessionID)
+	s.mu.Lock()
+	open := s.undecided[key]
+	s.mu.Unlock()
+	if len(open) == 0 {
+		return false, nil
+	}
+	if covered, err = s.covers(ctx, patient, open...); covered || err != nil {
+		return covered, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.undecided[key]) == len(open) { // else another event came meanwhile
+		delete(s.undecided, key)
+	}
+	return false, nil
 }
 
 // excludesEvent is excludes for a hook event from the folder cwd. Its mark leaves
 // the record that was announced before.
-func (s *Store) excludesEvent(accountID, sessionID, cwd string) bool {
-	if !s.covers(cwd) {
-		return s.isExcluded(accountID, sessionID)
+func (s *Store) excludesEvent(ctx context.Context, accountID, sessionID, cwd string) (bool, error) {
+	covered, err := s.coversWith(ctx, false, accountID, sessionID, cwd)
+	if !covered {
+		return s.told(accountID, sessionID, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.markLocked(accountID, sessionID)
-	return true
+	return true, nil
 }
 
 // excludesLine is excludes for a transcript line: by the folder sent with it
@@ -385,50 +402,110 @@ func (s *Store) excludesEvent(accountID, sessionID, cwd string) bool {
 // folder of the line is below when it is no whole path. For a line without one
 // it is the folder of the session's record; when that does not say it either,
 // the line counts as excluded.
-func (s *Store) excludesLine(ctx context.Context, accountID, sessionID, agent, cwd string, seq int, line any) bool {
+func (s *Store) excludesLine(ctx context.Context, patient bool, accountID, sessionID, agent, cwd string, seq int, line any) (bool, error) {
 	if len(s.Exclude) == 0 || s.isExcluded(accountID, sessionID) {
-		return s.isExcluded(accountID, sessionID)
+		return s.isExcluded(accountID, sessionID), nil
 	}
-	if s.namesExcluded(agent, cwd, seq, line, func() string {
+	named, err := s.namesExcluded(ctx, patient, agent, cwd, seq, line, func() string {
 		var base string
 		if d, err := s.Store.GetSession(ctx, accountID, sessionID); err == nil {
 			base, _ = d.String("cwd")
 		}
 		return base
-	}) {
-		s.mark(accountID, sessionID)
-		return true
+	})
+	if !named && err == nil {
+		named, err = s.coversWith(ctx, patient, accountID, sessionID)
 	}
-	return s.isExcluded(accountID, sessionID)
+	if named {
+		s.mark(accountID, sessionID)
+		return true, nil
+	}
+	return s.told(accountID, sessionID, err)
 }
 
 // namesExcluded is the rule of excludesLine. sessionCwd is the folder of the
 // session's record, asked for only when the line cannot be told without it.
-func (s *Store) namesExcluded(agent, cwd string, seq int, line any, sessionCwd func() string) bool {
+func (s *Store) namesExcluded(ctx context.Context, patient bool, agent, cwd string, seq int, line any, sessionCwd func() string) (bool, error) {
 	r := agentline.Decode(agent, seq, line)
 	folders, known := codex.LineFolders(line, r, cwd)
 	if !known && cwd == "" {
 		folders, known = codex.LineFolders(line, r, sessionCwd())
 	}
-	return !known || s.covers(append(folders, cwd)...)
+	if !known {
+		return true, nil
+	}
+	return s.covers(ctx, patient, append(folders, cwd)...)
 }
 
 // LineExcluded reports whether a line of a Claude Code transcript excludes its
 // session when it is stored, for a reader that has to know it before anything of
 // the session is. sessionCwd is the folder that the session's record has by the
-// time the line is stored. It marks nothing (ExcludeSession).
+// time the line is stored. It marks nothing (ExcludeSession). When that cannot be
+// told it is false; JudgeLine says so.
 func (s *Store) LineExcluded(line any, sessionCwd string) bool {
-	return s.namesExcluded("", "", 0, line, func() string { return sessionCwd })
+	excluded, _ := s.JudgeLine(context.Background(), line, sessionCwd)
+	return excluded
+}
+
+// JudgeLine is LineExcluded, or ErrFolderUntold.
+func (s *Store) JudgeLine(ctx context.Context, line any, sessionCwd string) (bool, error) {
+	return s.namesExcluded(ctx, false, "", "", 0, line, func() string { return sessionCwd })
 }
 
 // FolderExcluded reports whether a hook event from the folder excludes its session.
-func (s *Store) FolderExcluded(dir string) bool { return s.covers(dir) }
+// When that cannot be told it is false; JudgeFolder says so.
+func (s *Store) FolderExcluded(dir string) bool {
+	excluded, _ := s.JudgeFolder(context.Background(), dir)
+	return excluded
+}
+
+// JudgeFolder is FolderExcluded, or ErrFolderUntold.
+func (s *Store) JudgeFolder(ctx context.Context, dir string) (bool, error) {
+	return s.covers(ctx, false, dir)
+}
+
+// EventTold is ErrFolderUntold when it cannot be told now whether a folder that the
+// hook event names is excluded: the event has to wait then. So does, from now on, all
+// else that is written of its session, until the folder is told.
+func (s *Store) EventTold(ctx context.Context, event session.Doc) error {
+	cwd, _ := event.String("cwd")
+	folders := []string{cwd}
+	if agent, _ := event.String("clued_agent"); agent == session.AgentCodex {
+		named, _ := codex.EventFolders(event)
+		folders = append(folders, named...)
+	}
+	covered, err := s.covers(ctx, false, folders...)
+	id, _ := event.String("session_id")
+	if covered || err == nil || id == "" {
+		return err
+	}
+	account, _ := event.String("account_id")
+	key := s.markKey(account, id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.undecided == nil {
+		s.undecided = map[session.SessionRef][]string{}
+	}
+	open := slices.Clone(s.undecided[key])
+	for _, folder := range folders {
+		if !slices.Contains(open, folder) {
+			open = append(open, folder)
+		}
+	}
+	s.undecided[key] = open
+	return err
+}
 
 // UpsertSession drops the record of an excluded session, but for the one that
 // AnnounceSession was told of: that is stored when the session has none.
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	announced := s.takeAnnounced(in)
-	if s.excludes(in.AccountID, in.SessionID, in.ProjectPath, in.Cwd) {
+	// The capture of Codex tries again, and has other sessions to go on with.
+	excluded, err := s.excludes(ctx, in.Agent != session.AgentCodex, in.AccountID, in.SessionID, in.ProjectPath, in.Cwd)
+	if err != nil {
+		return err
+	}
+	if excluded {
 		if !announced {
 			return nil
 		}
@@ -524,8 +601,8 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	sid, _ := ev.String("session_id")
 	cwd, _ := ev.String("cwd")
 	account, _ := ev.String("account_id")
-	if s.excludesEvent(account, sid, cwd) {
-		return nil
+	if excluded, err := s.excludesEvent(ctx, account, sid, cwd); excluded || err != nil {
+		return err
 	}
 	if s.MetadataOnly {
 		ev, _ = session.WithoutContent(ev)
@@ -562,7 +639,11 @@ func (r *Redactor) line(line *any, redacted *[]string, original *string, origina
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	for _, l := range lines {
-		s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
+		// The daemon's tailer gives a line once, so that one waits. Codex's lines
+		// come again after an error.
+		if _, err := s.excludesLine(ctx, l.Agent == "", l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line); err != nil {
+			return err
+		}
 	}
 	if s.MetadataOnly {
 		return nil
@@ -584,8 +665,8 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	if s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line) || s.MetadataOnly {
-		return nil
+	if excluded, err := s.excludesLine(ctx, false, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line); excluded || err != nil || s.MetadataOnly {
+		return err
 	}
 	if s.R != nil {
 		s.R.line(&l.Line, &l.Redacted, &l.Original, &l.OriginalBytes)
@@ -597,7 +678,9 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 // lines kept on in one call.
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	for _, l := range lines {
-		s.excludesLine(ctx, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
+		if _, err := s.excludesLine(ctx, false, l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line); err != nil {
+			return err
+		}
 	}
 	if s.MetadataOnly {
 		return nil
@@ -620,8 +703,8 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 
 // UpsertBlob redacts text content; base64 content is stored as given.
 func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
-	if s.isExcluded(b.AccountID, b.SessionID) || s.MetadataOnly {
-		return nil
+	if excluded, err := s.excludes(ctx, true, b.AccountID, b.SessionID); excluded || err != nil || s.MetadataOnly {
+		return err
 	}
 	if s.R != nil && b.Encoding != "base64" {
 		masked, fired := s.R.String(b.Content)

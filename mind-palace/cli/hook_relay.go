@@ -275,8 +275,8 @@ func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, pro
 	return catchup.Codex{
 		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
 		Root:         codex.Root(cfg.CodexSessionsDir),
-		ExcludePaths: cfg.ExcludePaths, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
-		Waiting: exclusion.NewCodexWaiting(func(visit func(line []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }, redact.ExcludedFolder(cfg.ExcludePaths)),
+		ExcludePaths: cfg.ExcludePaths, Excluded: redact.FolderRule(cfg.ExcludePaths),
+		Waiting: exclusion.NewCodexWaiting(func(visit func(line []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }, redact.FolderRule(cfg.ExcludePaths)),
 		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
 			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
 				problems.add("limits sample: " + err.Error())

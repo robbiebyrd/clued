@@ -749,12 +749,17 @@ func TestCodexASessionThatIsHeld(t *testing.T) {
 	f.same(codexThread, "", text)
 }
 
+// byName is a rule that can always tell.
+func byName(covers func(folder string) bool) *codex.FolderRule {
+	return &codex.FolderRule{Judge: func(_ context.Context, folder string) (bool, error) { return covers(folder), nil }}
+}
+
 // An excluded folder ends the session for good, also in another process and
 // for the session's other files, and nothing of the batch with it is sent.
 func TestCodexExcludedFolders(t *testing.T) {
 	f := newCodexFixture(t)
 	f.c.ExcludePaths = []string{"/secret"}
-	f.c.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.c.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	text := rollout(codexThread, codexThread, created, "/w", 1)
 	path := f.write(codexName("10-00-00", codexThread), text)
 	f.clean(path)
@@ -781,7 +786,7 @@ func TestCodexExcludedFolders(t *testing.T) {
 	g := newCodexFixture(t)
 	path = g.write(codexName("10-00-00", codexThread), text)
 	g.clean(path)
-	g.c.ExcludePaths, g.c.Excluded = []string{"/w"}, func(dir string) bool { return dir == "/w" }
+	g.c.ExcludePaths, g.c.Excluded = []string{"/w"}, byName(func(dir string) bool { return dir == "/w" })
 	appendTo(t, path, codexTurn("/elsewhere", "m"))
 	g.clean(path)
 	g.same(codexThread, "", text)
@@ -850,7 +855,7 @@ func TestCodexARestoredFileIsNoNews(t *testing.T) {
 func secretFixture(t *testing.T) (f *codexFixture, path, text string) {
 	f = newCodexFixture(t)
 	f.c.ExcludePaths = []string{"/secret"}
-	f.c.Excluded = func(dir string) bool { return dir == "/secret" }
+	f.c.Excluded = byName(func(dir string) bool { return dir == "/secret" })
 	text = rollout(codexThread, codexThread, created, "/w", 1)
 	path = f.write(codexName("10-00-00", codexThread), text)
 	f.clean(path)
@@ -904,7 +909,7 @@ func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, subagent %v", name, sub), func(t *testing.T) {
 				f := newCodexFixture(t)
 				f.c.ExcludePaths = []string{"/secret"}
-				f.c.Excluded = redact.ExcludedFolder(f.c.ExcludePaths)
+				f.c.Excluded = redact.FolderRule(f.c.ExcludePaths)
 				run := func(paths ...string) {
 					t.Helper()
 					var err error
@@ -1012,7 +1017,7 @@ func TestCodexTheStateOfAnExcludedSessionGoes(t *testing.T) {
 // run follows it.
 func TestCodexALookThatIsCutOffGoesOn(t *testing.T) {
 	f, path, _ := secretFixture(t)
-	f.c.Excluded = func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" }
+	f.c.Excluded = byName(func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" })
 	appendTo(t, path, strings.Repeat(codexTurn("/w", "m"), 60))
 	event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/w", "transcript_path": path}
 	n := 0
@@ -1083,7 +1088,7 @@ func TestCodexNoPlaceWithoutTheFolder(t *testing.T) {
 			t.Run(fmt.Sprintf("excludePaths %v, replaced %v", excludes, replaced), func(t *testing.T) {
 				f := newCodexFixture(t)
 				if excludes {
-					f.c.Excluded = func(string) bool { return false }
+					f.c.Excluded = byName(func(string) bool { return false })
 				}
 				one, two := rollout(codexThread, codexThread, created, "/w", 2), rollout(codexThread, codexThread, "2026-12-23T11:00:00Z", "/w", 1)
 				f.write(codexName("10-00-00", codexThread), one)
@@ -1187,7 +1192,7 @@ func TestCodexAFileThatGoesBeforeItIsReadIsNotDone(t *testing.T) {
 func TestCodexTheFirstLookIsKept(t *testing.T) {
 	f := newCodexFixture(t)
 	f.c.ExcludePaths = []string{"/secret"}
-	f.c.Excluded = func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" }
+	f.c.Excluded = byName(func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" })
 	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 0)+strings.Repeat(codexTurn("/w", "m"), 200))
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -1246,7 +1251,7 @@ func TestCodexABacklogIsLookedThroughBeforeItIsSent(t *testing.T) {
 			f.c.Budget = 300 * time.Millisecond
 			f.st.put = slowPut(2 << 20)
 			var asked []string
-			f.c.Excluded = func(dir string) bool { asked = append(asked, dir); return dir == "/secret" }
+			f.c.Excluded = byName(func(dir string) bool { asked = append(asked, dir); return dir == "/secret" })
 			more := codexLong("backlog", 400, 4096) + codexTurn("/a", "m")
 			if secret {
 				more += codexTurn("/secret", "m")
@@ -2019,7 +2024,7 @@ func TestCodexALongTryThatFails(t *testing.T) {
 func TestCodexAFileThatIsTooLongToFindItsPlace(t *testing.T) {
 	f := newCodexFixture(t)
 	f.c.ExcludePaths = []string{"/secret"}
-	f.c.Excluded = func(dir string) bool { time.Sleep(10 * time.Millisecond); return dir == "/secret" }
+	f.c.Excluded = byName(func(dir string) bool { time.Sleep(10 * time.Millisecond); return dir == "/secret" })
 	text := rollout(codexThread, codexThread, created, "/w", 1) + strings.Repeat(codexTurn("/w", "m"), 100) + codexLong("long", 1, codexMinChunk)
 	path := f.write(codexName("10-00-00", codexThread), text)
 	hook := func() CodexReport {

@@ -1,7 +1,7 @@
 // Package exclusion looks through the transcripts of a Claude Code session for a
 // folder of excludePaths, for a process that has not seen the session before: the
 // daemon after a start, and each hook in remote mode. The rule for a line is that
-// of the store that drops it (redact.Store.LineExcluded).
+// of the store that drops it (redact.Store.JudgeLine).
 package exclusion
 
 import (
@@ -39,8 +39,8 @@ type part struct {
 // File looks through the complete lines of a file from the offset from on, or from
 // the start when the file is shorter than that. sessionCwd is LineExcluded's. to
 // is where the next look can go on: nothing before it excludes the session, also
-// when ctx ended or the file could not be read further. A file that is not there
-// has no lines.
+// when ctx ended, the file could not be read further, or a line could not be judged
+// (redact.ErrFolderUntold). A file that is not there has no lines.
 func File(ctx context.Context, rule *redact.Store, path string, from int64, sessionCwd string) (to int64, excluded bool, err error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -64,7 +64,7 @@ func File(ctx context.Context, rule *redact.Store, path string, from int64, sess
 	// Decoding is nearly all of the time, so some lines are decoded at once.
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	var found atomic.Bool
+	var found, untold atomic.Bool
 	var running sync.WaitGroup
 	queue := make(chan *part)
 	for range min(workers, runtime.GOMAXPROCS(0)) {
@@ -76,7 +76,16 @@ func File(ctx context.Context, rule *redact.Store, path string, from int64, sess
 						p.done = false
 						break
 					}
-					if rule.LineExcluded(tail.DecodeLine(text), sessionCwd) {
+					excluded, err := rule.JudgeLine(ctx, tail.DecodeLine(text), sessionCwd)
+					if err != nil {
+						p.done = false
+						if ctx.Err() == nil { // else another worker stopped this one
+							untold.Store(true)
+						}
+						stop()
+						break
+					}
+					if excluded {
 						found.Store(true)
 						stop()
 					}
@@ -126,6 +135,9 @@ func File(ctx context.Context, rule *redact.Store, path string, from int64, sess
 	}
 	if found.Load() {
 		return to, true, nil
+	}
+	if untold.Load() {
+		return to, false, redact.ErrFolderUntold
 	}
 	return to, false, err
 }
