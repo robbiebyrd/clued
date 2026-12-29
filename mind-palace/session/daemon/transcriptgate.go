@@ -7,27 +7,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
-	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 // errTranscriptUntold means that it is not known yet whether the transcript of an
 // event's session names an excluded folder.
 var errTranscriptUntold = errors.New("it is not known yet whether the session's transcript names an excluded folder")
-
-const (
-	// lookWorkers is how many lines of a transcript are decoded at once at most.
-	lookWorkers = 4
-	// lookPart is about how many bytes of lines a worker is given at a time.
-	lookPart = 128 << 10
-)
 
 // transcriptGate looks through the transcript of a session that is not Codex's,
 // and those of its subagents, before the daemon stores the first thing of it: the
@@ -148,7 +139,10 @@ func (g *transcriptGate) look(id, path, cwd string) *transcriptLook {
 // lookThrough reads the session's files until a line excludes the session, and
 // then tells the store.
 func (g *transcriptGate) lookThrough(ctx context.Context, id, path, cwd string) (told bool, err error) {
-	files, err := g.d.transcriptsOf(id, path)
+	files, err := exclusion.Transcripts(g.d.opts.Config.ProjectsDir, id, path)
+	if err == nil {
+		err = readable(files)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -166,7 +160,7 @@ func (g *transcriptGate) lookThrough(ctx context.Context, id, path, cwd string) 
 		cwd, _ = doc.String("cwd")
 	}
 	for _, file := range files {
-		excluded, err := g.namesExcluded(ctx, file, cwd)
+		_, excluded, err := exclusion.File(ctx, g.store, file, 0, cwd)
 		if err != nil {
 			return false, err
 		}
@@ -179,69 +173,6 @@ func (g *transcriptGate) lookThrough(ctx context.Context, id, path, cwd string) 
 		}
 	}
 	return true, nil
-}
-
-// namesExcluded reports whether a line of the file excludes its session.
-func (g *transcriptGate) namesExcluded(ctx context.Context, path, cwd string) (bool, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	// Decoding is nearly all of the time, so some lines are decoded at once.
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	parts := make(chan []string)
-	var found atomic.Bool
-	var workers sync.WaitGroup
-	for range min(lookWorkers, runtime.GOMAXPROCS(0)) {
-		workers.Go(func() {
-			for part := range parts {
-				for _, text := range part {
-					if ctx.Err() != nil {
-						break
-					}
-					if g.store.LineExcluded(tail.DecodeLine(text), cwd) {
-						found.Store(true)
-						stop()
-					}
-				}
-			}
-		})
-	}
-	var part []string
-	size := 0
-	send := func() error {
-		select {
-		case parts <- part:
-			part, size = nil, 0
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	_, err = tail.EachLine(f, 0, func(l tail.Line) error {
-		part, size = append(part, l.Text), size+len(l.Text)
-		if size < lookPart {
-			return nil
-		}
-		return send()
-	})
-	if err == nil {
-		err = send()
-	}
-	close(parts)
-	workers.Wait()
-	if found.Load() {
-		return true, nil
-	}
-	if err == nil {
-		err = ctx.Err() // a worker can have passed lines then
-	}
-	return false, err
 }
 
 // tailLater keeps the transcript of an event that waits: no line may be stored
@@ -281,97 +212,21 @@ func (d *Daemon) transcriptFile(named string) string {
 	return path
 }
 
-// transcriptsOf is the files that hold lines of the session: its transcript,
-// which is path, and those of its subagents beside it. When path is not there, or
-// is "", the transcript is the one with the session's name in any folder of the
-// projects directory. An error means that a file cannot be read, or that there can
-// be one that is not seen.
-func (d *Daemon) transcriptsOf(id, path string) ([]string, error) {
-	if !filepath.IsLocal(id) || filepath.Base(id) != id {
-		return nil, nil
-	}
-	var mains []string
-	there := false
-	if path != "" {
-		_, err := os.Stat(path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		mains, there = append(mains, path), err == nil
-	}
-	if !there {
-		found, err := transcriptsNamed(d.opts.Config.ProjectsDir, id)
-		if err != nil {
-			return nil, err
-		}
-		for _, main := range found {
-			if main != path {
-				mains = append(mains, main)
-			}
-		}
-	}
-	var files []string
-	for _, main := range mains {
-		subagents, err := tail.SubagentTranscripts(filepath.Join(filepath.Dir(main), id))
-		if err != nil {
-			return nil, err
-		}
-		files = append(append(files, main), subagents...)
-	}
-	// Before any is read, so that one that cannot be costs no look at the others
-	// each time an event asks.
-	there = false
+// readable is the error of the first file that cannot be opened. A look asks before
+// it reads any, so that such a file costs no look at the others each time an event
+// asks.
+func readable(files []string) error {
 	for _, file := range files {
-		info, err := os.Stat(file)
+		f, err := os.Open(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err == nil && !info.Mode().IsRegular() {
-			err = fmt.Errorf("%s is no regular file", file)
-		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		f, err := os.Open(file)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		if err == nil {
-			f.Close()
-			there = true
-		}
+		f.Close()
 	}
-	if !there {
-		return nil, nil
-	}
-	return files, nil
-}
-
-// transcriptsNamed is the transcripts with the session's name in the folders of
-// the projects directory. A folder that may not be opened is passed over: nothing
-// says that the session has a file there, and one such folder would hold back the
-// events of every session that has just begun. Any other error can hide the file
-// and is returned.
-func transcriptsNamed(projects, id string) ([]string, error) {
-	folders, err := os.ReadDir(projects)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	var found []string
-	passed := func(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) }
-	for _, entry := range folders {
-		folder := filepath.Join(projects, entry.Name())
-		info, err := os.Stat(folder) // an entry can be a link
-		if err == nil && info.IsDir() {
-			if _, err = os.Stat(filepath.Join(folder, id+".jsonl")); err == nil {
-				found = append(found, filepath.Join(folder, id+".jsonl"))
-			}
-		}
-		if err != nil && !passed(err) {
-			return nil, err
-		}
-	}
-	return found, nil
+	return nil
 }
 
 // gatedTelemetry is the store of the OTLP receiver. A record of telemetry can be

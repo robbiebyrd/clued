@@ -22,6 +22,9 @@ type state struct {
 	// Refused lists artifacts the store rejected as too large; they keep
 	// their stamp in Artifacts so they are retried only when the file changes.
 	Refused map[string]bool `json:"refused,omitempty"`
+	// Looked is Exclusion's, nil when nothing was looked through. An older clued
+	// passes it over, and leaves it out of what it writes.
+	Looked *looked `json:"looked,omitempty"`
 }
 
 func loadState(path string) (state, error) {

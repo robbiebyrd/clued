@@ -27,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
@@ -85,7 +86,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 
 	problems := &problems{}
-	svc := relayService(cfg, configDir, store, problems)
+	svc, excluded := relayService(cfg, configDir, store, problems)
 	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
@@ -94,15 +95,16 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	a.relayAgentNote(ctx, cfg, configDir, ev, problems)
 	if cfg.CodexCapture && cfg.CodexSessionsDir != "" && ev.Agent == session.AgentCodex {
 		relayCodex(ctx, cfg, configDir, svc, event, problems)
-	} else if tr.SessionID != "" && tr.TranscriptPath != "" {
+	} else if tr.SessionID != "" && tr.TranscriptPath != "" && !errors.Is(err, catchup.ErrUntold) {
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
+			Exclusion: excluded,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.
 		problems.tooLarge(rep.TooLarge)
-		if err != nil && !expectedCatchupRefusal(ev, err) {
+		if err != nil && !expectedCatchupRefusal(ev, err) && !errors.Is(err, codex.ErrExcluded) {
 			problems.add("catch-up: " + err.Error())
 		}
 	}
@@ -112,7 +114,9 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	// The session's trace goes out once its end and last lines are on the
 	// server, or wait, unless something above found that it was in an excluded
 	// folder.
-	left := func() bool { return svc.MayStore != nil && errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) }
+	left := func() bool {
+		return svc.MayStore != nil && (errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) || excluded.Excluded(sid))
+	}
 	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
@@ -130,8 +134,10 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 }
 
 // relayService stores events on the clued server, or else in the write-ahead
-// log.
-func relayService(cfg session.Config, configDir string, store session.Store, problems *problems) *ingest.Service {
+// log. excluded is what its MayStore asks of sessions that are not Codex's, nil
+// without excludePaths.
+func relayService(cfg session.Config, configDir string, store session.Store, problems *problems) (svc *ingest.Service, excluded *catchup.Exclusion) {
+	excluded = relayExclusion(cfg, configDir, store, problems)
 	return &ingest.Service{
 		Store:     store,
 		AccountID: session.AccountIDFor(cfg),
@@ -145,8 +151,8 @@ func relayService(cfg session.Config, configDir string, store session.Store, pro
 		Remote:  true,
 		Links:   links.ScannerFor(cfg),
 
-		MayStore: relayMayStore(cfg, configDir, problems),
-	}
+		MayStore: relayMayStore(cfg, configDir, excluded, problems),
+	}, excluded
 }
 
 // codexBudget is the part of relayBudget that the catch-up of Codex may take,
@@ -158,13 +164,37 @@ const codexBudget = 3 * time.Second * timescale.Factor
 // an event's session was in an excluded folder.
 var codexLookBudget = time.Second * timescale.Factor
 
+// relayExclusion is what the hooks know of the sessions of Claude Code that were in
+// an excluded folder, nil without excludePaths. store has the sessions' records; it
+// can be nil for events that name their folder.
+func relayExclusion(cfg session.Config, configDir string, store session.Store, problems *problems) *catchup.Exclusion {
+	e := catchup.NewExclusion(cfg.ExcludePaths, cfg.ProjectsDir, filepath.Join(configDir, catchupDirName))
+	if e == nil {
+		return nil
+	}
+	e.Note = func(text string) { problems.add("catch-up: " + text) }
+	e.Waiting = func(visit func(sessionID, cwd string)) { wal.Waiting(cfg.WalPath, visit) }
+	if store != nil {
+		e.Cwd = func(ctx context.Context, sessionID string) (string, error) {
+			doc, err := store.GetSession(ctx, session.AccountIDFor(cfg), sessionID)
+			if err != nil && !errors.Is(err, session.ErrNotFound) {
+				return "", err
+			}
+			cwd, _ := doc.String("cwd")
+			return cwd, nil
+		}
+	}
+	return e
+}
+
 // relayMayStore is the ingest.Service.MayStore of a relay with excludePaths: no
-// hook event of a Codex session goes out once the session was in such a folder
-// (catchup.Codex.MayStore). One of which that cannot be told in time waits in the
-// write-ahead log. With codexCapture off no rollout file is read for it.
-func relayMayStore(cfg session.Config, configDir string, problems *problems) func(context.Context, session.Doc) error {
+// hook event of a session goes out once the session was in such a folder
+// (catchup.Codex.MayStore, and catchup.Exclusion.MayStore for the others). One of
+// which that cannot be told in time waits in the write-ahead log. With codexCapture
+// off no rollout file is read for it.
+func relayMayStore(cfg session.Config, configDir string, excluded *catchup.Exclusion, problems *problems) func(context.Context, session.Doc) error {
 	c := relayCatchup(cfg, configDir, &ingest.Service{}, problems)
-	if c.Excluded == nil {
+	if c.Excluded == nil || excluded == nil {
 		return nil
 	}
 	if !cfg.CodexCapture {
@@ -175,8 +205,17 @@ func relayMayStore(cfg session.Config, configDir string, problems *problems) fun
 		defer cancel()
 		rep, err := c.MayStore(ctx, event)
 		problems.codex(rep)
-		return err
+		if err != nil {
+			return err
+		}
+		return excluded.MayStore(ctx, event)
 	}
+}
+
+// mayStore is relayMayStore for a command that has no hook.log.
+func (a *App) mayStore(cfg session.Config, store session.Store) func(context.Context, session.Doc) error {
+	configDir, problems := filepath.Dir(absPath(a.sess.configPath)), &problems{}
+	return relayMayStore(cfg, configDir, relayExclusion(cfg, configDir, store, problems), problems)
 }
 
 // sampleReserve is the time that a limits sample needs at least.
@@ -215,7 +254,8 @@ func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir 
 		problems.add("open remote store: " + err.Error())
 		return
 	}
-	c := relayCatchup(cfg, configDir, relayService(cfg, configDir, store, problems), problems)
+	svc, _ := relayService(cfg, configDir, store, problems)
+	c := relayCatchup(cfg, configDir, svc, problems)
 	c.Budget = codexLongBudget
 	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))
 }

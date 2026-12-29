@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
@@ -146,8 +147,9 @@ func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Do
 		Logger:    slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelError})),
 		WALPath:   cfg.WalPath,
 		Remote:    true,
+		MayStore:  a.mayStore(cfg, store),
 	}
-	if _, err := svc.Handle(ctx, doc); err != nil && !errors.Is(err, ingest.ErrBuffered) {
+	if _, err := svc.Handle(ctx, doc); err != nil && !errors.Is(err, ingest.ErrBuffered) && !errors.Is(err, codex.ErrExcluded) {
 		return err
 	}
 	return nil

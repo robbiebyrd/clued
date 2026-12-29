@@ -105,7 +105,7 @@ type codexRun struct {
 }
 
 func (c Codex) run() *codexRun {
-	return &codexRun{Codex: c, rules: shortHash(strings.Join(c.ExcludePaths, "\n")), deadline: time.Now().Add(c.Budget), now: time.Now}
+	return &codexRun{Codex: c, rules: rulesHash(c.ExcludePaths), deadline: time.Now().Add(c.Budget), now: time.Now}
 }
 
 // Run sends what is new of the files the event names, and then of those that

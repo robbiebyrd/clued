@@ -109,9 +109,11 @@ such a folder in the session's transcript and those of its subagents. When that
 takes more than a second, or one of them cannot be read, the events wait in the
 write-ahead log, a private file, until it is known. A record of Claude Code's
 telemetry has no log to wait in: when it is not known within a second, it is
-stored. In remote mode there is no
-daemon, and what a Claude Code session does after it left the folder is sent to
-the server. `session forget` takes back what was stored, and `retentionDays`
+stored. In remote mode the
+hooks do the same: each looks through what is new in the transcripts before it
+sends anything, and keeps on disk what it found. When you change `excludePaths`,
+a session that was in a folder which is still covered stays out; one whose folder
+is no longer covered is stored again, with the lines written meanwhile. `session forget` takes back what was stored, and `retentionDays`
 bounds how long MongoDB keeps the rest. With `captureContent` set to `false` only metadata is
 written: sessions, which events and tools ran, file paths, timestamps,
 models and usage, but no transcript, prompt, tool input or output, title or
@@ -358,7 +360,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object: [What a pattern sees](#what-a-pattern-sees) |
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)). `/clued-setup` asks when Codex is installed |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
-| `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored, and one that enters a match later is stored only up to there (in remote mode a Claude Code session is stored again once it leaves it); restart the daemon after you change it |
+| `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored, and one that enters a match later is stored only up to there; restart the daemon after you change it |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles or links. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
 | `captureLinks` | `true` | `CLUED_CAPTURE_LINKS` | `false` stops the detection of [linked artifacts](#linked-artifacts); you can still add them |
 | `ticketProjects` | `[]` | `CLUED_TICKET_PROJECTS` | The projects whose bare keys count as tickets (`["ACME", "OPS"]`); empty: any key that is not a known other name such as `UTF-8` |

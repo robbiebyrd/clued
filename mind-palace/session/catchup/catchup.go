@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
@@ -36,6 +37,8 @@ type Paths struct {
 	ProjectsDir    string
 	FileHistoryDir string
 	Host           *session.HostInfo
+	// Exclusion, when set, is asked before anything is sent.
+	Exclusion *Exclusion
 }
 
 // Report says what one run did.
@@ -69,6 +72,9 @@ var ErrBadSessionID = errors.New("session id is not a single path element")
 // recorded in the state and retried only when their file changes. Nor are
 // lines the store names as too large (session.LinesTooLarge): they are
 // counted and passed, and not sent again.
+//
+// With p.Exclusion a session that was in an excluded folder sends nothing more:
+// the error is codex.ErrExcluded, or ErrUntold while that cannot be told.
 func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Report, error) {
 	var rep Report
 	sid := p.SessionID
@@ -115,6 +121,17 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 	}
 
 	s := &saver{lock: lock, path: statePath, st: &st, last: time.Now()}
+	if e := p.Exclusion; e != nil {
+		// Again after the event's look, which was without the lock: the file goes on.
+		_, err := e.look(ctx, sid, transcript)
+		if !errors.Is(err, codex.ErrExcluded) {
+			st.Looked = e.lookedAt(sid)
+		}
+		if err != nil {
+			return rep, errors.Join(err, s.save())
+		}
+		store = leaving{store, e, p.AccountID, sid}
+	}
 	from := st.Offset
 	if err := pushTranscript(ctx, store, p, transcript, s, &rep); err != nil {
 		return rep, errors.Join(err, s.save())
