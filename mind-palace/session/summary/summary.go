@@ -278,8 +278,7 @@ func (s *Service) Eligible(ctx context.Context, sessionID string) error {
 
 // clean drops private spans and masks secrets.
 func (s *Service) clean(text string) string {
-	text, _ = redact.OrBuiltin(s.Redact).String(redact.StripPrivate(text))
-	return text
+	return redact.OrBuiltin(s.Redact).PublicText(text)
 }
 
 // Prompt renders the prompt of a session's note, clipped to the prompt

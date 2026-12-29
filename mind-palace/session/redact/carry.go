@@ -125,16 +125,35 @@ func (p place) maskPrivate(s string) string {
 	if p.public(s) {
 		return s
 	}
-	return strings.Join(p.keep(s), privateMark)
+	return replace(s, p.cuts(s, privateMark))
+}
+
+// cuts are the private spans of s, a string at p, as edits that put mark in
+// their place, and note what s leaves open.
+func (p place) cuts(s, mark string) (cuts []edit) {
+	if p.public(s) {
+		return nil
+	}
+	at := 0
+	for i, part := range p.keep(s) {
+		if i%2 == 1 {
+			cuts = append(cuts, edit{at, at + len(part), mark})
+		}
+		at += len(part)
+	}
+	return cuts
 }
 
 // public reports a string at p that no private span touches, as almost all.
 func (p place) public(s string) bool {
-	return (p.open == nil || *p.open == spans{}) && !hasOpenTag(s)
+	return !p.inside() && !hasOpenTag(s)
 }
 
-// keep is what is around the private spans of s, a string at p (keepPublic),
-// and notes what s leaves open.
+// inside reports a place that a span of an earlier string runs on into.
+func (p place) inside() bool { return p.open != nil && *p.open != spans{} }
+
+// keep is s, a string at p, in parts: what is around its private spans and, each
+// between two of these, the spans (keepPublic). It notes what s leaves open.
 func (p place) keep(s string) (kept []string) {
 	switch {
 	case p.role == diff:
@@ -159,10 +178,8 @@ func (p place) keep(s string) (kept []string) {
 // around them, as the file was and as it is: were they read as one text, the
 // closing tag of a removed line would end the span of the line added for it.
 func (o *spans) keepLine(s string) (kept []string) {
-	mark := ""
-	if s != "" && strings.IndexByte(` +-\`, s[0]) >= 0 && !beginsWithTag(s) {
-		mark, s = s[:1], s[1:]
-	}
+	mark := lineSign(s)
+	s = s[len(mark):]
 	switch mark {
 	case "-":
 		kept, o.before = keepPublic(s, o.before)
@@ -173,6 +190,14 @@ func (o *spans) keepLine(s string) (kept []string) {
 	}
 	kept[0] = mark + kept[0]
 	return kept
+}
+
+// lineSign is the sign that a line of a patch begins with, "" for none.
+func lineSign(s string) string {
+	if s != "" && strings.IndexByte(` +-\`, s[0]) >= 0 && !beginsWithTag(s) {
+		return s[:1]
+	}
+	return ""
 }
 
 // beginsWithTag reports a line without a sign whose first backslash is that of an
@@ -201,12 +226,13 @@ func keepLines(s string, keep func(line string) []string) (kept []string) {
 	var part strings.Builder // what follows the last private span
 	for line := range strings.Lines(s) {
 		line, ended := strings.CutSuffix(line, "\n")
-		for i, public := range keep(line) {
-			if i > 0 {
-				kept = append(kept, part.String())
+		for i, text := range keep(line) {
+			if i%2 == 1 { // a span
+				kept = append(kept, part.String(), text)
 				part.Reset()
+				continue
 			}
-			part.WriteString(public)
+			part.WriteString(text)
 		}
 		if ended {
 			part.WriteByte('\n')
@@ -304,9 +330,11 @@ func (p *patchReader) keep(line string) (kept []string) {
 	return p.open.keepBoth(line[:len(line)-len(text)], text)
 }
 
+// The lines around the parts of a patch.
+const patchBegin, patchEnd = "*** Begin Patch", "*** End Patch"
+
 // header is what a line that is none of a file begins with, "" for any other.
 func (p *patchReader) header(line string) string {
-	const begin, end = "*** Begin Patch", "*** End Patch"
 	text, from := line, 0
 	if !p.inHunk {
 		text = strings.TrimSpace(line)
@@ -316,12 +344,12 @@ func (p *patchReader) header(line string) string {
 	case !strings.HasPrefix(text, "*** "):
 		return ""
 	case !p.begun:
-		if trimmed != begin {
+		if trimmed != patchBegin {
 			return ""
 		}
 		p.begun = true
 		return line
-	case trimmed == end:
+	case trimmed == patchEnd:
 		p.begun, p.update, p.inHunk = false, false, false
 		return line
 	}
@@ -336,13 +364,13 @@ func (p *patchReader) header(line string) string {
 	return ""
 }
 
-// keepScript is keep for a script: what stands before its first private span,
-// which has no end. A patch in the script can hold the closing tag in a removed
-// line, and which of its strings is a patch only running it would tell.
+// keepScript is keep for a script: its first private span has no end. A
+// patch in the script can hold the closing tag in a removed line, and which of its
+// strings is a patch only running it would tell.
 func keepScript(s string) []string {
 	for t := range PrivateTags(s) {
 		if !t.Close {
-			return []string{s[:t.From], ""}
+			return []string{s[:t.From], s[t.From:], ""}
 		}
 	}
 	return []string{s}
@@ -362,16 +390,12 @@ func (p Place) Field(x map[string]any, key string) Place { return Place{p.at.fie
 
 // Text is the string s at p.
 func (p Place) Text(s string) Text {
-	if p.at.public(s) {
-		return Text{Public: s, nested: p.at.holdsJSON()}
+	t := Text{Public: s, whole: s, cuts: p.at.cuts(s, privateMark), role: p.at.role}
+	if len(t.cuts) == 0 {
+		return t
 	}
-	kept := p.at.keep(s)
-	t := Text{Public: strings.Join(kept, ""), nested: p.at.holdsJSON()}
-	at := 0
-	for _, part := range kept[:len(kept)-1] {
-		at += len(part)
-		t.spans = append(t.spans, edit{at, at, privateMark})
-	}
+	t.spans = t.inPublic(t.cuts)
+	t.Public = withoutCuts(s, t.cuts)
 	return t
 }
 
@@ -379,5 +403,38 @@ func (p Place) Text(s string) Text {
 type Text struct {
 	Public string
 	spans  []edit // the marks of the spans in it
-	nested bool   // it can be a JSON object (nestedEdits)
+	whole  string // the string itself
+	cuts   []edit // its spans, with their marks
+	role   role
+}
+
+// withoutCuts is s without its spans.
+func withoutCuts(s string, cuts []edit) string {
+	var b strings.Builder
+	at := 0
+	for _, cut := range cuts {
+		b.WriteString(s[at:cut.from])
+		at = cut.to
+	}
+	b.WriteString(s[at:])
+	return b.String()
+}
+
+// inPublic are edits of t.whole, which hide its spans whole or not at all, as
+// edits of t.Public.
+func (t Text) inPublic(edits []edit) []edit {
+	out := make([]edit, 0, len(edits))
+	i, gone := 0, 0 // the spans before a place, and their bytes
+	public := func(at int) int {
+		for i < len(t.cuts) && t.cuts[i].to <= at {
+			gone += t.cuts[i].to - t.cuts[i].from
+			i++
+		}
+		return at - gone
+	}
+	for _, e := range edits {
+		from := public(e.from)
+		out = append(out, edit{from, public(e.to), e.mark})
+	}
+	return out
 }

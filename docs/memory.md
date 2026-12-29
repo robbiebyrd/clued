@@ -88,7 +88,8 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   [capture](session-capture.md#private-spans) reads it, before any text is
   taken from the record: the removed and the added lines of an edit are read
   apart, and in a script for Codex's tool `exec` a span never ends, so nothing
-  after its first `<private>` gets into memory. A patch or a diff in any other
+  after its first `<private>` gets into memory. What a span leaves of a credential
+  that a tag was written into is masked too, as in capture. A patch or a diff in any other
   text (inside a shell command, or in a note that you write) is read as one
   plain text: a closing tag on a removed line also ends the span for the lines
   added after it.

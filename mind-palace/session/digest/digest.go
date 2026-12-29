@@ -172,8 +172,7 @@ func (s *Service) now() time.Time {
 
 // clean drops private spans and masks secrets.
 func (s *Service) clean(text string) string {
-	text, _ = redact.OrBuiltin(s.Redact).String(redact.StripPrivate(text))
-	return text
+	return redact.OrBuiltin(s.Redact).PublicText(text)
 }
 
 // Cached returns the stored digest of the period, or nil.

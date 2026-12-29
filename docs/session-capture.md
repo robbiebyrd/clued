@@ -398,7 +398,7 @@ over the quote that ends one of its strings (`password.*`).
 |---|---|
 | A text with a quote or a line break in a script for Codex's tool `exec` | A script is JavaScript, which clued does not decode |
 | The same in JSON inside a shell command, or inside a string of the arguments | clued decodes only the arguments |
-| The same in arguments that are not valid JSON, also when a private span that is not closed takes their end | They are read as one text |
+| The same in arguments that are not valid JSON (a private span that is not closed takes their end, but they are also read [with what it holds](#private-spans)) | They are read as one text |
 | A match from one string of the arguments into the next | Each is a text of its own |
 | `^` or `$` at the start or end of a string of the arguments that has no escape in it | Such a string is read only as part of the arguments |
 
@@ -411,7 +411,7 @@ is stored as `[PRIVATE]`.
 |---|---|
 | A span inside another | From the first opening tag to the closing tag that pairs with it, under one mark |
 | An opening tag that no closing tag pairs with | Everything from it to the end of the text |
-| A closing tag with no opening tag before it | Nothing: the tag and what is before it are stored |
+| A closing tag with no opening tag before it | Nothing, unless it stands in a credential: the tag and what is before it are stored |
 | `<private>`, closed only by a tag with escapes (below) | Everything from it to the end of the text |
 
 A tag also counts when its signs are written as escapes, as in JSON or a
@@ -431,6 +431,20 @@ tag, and neither are `&lt;private&gt;` and `%3Cprivate%3E`.
 An opening tag also counts where a text only names it, with escapes too: the
 rest of such a prompt, command output or file is masked. Close the span, or
 write the tag in another way there, such as `< private >`.
+
+A tag inside a credential does not uncover the rest of it. The rules, built in
+and your `redactPatterns`, read a text with a tag in three ways: with `[PRIVATE]`
+in the place of its spans, without the tags but with what they hold, and as it is.
+What one of these finds is masked, and so is what a span holds:
+
+| Text | Is stored as |
+|---|---|
+| `https://me:pa<private>ss@host and more</private> tail` | `https://[REDACTED:url-login][PRIVATE] tail`: a match and a span that overlap in part give both marks |
+| `https://me:pa<private>ss</private>word@host/` | `https://[REDACTED:url-login]@host/`: a span within a match gets the mark of the rule |
+| `https://<private>me:pass</private>@host/` | `https://[PRIVATE]@host/`: a match within a span gets the mark of the span |
+
+In a patch or a diff such a match is masked line by line, so its lines stay.
+
 [Code sync](code-sync.md) masks a file by the same rules.
 
 A text is one string of what the agent records, such as a prompt, a command

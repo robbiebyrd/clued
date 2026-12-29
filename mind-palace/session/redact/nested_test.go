@@ -38,7 +38,7 @@ func TestRulesReadTheTextsOfNestedJSON(t *testing.T) {
 		"a script":                           {`"hidden"`, `text("\"hidden\"")`, `text("\"hidden\"")`},
 		"after a private span":               {`"hidden"`, `{"a":"\u003cprivate\u003ex\u003c/private\u003e \"hidden\""}`, `{"a":"[PRIVATE] [M]"}`},
 		"around a private span":              {`"\[PRIVATE\]"`, `{"a":"x \"<private>x</private>\" y"}`, `{"a":"x [M] y"}`},
-		"a private span that breaks the end": {`"hidden"`, `{"a":"\"hidden\" <private>x"}`, `{"a":"\"hidden\" [PRIVATE]`},
+		"a private span that breaks the end": {`"hidden"`, `{"a":"\"hidden\" <private>x"}`, `{"a":"[M] [PRIVATE]`},
 	} {
 		var patterns []string
 		if c.pattern != "" {

@@ -222,13 +222,19 @@ func (r *Redactor) String(s string) (string, []string) {
 	return apply(r.rules, s, place{})
 }
 
-// apply masks s, a string at p: its private spans, then what the rules find in
-// the rest.
+// apply masks s, a string at p: its private spans, and what the rules find. In a
+// text with a tag they also look for it in what the spans hide (maskTagged).
 func apply(rules []Rule, s string, p place) (string, []string) {
+	if hasTag(s) {
+		masked, _, fired := maskTagged(rules, s, p.cuts(s, privateMark), p.role)
+		return masked, fired
+	}
 	var fired []string
-	if masked := p.maskPrivate(s); masked != s {
-		s = masked
-		fired = append(fired, PrivateRule)
+	if p.inside() {
+		if masked := p.maskPrivate(s); masked != s {
+			s = masked
+			fired = append(fired, PrivateRule)
+		}
 	}
 	if p.holdsJSON() {
 		if edits, names, ok := nestedEdits(rules, s); ok {
@@ -289,6 +295,46 @@ func WithoutPrivate(v any) (public any, found bool) {
 		text: func(s string, at place) string { return Place{at}.Text(s).Public },
 		keys: func(x map[string]any) map[string]string { return rename(x, StripPrivate) },
 	}.value(v, place{}), true
+}
+
+// Public is v, a record as Value takes it, as memory reads it: without its private
+// spans, as WithoutPrivate has it, and masked. A rule also finds what it would in
+// the record with its spans, so nothing is left of a credential that somebody
+// wrote a tag into. changed is false for a record that is returned as it is.
+func (r *Redactor) Public(v any) (public any, changed bool) {
+	if anyText(v, hasTag) {
+		v = walk{
+			text: func(s string, at place) string {
+				text := publicOf(r.rules, s, at)
+				changed = changed || text != s
+				return text
+			},
+			keys: func(x map[string]any) map[string]string {
+				names := rename(x, func(k string) string { return publicOf(Builtin, k, place{}) })
+				changed = changed || len(names) > 0
+				return names
+			},
+		}.value(v, place{})
+	}
+	masked, fired := r.Value(v)
+	return masked, changed || len(fired) > 0
+}
+
+// PublicText is Public for a text.
+func (r *Redactor) PublicText(text string) string {
+	text, _ = r.String(publicOf(r.rules, text, place{}))
+	return text
+}
+
+// publicOf is s, a string at p, without its private spans. When it has a tag, what
+// the rules find in it is masked.
+func publicOf(rules []Rule, s string, p place) string {
+	cuts := p.cuts(s, "")
+	if !hasTag(s) {
+		return replace(s, cuts)
+	}
+	masked, _, _ := maskTagged(rules, s, cuts, p.role)
+	return masked
 }
 
 // SpellsPrivate reports whether a string or a key in v has an opening tag,
@@ -413,22 +459,22 @@ func Merge(a, b []string) []string {
 // privateMark stands in the place of a private span.
 const privateMark = "[PRIVATE]"
 
-// keepPublic is what is around the private spans of s, which begins at depth d:
-// the text before the first, those between them and the one after the last, also
-// when they are empty. end is the depth at the end of s.
+// keepPublic is s, which begins at depth d, in parts: the text before the first
+// private span, the span, the text after it and so on to the text after the last,
+// also when they are empty. end is the depth at the end of s.
 func keepPublic(s string, d depth) (kept []string, end depth) {
 	spans, end := privateSpans(s, d)
 	at := 0
 	for _, span := range spans {
-		kept = append(kept, s[at:span.from])
+		kept = append(kept, s[at:span.from], s[span.from:span.to])
 		at = span.to
 	}
 	return append(kept, s[at:]), end
 }
 
 // StripPrivate removes every private span from text, tags included, where
-// String puts a mark. Memory runs it before anything reaches an engine or the
-// store.
+// String puts a mark. It runs no rule, and what it leaves of a credential that a
+// tag was written into no rule knows any more: PublicText masks that too.
 func StripPrivate(text string) string {
 	return Place{}.Text(text).Public
 }

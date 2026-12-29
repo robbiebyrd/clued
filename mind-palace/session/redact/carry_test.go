@@ -312,7 +312,7 @@ func TestAMaskedCodexPatchParsesAsTheOriginal(t *testing.T) {
 		ops, err := codex.ParsePatch(patch)
 		var b strings.Builder
 		for _, op := range ops {
-			path := func(p string) string { return strings.Join(place{}.keep(p), privateMark) }
+			path := func(p string) string { return place{}.maskPrivate(p) }
 			fmt.Fprintf(&b, "%s %q %q %d", op.Op, path(op.From), path(op.Path), strings.Count(op.New, "\n"))
 			for _, h := range op.Hunks {
 				fmt.Fprintf(&b, " %d-%d+%d %d", len(h.Before), len(h.Removed), len(h.Added), len(h.After))
