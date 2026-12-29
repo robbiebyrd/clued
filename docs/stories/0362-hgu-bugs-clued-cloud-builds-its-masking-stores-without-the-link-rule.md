@@ -3,11 +3,13 @@ id: 0362-hgu
 title: Clued Cloud builds its masking stores without the link rule
 purpose: On Clued Cloud a link that a client sends is stored without what a masking rule hides, as on a self-hosted server.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-28T17:33:42.140Z"
-updated: "2026-12-28T17:33:42.140Z"
+updated: "2026-12-28T18:31:25.655Z"
+started: "2026-12-28T18:01:37.266Z"
+completed: "2026-12-28T18:31:25.655Z"
 tags:
   - cloud
   - privacy
@@ -24,11 +26,11 @@ links:
       - mind-palace/session/links/mask.go
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # Clued Cloud builds its masking stores without the link rule
@@ -55,8 +57,8 @@ Through clued-cloud's own release; Argo CD deploys it.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: clued-cloud's tests pass, with the new one for a link that a client sent
-- [ ] [MANUAL] The release of clued-cloud that holds the change is deployed
+- [x] VERIFY: clued-cloud's tests pass, with the new one for a link that a client sent
+- [x] [MANUAL] The release of clued-cloud that holds the change is deployed
 
 ## Files
 
@@ -64,3 +66,9 @@ Through clued-cloud's own release; Argo CD deploys it.
 - `mind-palace/session/links/mask.go`
 
 ## Work Log
+
+### 2026-12-28T18:01:38.871Z - Decided by Robbie on 2026-12-28 in the question dialog: an agent opens a pull request in clued-cloud and Robbie merges it, since a release of clued-cloud deploys. An Opus agent builds it on branch fix/0362-link-rule in a worktree of clued-cloud.
+
+### 2026-12-28T18:16:16.660Z - Built by an Opus agent and reviewed by the lead; commit bb3979b6 in clued-cloud on branch fix/0362-link-rule, pull request 61 of clued-cloud. It is left for Robbie to merge, as decided: a merge to main releases and deploys. Both calls of redact.Wrap in cloud/policystore.go get redact.Links(links.MaskStored); the clued module goes from 61b9286a to de11a7fc, and nothing else had to be adapted. TestSessionLinksFollowTheWorkspacesMasking (through the transport, in memory and on MongoDB) and TestPolicySessionsMasksLinksWithoutSettings failed on the raised module before the change. Checks: gofmt, go vet, go build and go-licenses clean; go test -race ./... passed, 20 packages, in memory and against a local test database; govulncheck was not run locally. The pull request lists what a release changes beyond the link rule, above all that private spans hide more, also in code synced from GitHub. Three gaps of the cloud's readers were found and filed as their own story. Step 3 and the manual criterion wait for the merge.
+
+### 2026-12-28T18:31:23.474Z - Robbie allowed the merge on 2026-12-28 (any pull request that passes its checks). Pull request 61 of clued-cloud was merged as 148e0355 after lint, test, image and image-from-source passed; main's run released clued-cloud v0.2.41. Before the merge the lead checked that the module raise changes nothing in the module's store, server or MongoDB packages and no index or view, so no rehearsal on the backup was needed. The manual criterion was observed by the lead: about a minute after the release the cluster ran the image v0.2.41 with one pod ready and no restart.
