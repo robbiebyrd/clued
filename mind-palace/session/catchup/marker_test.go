@@ -2,6 +2,7 @@ package catchup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,20 +14,22 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 // markers is a hook of either agent as a process of its own has it: the marker of the
 // session under the rules, and what judges an event from a folder.
-func markers(t *testing.T) map[string]func(rules ...string) (marker, func(cwd string) error) {
+func markers(t *testing.T) map[string]func(rules ...string) (exclusion.Marker, func(cwd string) error) {
 	f := newFixture(t)
 	write(t, f.transcript, inFolder("/work", 1))
 	g, _, _ := secretFixture(t)
-	return map[string]func(rules ...string) (marker, func(cwd string) error){
-		"Claude Code": func(rules ...string) (marker, func(string) error) {
+	return map[string]func(rules ...string) (exclusion.Marker, func(cwd string) error){
+		"Claude Code": func(rules ...string) (exclusion.Marker, func(string) error) {
 			e := f.hook(rules...)
 			return e.marker(f.sid), func(cwd string) error { return e.MayStore(context.Background(), f.event(cwd)) }
 		},
-		"Codex": func(rules ...string) (marker, func(string) error) {
+		"Codex": func(rules ...string) (exclusion.Marker, func(string) error) {
 			c := g.c
 			c.ExcludePaths = rules
 			c.Excluded = func(dir string) bool {
@@ -38,6 +41,18 @@ func markers(t *testing.T) map[string]func(rules ...string) (marker, func(cwd st
 			}
 		},
 	}
+}
+
+type markerContent struct {
+	Rules   string
+	Folders []string
+}
+
+// content is what the marker's file says.
+func content(m exclusion.Marker) (*markerContent, error) {
+	raw, err := os.ReadFile(m.Path)
+	st := &markerContent{}
+	return st, errors.Join(err, json.Unmarshal(raw, st))
 }
 
 // Hooks that run at once each add their folder, also while others write the marker
@@ -78,7 +93,7 @@ func TestAMarkerKeepsTheFoldersOfHooksThatRunAtOnce(t *testing.T) {
 			close(start)
 			all.Wait()
 			m, _ := hook("/secret", "/other")
-			st, _, err := m.load()
+			st, err := content(m)
 			if err != nil || st == nil {
 				t.Fatalf("marker = %+v, %v", st, err)
 			}
@@ -96,11 +111,11 @@ func TestAMarkerWhoseLockIsHeld(t *testing.T) {
 	for name, hook := range markers(t) {
 		t.Run(name, func(t *testing.T) {
 			m, judge := hook("/secret")
-			lock := strings.TrimSuffix(m.path, ".json") + ".lock"
+			lock := strings.TrimSuffix(m.Path, ".json") + ".lock"
 			if err := judge("/secret/a"); !errors.Is(err, codex.ErrExcluded) {
 				t.Fatal(err)
 			}
-			release, held, err := waitLock(t.Context(), lock, time.Now().Add(time.Second), nil)
+			release, held, err := statefile.WaitLock(t.Context(), lock, time.Now().Add(time.Second), nil)
 			if held || err != nil {
 				t.Fatalf("held %v, %v", held, err)
 			}
@@ -108,7 +123,7 @@ func TestAMarkerWhoseLockIsHeld(t *testing.T) {
 			if err := judge("/secret/b"); !errors.Is(err, ErrUntold) {
 				t.Errorf("a new folder: %v", err)
 			}
-			if took := time.Since(before); took < markerWait || took > 20*markerWait {
+			if took := time.Since(before); took < exclusion.MarkerWait || took > 20*exclusion.MarkerWait {
 				t.Errorf("waited %v", took)
 			}
 			if err := judge("/secret/a"); !errors.Is(err, codex.ErrExcluded) {
@@ -118,20 +133,20 @@ func TestAMarkerWhoseLockIsHeld(t *testing.T) {
 			if err := other("/work"); !errors.Is(err, codex.ErrExcluded) {
 				t.Errorf("other rules: %v", err)
 			}
-			if st, _, _ := m.load(); st.Rules != m.rules || len(st.Folders) != 1 {
+			if st, _ := content(m); st.Rules != m.Rules || len(st.Folders) != 1 {
 				t.Errorf("marker = %+v, want it as it was", st)
 			}
 			release()
 
 			write(t, lock, "1 1") // as a process that is gone has it
-			old := time.Now().Add(-2 * staleAfter)
+			old := time.Now().Add(-2 * statefile.StaleAfter)
 			if err := os.Chtimes(lock, old, old); err != nil {
 				t.Fatal(err)
 			}
 			if err := judge("/secret/b"); !errors.Is(err, codex.ErrExcluded) {
 				t.Errorf("after a killed process: %v", err)
 			}
-			if st, _, _ := m.load(); !slices.Equal(st.Folders, []string{"/secret/a", "/secret/b"}) {
+			if st, _ := content(m); !slices.Equal(st.Folders, []string{"/secret/a", "/secret/b"}) {
 				t.Errorf("marker = %+v", st)
 			}
 		})

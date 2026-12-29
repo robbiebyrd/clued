@@ -328,6 +328,14 @@ func (s *Store) takeAnnounced(in session.Session) bool {
 // reads a session's files can know more of it than its writes say.
 func (s *Store) ExcludeSession(accountID, sessionID string) { s.mark(accountID, sessionID) }
 
+// ExcludeByEvent is ExcludeSession for a hook event from an excluded folder that is
+// not stored yet: as when it is, the record that was announced before stays.
+func (s *Store) ExcludeByEvent(accountID, sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markLocked(accountID, sessionID)
+}
+
 func (s *Store) SessionExcluded(accountID, sessionID string) bool {
 	return s.isExcluded(accountID, sessionID)
 }

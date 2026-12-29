@@ -8,6 +8,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
@@ -35,6 +36,10 @@ type codexGate struct {
 	waits func(sessionID string, why error)
 	// left reports whether a session of Codex is known as excluded.
 	left func(sessionID string) bool
+	// events is what is kept on disk of the sessions that an event excluded, and
+	// leave marks such a session.
+	events *exclusion.Events
+	leave  func(sessionID string)
 }
 
 // newCodexGate is nil without excludePaths. With codexCapture off no file is read,
@@ -45,6 +50,7 @@ func (d *Daemon) newCodexGate() *codexGate {
 		return nil
 	}
 	g := &codexGate{lock: make(chan struct{}, 1), budget: codexGateBudget, whole: map[string]bool{}, waits: d.codexWaits, left: d.hasLeft,
+		events: d.codexEvents, leave: d.leaveCodex,
 		look: &codex.Capture{Store: d.opts.Store, AccountID: d.opts.AccountID, Excluded: excluded, Left: d.codexLeft}}
 	if d.codex != nil {
 		g.look.Root = d.codex.root
@@ -54,13 +60,38 @@ func (d *Daemon) newCodexGate() *codexGate {
 
 // mayStore is the ingest.Service.MayStore. A session of Codex that is known as
 // excluded is so for the events that name no agent too, which are clued's own. The
-// sessions of other agents are the store's to judge, event by event.
+// sessions of other agents are transcriptGate's and the store's to judge: a marker of
+// Codex says nothing of them. An event that names no agent can be of either, so both
+// gates have to let it pass.
 func (g *codexGate) mayStore(ctx context.Context, event session.Doc) error {
 	id, _ := event.String("session_id")
+	agent, _ := event.String("clued_agent")
+	// Also for a session that is excluded already: other rules can leave only this
+	// folder excluded.
+	if excluded, err := g.events.Keep(event); excluded {
+		g.leave(id)
+		if err != nil {
+			err = fmt.Errorf("%w: it cannot be kept that it was: %v", errCodexUntold, err)
+			g.waits(id, err)
+			return err
+		}
+		return codex.ErrExcluded
+	}
 	if g.left(id) {
 		return codex.ErrExcluded
 	}
-	if agent, _ := event.String("clued_agent"); id == "" || agent != session.AgentCodex {
+	if id == "" || agent != "" && agent != session.AgentCodex {
+		return nil
+	}
+	if known, err := g.events.Known(id); err != nil {
+		err = fmt.Errorf("%w: %v", errCodexUntold, err)
+		g.waits(id, err)
+		return err
+	} else if known {
+		g.leave(id)
+		return codex.ErrExcluded
+	}
+	if agent != session.AgentCodex {
 		return nil
 	}
 	err := g.told(ctx, id, event)
@@ -116,6 +147,14 @@ func (d *Daemon) codexWaits(sessionID string, why error) {
 func (d *Daemon) hasLeft(sessionID string) bool {
 	_, left := d.codexGone.Load(sessionID)
 	return left
+}
+
+// leaveCodex has nothing more stored of a session that an event excluded.
+func (d *Daemon) leaveCodex(sessionID string) {
+	if st := session.ExcluderOf(d.opts.Store); st != nil {
+		st.ExcludeSession(d.opts.AccountID, sessionID)
+	}
+	d.codexLeft(sessionID)
 }
 
 // codexLeft logs once that a session was in an excluded folder.

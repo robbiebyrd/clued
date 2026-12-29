@@ -22,11 +22,13 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/restore"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 const (
@@ -728,7 +730,7 @@ func TestCodexASessionThatIsHeld(t *testing.T) {
 	f.write(codexName("10-00-01", codexOther), other)
 	mkdir(t, f.stateDir)
 	r := &codexRun{Codex: f.c}
-	release, held, err := tryLock(r.lockPath(codexThread))
+	release, held, err := statefile.TryLock(r.lockPath(codexThread))
 	if err != nil || held {
 		t.Fatal(held, err)
 	}
@@ -2244,7 +2246,7 @@ func TestCodexAReleasedVersionTakesTheMarker(t *testing.T) {
 			Rules   string `json:"rules"`
 		}
 		r := f.c.run()
-		if !readState(r.marker(codexThread).path, &st) || st.Version != 1 || st.Rules != r.rules {
+		if !readState(r.marker(codexThread).Path, &st) || st.Version != 1 || st.Rules != r.rules {
 			t.Errorf("marker = %+v, want version 1 and the rules %s", st, r.rules)
 		}
 	}
@@ -2265,7 +2267,7 @@ func TestCodexTheWaitingEvents(t *testing.T) {
 		{`{"session_id":"` + codexThread + `","cwd":"/secret"`, "codex", nil},
 	} {
 		f, _, _ := secretFixture(t)
-		f.c.Waiting = &CodexWaiting{Events: func(visit func([]byte)) { visit([]byte(c.waits)) }}
+		f.c.Waiting = exclusion.NewCodexWaiting(func(visit func([]byte)) { visit([]byte(c.waits)) }, f.c.Excluded)
 		event := session.Doc{"session_id": codexThread, "cwd": "/w"}
 		if c.agent != "" {
 			event["clued_agent"] = c.agent

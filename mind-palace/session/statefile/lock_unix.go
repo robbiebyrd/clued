@@ -1,6 +1,6 @@
 //go:build unix
 
-package catchup
+package statefile
 
 import (
 	"errors"
@@ -8,10 +8,10 @@ import (
 	"syscall"
 )
 
-// tryLock takes the exclusive flock at path (created 0600, never through a
+// TryLock takes the exclusive flock at path (created 0600, never through a
 // symlink). The system releases it when the process ends, also when it is
 // killed, so no lock is left behind. held reports that another run has it.
-func tryLock(path string) (release func(), held bool, err error) {
+func TryLock(path string) (release func(), held bool, err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, false, err

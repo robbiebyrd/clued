@@ -470,7 +470,12 @@ type Capture struct {
 	// Left is called when a session is found to be in an excluded folder, once by
 	// each Capture; nil is allowed.
 	Left func(sessionID string)
+	// Known reports whether something other than the files says that a session was in
+	// an excluded folder, which is asked once for each session. An error means that
+	// it cannot be told, and nothing of the session is stored. nil knows nothing.
+	Known func(sessionID string) (bool, error)
 
+	asked    map[string]bool      // sessions of which Known knew nothing
 	excluded map[string]bool      // sessions seen in an excluded folder
 	began    map[string]time.Time // when sessions began, for sessionExcluded
 }
@@ -804,6 +809,20 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 	st := session.ExcluderOf(c.Store)
 	if slices.ContainsFunc(folders, c.Excluded) || st != nil && st.SessionExcluded(c.AccountID, sessionID) {
 		c.exclude(sessionID)
+	}
+	if c.Known != nil && !c.excluded[sessionID] && !c.asked[sessionID] {
+		known, err := c.Known(sessionID)
+		if err != nil {
+			return unchecked(err)
+		}
+		if known {
+			c.exclude(sessionID)
+		} else {
+			if c.asked == nil {
+				c.asked = map[string]bool{}
+			}
+			c.asked[sessionID] = true
+		}
 	}
 	if c.excluded[sessionID] {
 		return ErrExcluded

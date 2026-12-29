@@ -30,6 +30,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
@@ -191,11 +192,13 @@ type Daemon struct {
 	// plainOTLPWarned is when a plain-HTTP OTLP export was last logged
 	// (Unix nanoseconds).
 	plainOTLPWarned atomic.Int64
-	codex           *codexWatch     // nil without Config.CodexCapture
-	codexGone       sync.Map        // the sessions that codexLeft logged
-	codexHeld       sync.Map        // the sessions that codexWaits logged
-	codexGate       *codexGate      // nil without Config.ExcludePaths
-	transcripts     *transcriptGate // nil for a store that excludes no folder
+	codex           *codexWatch       // nil without Config.CodexCapture
+	codexGone       sync.Map          // the sessions that codexLeft logged
+	codexHeld       sync.Map          // the sessions that codexWaits logged
+	codexGate       *codexGate        // nil without Config.ExcludePaths
+	folderEvents    *exclusion.Events // of Claude Code; nil without excludePaths
+	codexEvents     *exclusion.Events // of Codex; the same
+	transcripts     *transcriptGate   // nil for a store that excludes no folder
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -249,6 +252,7 @@ func New(opts Options) *Daemon {
 		// for the writes in flight.
 		Detach: func(run func(ctx context.Context)) { d.background(func() { run(d.ctx) }) },
 	}
+	d.folderEvents, d.codexEvents = exclusion.NewEvents(opts.Config), exclusion.NewCodexEvents(opts.Config)
 	if opts.Config.CodexCapture && opts.Config.CodexSessionsDir != "" {
 		d.codex = d.newCodexWatch()
 	}
@@ -260,6 +264,9 @@ func New(opts Options) *Daemon {
 		d.ingest.MayStore = func(ctx context.Context, event session.Doc) error {
 			if codexs != nil {
 				if err := codexs(ctx, event); err != nil {
+					if errors.Is(err, errCodexUntold) {
+						d.transcripts.keep(event)
+					}
 					return err
 				}
 			}
@@ -408,10 +415,13 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// (and logged) by the time Handle returns, so the hook is answered ok.
 	tr, err := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
-		if errors.Is(err, errTranscriptUntold) {
-			d.transcripts.tailLater(tr.SessionID, tr.TranscriptPath)
-		} else if !d.codexEvent(body, tr.SessionID) {
+		untold := errors.Is(err, errTranscriptUntold) || errors.Is(err, errCodexUntold)
+		switch {
+		case d.codexEvent(body, tr.SessionID): // the watch has its files
+		case !untold:
 			d.trackSession(tr.SessionID, tr.TranscriptPath)
+		case d.transcripts != nil:
+			d.transcripts.tailLater(body, tr.SessionID, tr.TranscriptPath, errors.Is(err, errCodexUntold))
 		}
 		if tr.Event != nil && tr.Event.Kind == agenthook.KindSessionEnd && d.opts.OTel != nil {
 			d.exportTrace(tr.SessionID)

@@ -105,13 +105,18 @@ all of them. Sessions under `excludePaths` are not written at all. Of a session
 that enters such a folder later, what was stored before stays, with the session's
 record as its first event made it, and nothing more is written, also after the
 daemon was started again: before it stores anything of a session, it looks for
-such a folder in the session's transcript and those of its subagents. When that
+such a folder in the session's transcript and those of its subagents. A folder that
+only a hook named is in no transcript. For such a session the daemon keeps one small private
+file, `catchup/<session>-excluded.json` next to the config file (`catchup/codex-<hash>-excluded.json`
+for Codex), with the folder that the hook named, or that Codex named one that cannot be told,
+and a hash of your `excludePaths`, and nothing else of the session. An empty lock file can stand beside
+it. It stays until you uninstall clued or delete it. When that
 takes more than a second, or one of them cannot be read, the events wait in the
 write-ahead log, a private file, until it is known. A record of Claude Code's
 telemetry has no log to wait in: when it is not known within a second, it is
 stored. In remote mode the
 hooks do the same: each looks through what is new in the transcripts before it
-sends anything, and keeps on disk what it found. When you change `excludePaths`,
+sends anything, and keeps on disk what it found, in the same files. When you change `excludePaths`,
 a session that was in a folder which is still covered stays out; one whose folder
 is no longer covered is stored again, with the lines written meanwhile. `session forget` takes back what was stored, and `retentionDays`
 bounds how long MongoDB keeps the rest. With `captureContent` set to `false` only metadata is
@@ -301,7 +306,7 @@ prints JSON.
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
 | `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: [Codex's own files](codex.md#restore-a-session), only under `codexSessionsDir` or the folder given |
-| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large` |
+| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder, by its transcript or by what a hook named, is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large` |
 | `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import old sessions](codex.md#import-old-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |

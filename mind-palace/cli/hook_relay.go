@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/codesync"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
@@ -44,7 +45,7 @@ const warmBudget = 2 * time.Second * timescale.Factor
 
 // catchupDirName is the directory under the config directory that keeps the
 // per-session catch-up state and lock files.
-const catchupDirName = "catchup"
+const catchupDirName = exclusion.DirName
 
 // captureRemote is the remote-mode capture of one event: it stores the
 // event on the clued server under the token's account, tracks its session,
@@ -275,7 +276,7 @@ func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, pro
 		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
 		Root:         codex.Root(cfg.CodexSessionsDir),
 		ExcludePaths: cfg.ExcludePaths, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
-		Waiting: &catchup.CodexWaiting{Events: func(visit func(event []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }},
+		Waiting: exclusion.NewCodexWaiting(func(visit func(line []byte)) { wal.WaitingEvents(cfg.WalPath, visit) }, redact.ExcludedFolder(cfg.ExcludePaths)),
 		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
 			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
 				problems.add("limits sample: " + err.Error())
