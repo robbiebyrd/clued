@@ -1532,8 +1532,8 @@ in a folder that is not excluded.
 In remote mode each hook is a process of its own, and does the same by what it keeps on disk
 (section 4.4, "Excluded folders"). A server with `excludePaths` of its own does not: it judges
 each event and line as it comes, and after a restart it no longer knows which sessions were in
-such a folder. `session backfill` goes by the same files and by the marker (section 9). The other commands that write from a process of their own, such as
-`session import`, judge what they write themselves.
+such a folder. `session backfill` goes by the same files and by the marker (section 9), and `session import` by all that its file
+holds of the session and by the marker. The other commands that write from a process of their own judge what they write themselves.
 
 **Symlinks.** On the user's machine (the daemon, the hooks, and the commands and stdio MCP
 tools that write from a process of their own) a folder is excluded by the name it is given with,
@@ -1546,6 +1546,14 @@ pattern. It is one rule for all agents.
 
 - A server goes by the names only, for its own `excludePaths` and for those of an account: the
   paths are of another machine, and it asks its file system for none.
+- `session import` reads a file that can be from another machine. When the session record of a zip has a
+  `host.hostname` that is not this machine's, the names of the session's folders count only, and the
+  file system is asked for none of them. The two are the same when their first parts are, up to the first `.` and in any
+  case, since the rest can change with the network. A session without a host name, or with a masked one, and that of a JSONL, which
+  has none, can be from here: its symlinks are followed. A folder on the network counts by its name in
+  any import, because a file can name any host: a `file:` address with a host, and on Windows a path that begins with
+  two separators (`\\server\share`, `//server/share`, `\\?\UNC\…`), but not `\\?\C:\…`. The symlinks in the patterns
+  are followed in every case.
 - A folder that is gone counts by the deepest one above it that is still there, and so does one that
   will not resolve later either: without permission, by a link that leads to itself, by a name that
   is too long. A link whose target is not there, as on a volume that is not mounted, is followed all
@@ -1568,7 +1576,8 @@ pattern. It is one rule for all agents.
   log, a line of a Claude Code transcript waits in the daemon, and any other write fails and is
   tried again as after any error of the store. A rollout file of Codex that names such a folder
   counts as one that cannot be read (section 4.3.1). `session backfill` counts the session in
-  `untold`, and with `--codex` has the file in `stopped` as `unreadable`. No session is excluded
+  `untold`, and with `--codex` has the file in `stopped` as `unreadable`; `session import` has it in `failed`, or
+  as the error for a JSONL. No session is excluded
   for it, nothing is kept that says the folder is outside, and other sessions go on.
 - A pattern on such a file system holds up nothing: until its first answer it counts as it is
   written only, so a session in a folder that only its links cover is stored or sent meanwhile, when
@@ -5664,10 +5673,28 @@ and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`, and `too_large` when it is not
 zero: the transcript and subagent lines skipped because they are too large to
-store (section 7.3, "Large lines"), which the other counts leave out. A
-session the store does not
-take, because it is excluded or, on a server, stored under another account
-(section 7.3), is left out of the counts and nothing of it is imported.
+store (section 7.3, "Large lines"), which the other counts leave out.
+`left_out`, there only when it is not zero, counts the sessions the store does not
+take, because they are excluded or, on a server, stored under another account
+(section 7.3): the other counts leave them out, nothing of them is imported, and
+one warning on stderr names the first. The exit code is 0.
+
+With `excludePaths`, whether a session is excluded is told before anything of it is
+stored, its record included, by the rule of `session backfill`: by its markers (section 4.3)
+and the events that wait in the write-ahead log, by the `cwd` and `project_path` of its
+record, and by each transcript line, subagent line and hook event. Of a zip
+these are the lists of `session.json`, which is read once more for that; without
+`excludePaths` it is not. A JSONL has the lines of the transcript only, and the marker is what
+can tell of a subagent or an event. A session whose record names no agent is
+asked for in the markers of Claude Code and of Codex. The folder of a Codex command that is no whole path
+is taken below that of its turn and below that of the session. What was stored of an excluded session before stays, and
+the import adds nothing to it. When it cannot be told whether a session is excluded,
+because its marker cannot be read or the file system of a folder does not answer, nothing of
+it is stored: a zip has it in `failed`, with a reason that names no folder, and goes on; for a JSONL it is
+the error. The same goes for a session that turns out to be excluded only while it is stored, because the file system of a
+pattern answers then for the first time; what was stored until then stays. The folders of a session from another machine, and those on the network, go by
+their names only (section 4.3, "Symlinks"). A server with `excludePaths` of its own judges each
+part as it comes, so it can keep what it got before the first line that names such a folder.
 
 A session of a zip that cannot be imported does not end `session import`: the
 sessions are read in the order of their names in the zip, and those after it

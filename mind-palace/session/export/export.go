@@ -26,6 +26,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
@@ -173,6 +175,11 @@ type Imported struct {
 	// TooLarge counts the transcript and subagent lines skipped because they
 	// are too large to store.
 	TooLarge int `json:"too_large,omitempty"`
+	// LeftOut counts the sessions that the store does not take, because they are
+	// excluded or stored under another account. Nothing of them is stored, and
+	// nothing else counts them. FirstLeftOut is the id of the first.
+	LeftOut      int    `json:"left_out,omitempty"`
+	FirstLeftOut string `json:"-"`
 	// Failed names each session of a zip that is not imported, or not to its
 	// end, in the order they were read. The counts above leave it out.
 	Failed []Failed `json:"failed,omitempty"`
@@ -198,11 +205,25 @@ type Failed struct {
 // out. A JSONL is read as Claude Code's, so one that is a Codex rollout, or
 // that names a session stored for another agent, is an error.
 //
+// With a store that has excluded folders (redact.Excluding), a session that was in
+// one, as its file or one of known says, is left out as a whole (LeftOut). One of
+// which that cannot be told is an error, exclusion.ErrUntold.
+//
 // A session of a zip that cannot be taken is named in Failed and the others go
 // on. A failure that every session would meet (everySession) ends the import
 // at once. The error is not nil in both cases, beside what was imported.
-func Import(ctx context.Context, store session.Store, accountID, path string) (Imported, error) {
+func Import(ctx context.Context, store session.Store, accountID, path string, known ...Known) (Imported, error) {
 	out := Imported{Sessions: []string{}}
+	take := func(b bundle, jsonl bool) error {
+		err := importBundle(ctx, store, accountID, b, jsonl, known, &out)
+		if errors.Is(err, errNotTaken) || errors.Is(err, codex.ErrExcluded) {
+			if out.LeftOut++; out.LeftOut == 1 {
+				out.FirstLeftOut = b.id()
+			}
+			return nil
+		}
+		return err
+	}
 	if strings.EqualFold(filepath.Ext(path), ".zip") {
 		zr, err := zip.OpenReader(path)
 		if err != nil {
@@ -229,7 +250,7 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 			b, err := scanBundle(files[name])
 			var stop error
 			if err == nil {
-				if err = importBundle(ctx, store, accountID, b, false, &out); err != nil {
+				if err = take(b, false); err != nil {
 					stop = everySession(ctx, store, accountID, err)
 				}
 			}
@@ -251,8 +272,12 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 	if err != nil {
 		return out, err
 	}
-	return out, importBundle(ctx, store, accountID, b.inParts(), true, &out)
+	err = take(b.inParts(), true)
+	return out, err
 }
+
+// errNotTaken is importBundle's for a session that the store left out.
+var errNotTaken = errors.New("the store did not take the session")
 
 // The codes with which MongoDB refuses a user: Unauthorized and
 // AuthenticationFailed.
@@ -342,9 +367,10 @@ func bundleFromJSONL(path string) (Bundle, error) {
 	return b, nil
 }
 
-// importBundle writes one session. jsonl is set for a JSONL transcript, which
-// names no agent.
-func importBundle(ctx context.Context, store session.Store, accountID string, b bundle, jsonl bool, out *Imported) error {
+// importBundle writes one session, once it is judged. jsonl is set for a JSONL
+// transcript, which names no agent. The error is codex.ErrExcluded or errNotTaken for
+// a session that is left out.
+func importBundle(ctx context.Context, store session.Store, accountID string, b bundle, jsonl bool, known []Known, out *Imported) error {
 	id := b.id()
 	if id == "" || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) {
 		return fmt.Errorf("session id %q is not a single path element", id)
@@ -352,6 +378,14 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	if b.badSeq != nil {
 		return fmt.Errorf("session %s: a line has the seq %v, which is not a whole number from 0 to %d", id, *b.badSeq, maxSeq)
 	}
+	if err := judge(ctx, store, accountID, b, known); errors.Is(err, exclusion.ErrUntold) {
+		return fmt.Errorf("session %s: %w", id, err)
+	} else if err != nil {
+		return err
+	}
+	// The store judges what it is given once more. The links were followed above, and
+	// must not lead to a question for a folder that the file made up.
+	ctx = redact.ByName(ctx)
 	stored, err := store.GetSession(ctx, accountID, id)
 	existed := err == nil
 	if err != nil && !errors.Is(err, session.ErrNotFound) {
@@ -388,21 +422,25 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		// The store leaves out a session it holds under another account, or
 		// one it excludes: the rest of the bundle is not stored without it.
 		if _, err := store.GetSession(ctx, accountID, id); errors.Is(err, session.ErrNotFound) {
-			return nil
+			return errNotTaken
 		} else if err != nil {
 			return err
 		}
 	}
 	im := &importer{store: store, accountID: accountID, id: id, cwd: s.Cwd, events: !existed}
-	// The lines go first: a store can learn from them that the session is of an
-	// excluded folder (redact.Store), and then takes nothing else of it.
+	// The lines go first: a server with excluded folders of its own learns from them
+	// that the session is of one, and then takes nothing else of it.
 	for _, list := range session.FullLists {
-		if err := b.each(list, func(d session.Doc, size int) error { return im.add(ctx, list, d, size) }); err != nil {
+		if err := b.each(func(list string, d session.Doc, size int) error { return im.add(ctx, list, d, size) }, list); err != nil {
 			return err
 		}
 		if err := im.flush(ctx, true); err != nil {
 			return err
 		}
+	}
+	if rule := redact.Excluding(store); rule != nil && rule.SessionExcluded(accountID, id) {
+		// The links of a pattern resolved only now, so that a part was dropped.
+		return fmt.Errorf("session %s: it was found to be in an excluded folder while it was stored; what was stored until then stays", id)
 	}
 	out.Sessions = append(out.Sessions, id)
 	out.Lines += im.n.Lines

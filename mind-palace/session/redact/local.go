@@ -133,8 +133,8 @@ func (l *localPaths) covers(ctx context.Context, patient bool, dirs ...string) (
 	}
 	var untold error
 	for _, dir := range dirs {
-		if dir == "" {
-			continue // names no folder
+		if dir == "" || byName(ctx, dir) {
+			continue // names no folder, or none to ask the file system for
 		}
 		dir, _ = value.Folder(dir)
 		clean := filepath.Clean(dir)

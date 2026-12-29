@@ -14,12 +14,10 @@ import (
 
 // errUntold is returned (wrapped) for a session of which it cannot be told whether
 // it was in an excluded folder.
-var errUntold = errors.New("it cannot be told whether the session was in an excluded folder")
+var errUntold = exclusion.ErrUntold
 
-// Known is what is known of a session beside its transcripts, asked before
-// anything of it is stored: codex.ErrExcluded for one that was in an excluded
-// folder, any other error when that cannot be told.
-type Known func(sessionID string) error
+// Known is what is known of a session beside its transcripts.
+type Known = exclusion.Known
 
 // gate tells before anything of a session is stored whether it was in an excluded
 // folder: the record comes first, and the store judges only what it is given.
@@ -46,44 +44,25 @@ func newGate(store session.Store, projectsDir, accountID string, transcripts []t
 // judge is errNotTaken for an excluded session and errUntold for one that cannot
 // be judged. lines is those of t, which are not decoded again.
 func (g *gate) judge(ctx context.Context, t transcript, lines []session.TranscriptLine) error {
-	for _, known := range g.known {
-		if err := known(t.sessionID); errors.Is(err, codex.ErrExcluded) {
-			return errNotTaken
-		} else if err != nil {
-			return fmt.Errorf("%w: %v", errUntold, err)
-		}
-	}
-	if g.rule == nil {
-		return nil
+	whole := exclusion.Whole{ID: t.sessionID, Known: g.known,
+		RecordCwd: func(ctx context.Context) (string, error) {
+			doc, err := g.store.GetSession(ctx, g.accountID, t.sessionID)
+			if err != nil && !errors.Is(err, session.ErrNotFound) {
+				return "", err
+			}
+			cwd, _ := doc.String("cwd")
+			return cwd, nil
+		},
+		Names: func(ctx context.Context, cwd string) (bool, error) { return g.names(ctx, t, lines, cwd) },
 	}
 	for _, c := range g.copies[t.sessionID] {
-		if excluded, err := g.rule.JudgeFolder(ctx, c.projectPath); err != nil {
-			return fmt.Errorf("%w: %v", errUntold, err)
-		} else if excluded {
-			return errNotTaken
-		}
+		whole.Folders = append(whole.Folders, c.projectPath)
 	}
-	excluded, err := g.names(ctx, t, lines, "")
-	if excluded && err == nil {
-		// A line can name a folder below that of the session's record, which is
-		// asked for only then.
-		doc, gerr := g.store.GetSession(ctx, g.accountID, t.sessionID)
-		if gerr != nil && !errors.Is(gerr, session.ErrNotFound) {
-			err = gerr
-		} else if cwd, _ := doc.String("cwd"); cwd != "" {
-			excluded, err = g.names(ctx, t, lines, cwd)
-		}
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err != nil {
-		return fmt.Errorf("%w: %v", errUntold, err)
-	}
-	if excluded {
+	err := exclusion.Judge(ctx, g.rule, whole)
+	if errors.Is(err, codex.ErrExcluded) {
 		return errNotTaken
 	}
-	return nil
+	return err
 }
 
 // names reports whether a line of the session excludes it: one of lines, or one of

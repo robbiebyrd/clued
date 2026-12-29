@@ -72,6 +72,16 @@ func LineFolders(line any, r record.Record, base string) (folders []string, know
 	return folders, known
 }
 
+// TurnFolder is the folder that the line says its turn is in, the base for the lines
+// after it; "" for a line that says none.
+func TurnFolder(line any) string {
+	l := value.Object(line)
+	if value.Str(l, "type") != "turn_context" {
+		return ""
+	}
+	return value.Str(value.Object(l["payload"]), "cwd")
+}
+
 // EventFolders is LineFolders for a hook event of Codex: the folder it came from,
 // and the one that its command was started in.
 func EventFolders(event session.Doc) (folders []string, known bool) {

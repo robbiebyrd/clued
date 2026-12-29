@@ -22,6 +22,9 @@ type watched struct {
 	changed func(deleted bool)
 }
 
+// Unwrap is for session.ExcluderOf and redact.For.
+func (w watched) Unwrap() session.Store { return w.Store }
+
 func (w watched) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	err := w.Store.InsertHookEvent(ctx, ev)
 	if err == nil {

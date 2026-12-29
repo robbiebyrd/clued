@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
@@ -15,9 +16,9 @@ type bundle struct {
 	session session.Doc
 	// badSeq is the first number of a line that import does not take.
 	badSeq *any
-	// each gives the documents of one list one by one, with about their size in
-	// bytes.
-	each func(list string, fn func(d session.Doc, size int) error) error
+	// each gives the documents of the lists one by one, in the order of the file,
+	// with about their size in bytes. Each call reads them again.
+	each func(fn func(list string, d session.Doc, size int) error, lists ...string) error
 }
 
 func (b bundle) id() string {
@@ -29,10 +30,12 @@ func (b bundle) id() string {
 func (b Bundle) inParts() bundle {
 	lists := map[string][]session.Doc{
 		session.ListTranscript: b.TranscriptLines, session.ListSubagents: b.SubagentLines, session.ListBlobs: b.Blobs, session.ListHookEvents: b.HookEvents}
-	return bundle{session: b.Session, each: func(list string, fn func(d session.Doc, size int) error) error {
-		for _, d := range lists[list] {
-			if err := fn(d, 0); err != nil {
-				return err
+	return bundle{session: b.Session, each: func(fn func(list string, d session.Doc, size int) error, names ...string) error {
+		for _, name := range names {
+			for _, d := range lists[name] {
+				if err := fn(name, d, 0); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -41,19 +44,22 @@ func (b Bundle) inParts() bundle {
 
 // scanBundle reads one session.json to its end without keeping its lists, so
 // that nothing is stored of a damaged one. The bundle reads the file again for
-// each list, up to the end of that list. Its size is checked in the header: the zip reader ends with an error at content
-// that is longer than that.
+// each call of each, up to the end of the last list it was asked for. Its size is
+// checked in the header: the zip reader ends with an error at content that is
+// longer than that.
 func scanBundle(f *zip.File) (bundle, error) {
 	if err := checkSize(f.UncompressedSize64); err != nil {
 		return bundle{}, err
 	}
 	var b bundle
-	b.each = func(list string, fn func(d session.Doc, size int) error) error {
+	b.each = func(fn func(list string, d session.Doc, size int) error, lists ...string) error {
+		left := slices.Clone(lists)
 		_, _, err := readBundle(f, func(dec *json.Decoder, name string) (done bool, err error) {
-			if name != list {
+			if !slices.Contains(lists, name) {
 				return false, readList(dec, func(struct{}, int) error { return nil })
 			}
-			return true, readList(dec, fn)
+			left = slices.DeleteFunc(left, func(list string) bool { return list == name })
+			return len(left) == 0, readList(dec, func(d session.Doc, size int) error { return fn(name, d, size) })
 		})
 		return err
 	}
