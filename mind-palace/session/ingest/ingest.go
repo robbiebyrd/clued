@@ -86,7 +86,7 @@ type sessionState struct {
 	pending []stateWrite
 	writing sync.Mutex
 	// stored is closed when the first-sight upsert has returned. The writes
-	// that change the session record (live state, model, memory flag) wait
+	// that change the session record (live state, model, last seen) wait
 	// for it: run detached, they would otherwise race the upsert, find no
 	// session and drop the change.
 	stored chan struct{}
@@ -142,7 +142,10 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	}
 	if sessionID != "" {
 		tr.FirstSeen = s.track(ctx, sessionOf(event), came)
-		s.run(ctx, func(ctx context.Context) { s.touch(ctx, s.AccountID, sessionID, came) })
+		s.run(ctx, func(ctx context.Context) {
+			s.AwaitStored(ctx, sessionID)
+			s.touch(ctx, s.AccountID, sessionID, came)
+		})
 	}
 	ictx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
@@ -258,6 +261,11 @@ func (s *Service) track(ctx context.Context, seen sessionSeen, at time.Time) boo
 	state := &sessionState{stored: make(chan struct{})}
 	s.seen[sessionID] = state
 	s.mu.Unlock()
+	// Here and not in upsertSession, which can run after a later event: only the
+	// first event of the session gets here, before it is stored itself.
+	if st := session.AnnouncerOf(s.Store); st != nil {
+		st.AnnounceSession(s.record(s.AccountID, seen, at))
+	}
 	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, seen, state, at) })
 	return true
 }
@@ -310,27 +318,34 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 	}
 }
 
-// storeSession upserts the record of the account's session seen at the time at. A session
-// of another agent than Claude Code (seen.agent set) is stored with its agent
-// and with the project_path its cwd gives (session.AgentProjectPath); a
-// Claude Code session gets neither, so its document is what it always was
-// (its project_path comes from its transcript's directory, in backfill). With
+// storeSession upserts the record of the account's session seen at the time at. With
 // ifMissing a record that is there stays as it is, but that a local store gives
 // it the present account.
 func (s *Service) storeSession(ctx context.Context, account string, seen sessionSeen, origin, branch string, at time.Time, ifMissing bool) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
+	rec := s.record(account, seen, at)
+	rec.GitOrigin, rec.GitBranch, rec.IfMissing = origin, branch, ifMissing
+	return s.Store.UpsertSession(ctx, rec)
+}
+
+// record is what an event that came at the time at makes the record of its
+// session, without the git info. A session of another agent than Claude Code
+// (seen.agent set) has its agent and the project_path its cwd gives
+// (session.AgentProjectPath); a Claude Code session has neither, so its document
+// is what it always was (its project_path comes from its transcript's directory,
+// in backfill).
+func (s *Service) record(account string, seen sessionSeen, at time.Time) session.Session {
 	rec := session.Session{
 		SessionID: seen.id, TranscriptPath: seen.transcriptPath, Cwd: seen.cwd,
-		GitOrigin: origin, GitBranch: branch,
 		AccountID: account, Host: &s.Host, LastSeen: at,
 		// An event of an earlier account does not move the record back to it.
-		IfMissing: ifMissing, KeepAccount: account != s.AccountID,
+		KeepAccount: account != s.AccountID,
 	}
 	if seen.agent != "" {
 		rec.Agent, rec.ProjectPath = seen.agent, session.AgentProjectPath(seen.cwd)
 	}
-	return s.Store.UpsertSession(ctx, rec)
+	return rec
 }
 
 // fillGitInfo looks up the git info of a session first seen without it and

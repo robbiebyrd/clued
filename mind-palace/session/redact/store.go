@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -140,7 +141,9 @@ func ExcludedFolder(patterns []string) func(string) bool {
 // names and the one sent with it), and only for the account that wrote them
 // (OnePerson aside); a batch of lines with one excluded line is dropped whole
 // for that session. A folder written as an address that cannot be decoded
-// counts as excluded. Reads pass through. With MetadataOnly, content is never
+// counts as excluded. What was stored before stays, and so does the record of a
+// session that was announced (AnnounceSession) before a hook event excluded it.
+// Reads pass through. With MetadataOnly, content is never
 // written either: transcript and subagent lines and blobs are dropped (with a
 // nil error, so a caller moves on rather than retrying) and hook events are
 // stored as session.WithoutContent of them, and a session's title is not set.
@@ -152,6 +155,8 @@ type Store struct {
 
 	mu       sync.Mutex
 	excluded map[session.SessionRef]bool // keyed by account too: a mark binds only who made it
+	// announced is the first records that are not stored yet (AnnounceSession).
+	announced map[session.SessionRef]session.Session
 	// onePerson is OnePerson's: the marks then name no account.
 	onePerson bool
 	links     LinkRule
@@ -252,13 +257,61 @@ func (s *Store) markKey(accountID, sessionID string) session.SessionRef {
 	return session.SessionRef{AccountID: accountID, SessionID: sessionID}
 }
 
+// mark excludes the session, its announced record too.
 func (s *Store) mark(accountID, sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.markLocked(accountID, sessionID)
+	delete(s.announced, s.markKey(accountID, sessionID))
+}
+
+func (s *Store) markLocked(accountID, sessionID string) {
 	if s.excluded == nil {
 		s.excluded = map[session.SessionRef]bool{}
 	}
 	s.excluded[s.markKey(accountID, sessionID)] = true
+}
+
+// AnnounceSession makes the Store a session.Announcer. The record has to name a
+// folder, since without one it does not say that the session was outside the
+// excluded ones. A session of Codex is not announced: nothing more of it is
+// stored once it is excluded. A mark and an announcement are made under one lock,
+// so the one that is second sees the first: a session that is excluded already is
+// not announced.
+//
+// Only the mark that a hook event makes leaves the announced record: that event
+// was handled after the announced one. A transcript line can be older than both, and
+// ExcludeSession does not say when the session was in the folder.
+func (s *Store) AnnounceSession(first session.Session) {
+	if len(s.Exclude) == 0 || first.Cwd == "" || first.Agent == session.AgentCodex ||
+		s.excludes(first.AccountID, first.SessionID, first.ProjectPath, first.Cwd) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.markKey(first.AccountID, first.SessionID)
+	if s.excluded[key] {
+		return
+	}
+	if s.announced == nil {
+		s.announced = map[session.SessionRef]session.Session{}
+	}
+	s.announced[key] = first
+}
+
+// takeAnnounced reports whether in is the announced record of its session, which
+// it then is no more. Any other record, such as one of a later event, is not.
+func (s *Store) takeAnnounced(in session.Session) bool {
+	in.GitOrigin, in.GitBranch = "", ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.markKey(in.AccountID, in.SessionID)
+	first, ok := s.announced[key]
+	if !ok || !reflect.DeepEqual(first, in) {
+		return false
+	}
+	delete(s.announced, key)
+	return true
 }
 
 // ExcludeSession and SessionExcluded make the Store a session.Excluder: what
@@ -279,16 +332,31 @@ func (s *Store) isExcluded(accountID, sessionID string) bool {
 // excluded, or reports one already marked. A path may be a file: address; one
 // that cannot be decoded counts as excluded, because its folder may be.
 func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
-	if len(s.Exclude) == 0 {
-		return s.isExcluded(accountID, sessionID)
-	}
-	for _, p := range paths {
-		if folder, ok := value.Folder(p); !ok || s.Exclude.Excludes(folder) {
-			s.mark(accountID, sessionID)
-			return true
-		}
+	if s.covers(paths...) {
+		s.mark(accountID, sessionID)
+		return true
 	}
 	return s.isExcluded(accountID, sessionID)
+}
+
+// covers reports whether one of the paths is excluded.
+func (s *Store) covers(paths ...string) bool {
+	return len(s.Exclude) > 0 && slices.ContainsFunc(paths, func(p string) bool {
+		folder, ok := value.Folder(p)
+		return !ok || s.Exclude.Excludes(folder)
+	})
+}
+
+// excludesEvent is excludes for a hook event from the folder cwd. Its mark leaves
+// the record that was announced before.
+func (s *Store) excludesEvent(accountID, sessionID, cwd string) bool {
+	if !s.covers(cwd) {
+		return s.isExcluded(accountID, sessionID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markLocked(accountID, sessionID)
+	return true
 }
 
 // excludesLine is excludes for a transcript line: by the folder sent with it
@@ -317,9 +385,15 @@ func (s *Store) excludesLine(ctx context.Context, accountID, sessionID, agent, c
 	return s.excludes(accountID, sessionID, append(folders, cwd)...)
 }
 
+// UpsertSession drops the record of an excluded session, but for the one that
+// AnnounceSession was told of: that is stored when the session has none.
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
+	announced := s.takeAnnounced(in)
 	if s.excludes(in.AccountID, in.SessionID, in.ProjectPath, in.Cwd) {
-		return nil
+		if !announced {
+			return nil
+		}
+		in.IfMissing, in.KeepAccount = true, true
 	}
 	return s.Store.UpsertSession(ctx, in)
 }
@@ -411,7 +485,7 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	sid, _ := ev.String("session_id")
 	cwd, _ := ev.String("cwd")
 	account, _ := ev.String("account_id")
-	if s.excludes(account, sid, cwd) {
+	if s.excludesEvent(account, sid, cwd) {
 		return nil
 	}
 	if s.MetadataOnly {

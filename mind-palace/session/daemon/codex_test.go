@@ -921,10 +921,11 @@ func traces(t *testing.T) (got chan string, to func(*Options)) {
 
 // Of a Claude Code session only what comes from the excluded folder is left out,
 // whether or not there is a gate for Codex: the folder it works in is kept warm,
-// until its end, and its trace is sent.
+// until its end, and its trace is sent. It is the same when the event from the
+// folder comes before the record of the session is stored.
 func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
-	for _, gate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("gate %v", gate), func(t *testing.T) {
+	for _, c := range []struct{ gate, atOnce bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("gate %v, at once %v", c.gate, c.atOnce), func(t *testing.T) {
 			cfg := session.Config{ExcludePaths: []string{"/secret"}}
 			st, err := redact.FromConfig(linestore.Wrap(memsession.New()), cfg, redact.OnePerson())
 			if err != nil {
@@ -941,7 +942,7 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 					return "", ""
 				}
 			})
-			if !gate {
+			if !c.gate {
 				f.d.ingest.MayStore = nil
 			}
 			repo := t.TempDir()
@@ -951,11 +952,19 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 				f.sendDoc(t, map[string]any{"hook_event_name": kind, "session_id": "s1", "cwd": cwd, "transcript_path": path, "tool_name": "Bash", "tool_use_id": "t1"})
 			}
 			post("PreToolUse", repo)
-			// The store writes no record of a session once it is known as excluded,
-			// and without a record there is no trace.
-			f.settle()
+			if !c.atOnce {
+				f.settle()
+			}
 			post("PostToolUse", "/secret/x")
 			f.settle()
+			if doc := sessionDoc(f.store, "s1"); doc == nil || doc["cwd"] != repo {
+				t.Errorf("record = %v, want that of the first event", doc)
+			}
+			if evs := hookEvents(t, f.store); slices.ContainsFunc(evs, func(ev session.Doc) bool {
+				return ev["cwd"] != repo && ev["hook_event_name"] != session.StateChangedEventName
+			}) {
+				t.Errorf("events = %v, want none from the folder", evs)
+			}
 			before := warm.count(repo)
 			post("PostToolUse", repo)
 			eventually(t, "the warm", func() bool { return warm.count(repo) == before+1 && f.warmRootCount() == 1 })
@@ -975,6 +984,41 @@ func TestAClaudeCodeSessionThatWasInAnExcludedFolder(t *testing.T) {
 			f.logs.mu.Lock()
 			defer f.logs.mu.Unlock()
 			f.logs.buf.Reset() // the trace is logged
+		})
+	}
+}
+
+// Of a Codex session nothing is stored once it is known as excluded, also not the
+// record that its first event made and that was still to be stored.
+func TestTheRecordOfACodexSessionIsNotStoredOnceItIsExcluded(t *testing.T) {
+	for _, agent := range []string{"codex", ""} { // clued's own events name none
+		t.Run("first event of "+agent, func(t *testing.T) {
+			cfg := session.Config{ExcludePaths: []string{"/secret"}}
+			st, err := redact.FromConfig(linestore.Wrap(memsession.New()), cfg, redact.OnePerson())
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := make(chan struct{})
+			f := newCodexFixture(t, st, func(o *Options) {
+				o.Config.ExcludePaths = cfg.ExcludePaths
+				o.Git = func(context.Context, string) (string, string) { <-held; return "", "" }
+			})
+			first := codexHook("SessionStart", codexThread, "")
+			first["clued_agent"] = agent
+			f.sendDoc(t, first)
+			from := codexHook("PostToolUse", codexThread, "")
+			from["cwd"] = "/secret"
+			f.sendDoc(t, from)
+			f.sendDoc(t, codexHook("Stop", codexThread, ""))
+			close(held)
+			f.settle()
+			if doc := sessionDoc(st, codexThread); doc != nil {
+				t.Errorf("record = %v", doc)
+			}
+			if evs := hookEvents(t, st); len(evs) != 1 || evs[0]["hook_event_name"] != "SessionStart" {
+				t.Errorf("events = %v, want the first one only", evs)
+			}
+			f.left(t, codexThread)
 		})
 	}
 }

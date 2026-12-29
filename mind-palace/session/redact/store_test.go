@@ -1055,6 +1055,76 @@ func TestAnExcludedSessionKeepsItsModelAndState(t *testing.T) {
 	}
 }
 
+// The record that was announced before a hook event excluded its session is
+// stored, once and only as it was announced. Every other one is dropped, so a
+// server, which nothing announces a record to, drops each.
+func TestOnlyTheAnnouncedRecordOfAnExcludedSessionIsStored(t *testing.T) {
+	ctx, at := context.Background(), time.Now()
+	first := session.Session{AccountID: account, SessionID: "s", Cwd: "/work", TranscriptPath: "/t/s.jsonl", LastSeen: at}
+	with := func(change func(*session.Session)) session.Session {
+		s := first
+		change(&s)
+		return s
+	}
+	withGit := with(func(s *session.Session) { s.GitOrigin, s.GitBranch = "https://github.com/o/r.git", "main" })
+	event := func(st *redact.Store, acc, cwd string) {
+		t.Helper()
+		must(t, st.InsertHookEvent(ctx, session.Doc{"account_id": acc, "session_id": "s", "cwd": cwd}))
+	}
+	enter := func(st *redact.Store) { event(st, account, "/secret") }
+	line := func(st *redact.Store) {
+		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{AccountID: account, SessionID: "s", Line: session.Doc{"cwd": "/secret"}}}))
+	}
+	for name, c := range map[string]struct {
+		before   func(*redact.Store)
+		announce session.Session
+		after    func(*redact.Store)
+		upsert   session.Session
+		stored   bool
+	}{
+		"announced":                  {nil, first, enter, withGit, true},
+		"after more events":          {nil, first, func(st *redact.Store) { enter(st); event(st, account, "/work"); enter(st) }, withGit, true},
+		"not announced":              {nil, session.Session{}, enter, withGit, false},
+		"announced by another":       {nil, with(func(s *session.Session) { s.AccountID = "another" }), enter, withGit, false},
+		"excluded before":            {enter, first, nil, withGit, false},
+		"announced from the folder":  {nil, with(func(s *session.Session) { s.Cwd = "/secret/x" }), nil, withGit, false},
+		"a project in the folder":    {nil, with(func(s *session.Session) { s.ProjectPath = "/secret" }), nil, withGit, false},
+		"announced without a folder": {nil, with(func(s *session.Session) { s.Cwd = "" }), enter, with(func(s *session.Session) { s.Cwd = "" }), false},
+		"of a later event":           {nil, first, enter, with(func(s *session.Session) { s.LastSeen = at.Add(time.Second) }), false},
+		"with another folder":        {nil, first, enter, with(func(s *session.Session) { s.Cwd = "/other" }), false},
+		"of Codex":                   {nil, with(func(s *session.Session) { s.Agent = session.AgentCodex }), enter, with(func(s *session.Session) { s.Agent = session.AgentCodex }), false},
+		"excluded by its files":      {nil, first, func(st *redact.Store) { enter(st); st.ExcludeSession(account, "s") }, withGit, false},
+		"excluded by a line":         {nil, first, line, withGit, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inner := memsession.New()
+			st := &redact.Store{Store: inner, Exclude: redact.Paths{"/secret"}}
+			if c.before != nil {
+				c.before(st)
+			}
+			if c.announce.SessionID != "" {
+				st.AnnounceSession(c.announce)
+			}
+			if c.after != nil {
+				c.after(st)
+			}
+			must(t, st.UpsertSession(ctx, c.upsert))
+			doc, err := inner.GetSession(ctx, account, "s")
+			if stored := err == nil; stored != c.stored {
+				t.Fatalf("record = %v, want one: %v", doc, c.stored)
+			}
+			if !c.stored {
+				return
+			}
+			must(t, inner.TouchSession(ctx, account, "s", at.Add(time.Minute)))
+			must(t, st.UpsertSession(ctx, c.upsert))
+			if doc, _ := inner.GetSession(ctx, account, "s"); doc["last_seen"].(time.Time).Equal(at) {
+				t.Error("the record is stored a second time")
+			}
+		})
+	}
+}
+
 // A store without a LinkRule masks a link as any other field: its key stays.
 // The stores that clued builds have one (links.MaskStored and its tests).
 func TestLinksAreMaskedButKeepTheirKeys(t *testing.T) {
