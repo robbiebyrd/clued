@@ -120,6 +120,13 @@ Confluence, Google Docs, Notion and Figma, and bare ticket keys such as
 `ACME-123`. Files and pages that are only read are left out, and so is what
 stands in a [private span](#private-spans) of a prompt, a command or a call.
 
+It links the session to clued's own [stories and plans](plans-and-stories.md)
+too: those that a prompt names with the word (`story 0002-a3f`) or by their
+file, and those that the session creates or changes with the `story_*` and
+`plan_*` tools, the command line or an edit. One that is only read is left out.
+Unlike the `sessions` field of a document, this link is kept with the session
+and not in the repository, so it is there for public repositories as well.
+
 With `redactAtCapture`, a link holds nothing that masking hides in the text it
 was found in. A hidden part of its address is a mark there and the title made
 from it is left out; behind a hidden host only the ticket's key or
@@ -142,6 +149,7 @@ a shell:
 scripts/clued session links                         # what the current session is linked to
 scripts/clued session links --add ACME-123 --title "Log in with a passkey"
 scripts/clued session links --add https://acme.atlassian.net/wiki/spaces/ENG/pages/123456
+scripts/clued session links --add 0002-a3f --kind story
 scripts/clued session links --remove OPS-7
 ```
 
@@ -149,7 +157,8 @@ What you add stays apart from what was detected, and what you remove stays
 off the session even when it is detected again. The links are part of the
 session's metadata (`links` in `find_sessions` and `get_session_context`), the
 prime report shows those of the branch in its LINKS section, and
-[context templates](context-templates.md) read them as `.Links`.
+[context templates](context-templates.md) read them as `.Links`. Both show a
+story or a plan with the title and status it has now, finished ones included.
 
 If other names in your prompts look like ticket keys, list your projects in
 `ticketProjects`; `captureLinks: false` turns the detection off. With

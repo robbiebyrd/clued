@@ -1,5 +1,5 @@
 ---
-description: Branch, active stories and plans, linked tickets and documents, and the newest handoff or pinned note
+description: Branch, active stories and plans, linked stories, plans, tickets and documents, and the newest handoff or pinned note
 maxChars: 2500
 sources: [git, stories, plans, links, memory]
 ---
@@ -8,8 +8,10 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{range .Stories.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
 {{end}}{{end}}{{if .Plans.Items}}plans:
 {{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
-{{end}}{{end}}{{if .Links.Items}}links:
-{{range $i, $l := .Links.Items}}{{if lt $i 5}}  {{linkLine $l}}
+{{end}}{{end}}{{if or .Links.Stories .Links.Plans .Links.Items}}links:
+{{range $i, $d := .Links.Stories}}{{if lt $i 3}}  {{docLine "story" $d}}
+{{end}}{{end}}{{range $i, $d := .Links.Plans}}{{if lt $i 3}}  {{docLine "plan" $d}}
+{{end}}{{end}}{{range $i, $l := .Links.Items}}{{if lt $i 5}}  {{linkLine $l}}
 {{end}}{{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
 {{indent (trunc 800 $best.Text)}}
 {{else if eq .Memory.State "fresh"}}note: none

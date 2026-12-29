@@ -22,7 +22,7 @@ The report is a sequence of `=== NAME ===` blocks, each from one source of the c
 | `STORIES` | The active stories (`id [type/status] title`) | The repository's `docs/stories/`, through the plan and story service |
 | `PLANS` | The active plans, then the first 100 lines of the top one | `docs/plans/` |
 | `SESSION` | The most recent captured session of this directory: id, model, state, hotness, start and last-seen times, its commands | The MongoDB or the server (`--no-store` skips it) |
-| `LINKS` | The tickets, pull requests, documents and designs the sessions of this branch are linked to, detected or added with `/clued-link` ([Linked artifacts](session-capture.md#linked-artifacts)), or `none` | The MongoDB or the server |
+| `LINKS` | What the sessions of this branch are linked to: the stories and plans they worked on, in any status (`story: id [type/status] title`), then the tickets, pull requests, documents and designs, detected or added with `/clued-link` ([Linked artifacts](session-capture.md#linked-artifacts)), or `none` | The MongoDB or the server |
 | `MEMORY` | The memory bundle, within 1500 tokens by default (`budgetTokens` in `config.json`): the pinned note, the newest handoff under seven days old, the recent roll-up, today's notes ([memory.md](memory.md)) | The MongoDB or the server |
 | `BUILD` | Languages and toolchains found by marker files (`go.mod`, `package.json`, `mise.toml`, ...) with their versions | The repository root and one level down |
 

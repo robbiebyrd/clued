@@ -142,7 +142,8 @@ const (
 	workWithin = 30 * 24 * time.Hour
 	// workScan is the most sessions of the repository it reads.
 	workScan = 200
-	// maxWorkLinks is the most links it returns.
+	// maxWorkLinks is the most links it returns, and the most stories and
+	// plans beside them.
 	maxWorkLinks = 20
 )
 
@@ -216,7 +217,7 @@ func (s *Service) WorkLinks(ctx context.Context, args WorkLinksArgs) ([]WorkLink
 		out = append(out, l)
 	}
 	slices.SortFunc(out, func(a, b WorkLink) int { return links.Compare(a.Link, b.Link) })
-	return out[:min(len(out), maxWorkLinks)], nil
+	return links.Capped(out, maxWorkLinks, func(l WorkLink) links.Link { return l.Link }), nil
 }
 
 // saysMore reports whether a says more of a link than b: the user's word

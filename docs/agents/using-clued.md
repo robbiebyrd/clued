@@ -47,7 +47,7 @@ is) and absent when it refuses the project.
 | Which sessions worked here, newest first (by project, cwd, git origin, live state or hotness) | `find_sessions` | any |
 | What one session was about: model, state, title, pull request, last commands, first and last lines, memory, usage | `get_session_context` | any |
 | The whole record of a session, section by section within a budget | `get_full_session` | any |
-| Which tickets, pull requests, documents and designs a session is linked to; add or remove some | `session_links` | any |
+| Which tickets, pull requests, documents, designs, stories and plans a session is linked to; add or remove some | `session_links` | any |
 | Its transcript in order, page by page | `read_transcript` | any |
 | Whole lines by `seq` after a search | `get_lines` | any |
 | Where a topic was discussed (ranked word search over prompts, replies, tool calls) | `search_transcripts` | any |

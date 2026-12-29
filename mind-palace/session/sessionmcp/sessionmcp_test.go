@@ -915,7 +915,7 @@ const toolSchemas = `{
     }
   },
   "session_links": {
-    "description": "The tickets, pull requests, documents and designs a session is linked to, detected or added; add and remove change them first. A removed one stays off.",
+    "description": "What a session is linked to, detected or added (tickets, pull requests, documents, designs, stories, plans); add and remove change them first. A removed one stays off.",
     "inputSchema": {
       "properties": {
         "add": {
@@ -928,12 +928,14 @@ const toolSchemas = `{
                   "pull_request",
                   "document",
                   "design",
+                  "story",
+                  "plan",
                   "link"
                 ],
                 "type": "string"
               },
               "ref": {
-                "description": "URL, ticket key (ACME-123) or owner/repo#7",
+                "description": "URL, ticket key (ACME-123), owner/repo#7, or story or plan id with kind",
                 "type": "string"
               },
               "title": {

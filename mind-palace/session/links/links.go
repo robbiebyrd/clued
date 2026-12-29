@@ -1,6 +1,6 @@
-// Package links knows the work items and documents outside the repository
-// that a session is about: tickets, pull requests, documents and designs. It
-// recognises them (Parse, FromURL, Scanner), stores them as session fields
+// Package links knows what a session is about: the work items and documents
+// outside the repository (tickets, pull requests, documents and designs) and
+// the stories and plans that clued keeps for it (documents.go). It recognises them (Parse, FromURL, Scanner), stores them as session fields
 // that session.Store.SetSessionMeta merges (Fields, Removal), checks such
 // fields where they arrive over the network (Check), and reads a session's
 // links back (Of).
@@ -33,11 +33,13 @@ const (
 	KindPullRequest = "pull_request"
 	KindDocument    = "document"
 	KindDesign      = "design"
-	KindLink        = "link" // anything else the user adds
+	KindStory       = "story" // of clued, by its id
+	KindPlan        = "plan"  // of clued, by its id
+	KindLink        = "link"  // anything else the user adds
 )
 
 // Kinds lists the kinds, in the order reports show them.
-var Kinds = []string{KindTicket, KindPullRequest, KindDocument, KindDesign, KindLink}
+var Kinds = []string{KindTicket, KindPullRequest, KindDocument, KindDesign, KindStory, KindPlan, KindLink}
 
 // The sources of a link: who named it.
 const (
@@ -91,7 +93,8 @@ const (
 	maxTitle = 200
 	// maxFields is the most links one SetSessionMeta call may carry.
 	maxFields = 100
-	// MaxOf is the most links Of returns.
+	// MaxOf is the most links Of returns, and the most stories and plans
+	// beside them.
 	MaxOf = 50
 )
 
@@ -177,7 +180,7 @@ func Check(v any) error {
 }
 
 // Of returns the links of a stored session, the user's first, then the ones
-// named last, at most MaxOf: what is stored as links, the pull request the
+// named last, at most MaxOf (Capped): what is stored as links, the pull request the
 // agent recorded (pr_link) and the ticket its branch is named after. What the
 // user removed is left out, wherever it came from. r is the redactor of the
 // session's account in the store that is read (redact.For), nil for none: the
@@ -220,7 +223,7 @@ func Of(r *redact.Redactor, stored session.Doc) []Link {
 		out = append(out, l)
 	}
 	slices.SortFunc(out, Compare)
-	return out[:min(len(out), MaxOf)]
+	return Capped(out, MaxOf, func(l Link) Link { return l })
 }
 
 // Removed are the keys of the links that the user took off a stored session.
@@ -315,7 +318,8 @@ var (
 )
 
 // Parse reads what a user names a link by: a web address, a ticket's key
-// (ACME-123, also in lower case) or owner/repo#7 on GitHub. kind, when given, overrides the
+// (ACME-123, also in lower case), owner/repo#7 on GitHub, or a story or plan by
+// its file or by its id (0002-a3f) with the kind. kind, when given, overrides the
 // kind an address is recognised as; owner/repo#7 is a pull request without it.
 func Parse(ref, kind, title string) (Link, error) {
 	ref = strings.TrimSpace(ref)
@@ -337,6 +341,9 @@ func Parse(ref, kind, title string) (Link, error) {
 }
 
 func parse(ref, kind string) (Link, error) {
+	if l, ok, err := parseDocument(ref, kind); ok {
+		return l, err
+	}
 	if l, ok := FromURL(ref); ok {
 		return l, nil
 	}
@@ -355,7 +362,7 @@ func parse(ref, kind string) (Link, error) {
 		l, _ := FromURL("https://github.com/" + m[1] + path + m[2])
 		return l, nil
 	}
-	return Link{}, fmt.Errorf("%q is not a web address, a ticket key (ACME-123) or owner/repo#7", ref)
+	return Link{}, fmt.Errorf("%q is not a web address, a ticket key (ACME-123), owner/repo#7 or the file of a story or plan", ref)
 }
 
 // webURL is s as an http or https address, nil when it is none.

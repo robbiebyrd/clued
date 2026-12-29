@@ -22,8 +22,9 @@ const (
 // Scanner finds the artifacts that a hook event names. It reads what tells
 // that the session is about one, and not all that passes by: the prompts, the
 // shell commands and MCP and fetch calls that ran, and the answer of a call
-// that created something. Files, search results and pages read are left out,
-// and so are the private spans of every text: they are removed before the text
+// that created something; of clued's stories and plans, those that a prompt
+// names and a call makes or changes. What is only read is left out (files,
+// stories and plans, search results, pages), and so are the private spans of every text: they are removed before the text
 // is clipped or searched. A link is made from the text and then from what
 // masking leaves of its place there (see masked).
 type Scanner struct {
@@ -55,6 +56,7 @@ func (s *Scanner) Event(ev *agenthook.Event) []Link {
 	case ev.Kind == agenthook.KindPromptSubmitted:
 		t := s.textOf(ev.Prompt)
 		found = append(addressesIn(t, SourcePrompt), s.tickets(t, SourcePrompt)...)
+		found = append(found, s.documentsNamed(t)...)
 	case ev.Kind == agenthook.KindToolPost && ev.Tool != nil:
 		found = s.tool(ev.Tool)
 	}
@@ -83,7 +85,10 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 		if creates.MatchString(command.string) {
 			found = append(found, addressesIn(s.texts(t.Output), SourceCommand)...)
 		}
-		return found
+		found = append(found, s.documentsOfCommand(command, t.Output)...)
+		return append(found, s.documentsWritten(t.Files)...)
+	case agenthook.ToolFileWrite, agenthook.ToolFileEdit:
+		return s.documentsWritten(t.Files)
 	case agenthook.ToolFetch:
 		return addressesIn(s.texts(t.Input), SourceTool)
 	case agenthook.ToolMCP:
@@ -102,6 +107,7 @@ func (s *Scanner) tool(t *agenthook.Tool) []Link {
 		if t.MCP != nil {
 			name = t.MCP.Tool
 		}
+		found = append(found, s.documentsOfTool(name, args, t.Output)...)
 		if createTool.MatchString(name) {
 			output := s.texts(t.Output)
 			found = append(found, addressesIn(output, SourceTool)...)

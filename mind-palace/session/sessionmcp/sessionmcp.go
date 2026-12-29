@@ -251,8 +251,8 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "session_links",
-			description: "The tickets, pull requests, documents and designs a session is linked to, detected or added; add and remove change them first. A removed one stays off.",
-			schema:      `{"type":"object","properties":{"session_id":{"type":"string","description":` + linksSession + `},"add":{"type":"array","items":{"type":"object","properties":{"ref":{"type":"string","description":"URL, ticket key (ACME-123) or owner/repo#7"},"title":{"type":"string"},"kind":{"type":"string","enum":["ticket","pull_request","document","design","link"],"description":"Default: from ref"}},"required":["ref"]}},"remove":{"type":"array","items":{"type":"string"},"description":"Refs"}}}`,
+			description: "What a session is linked to, detected or added (tickets, pull requests, documents, designs, stories, plans); add and remove change them first. A removed one stays off.",
+			schema:      `{"type":"object","properties":{"session_id":{"type":"string","description":` + linksSession + `},"add":{"type":"array","items":{"type":"object","properties":{"ref":{"type":"string","description":"URL, ticket key (ACME-123), owner/repo#7, or story or plan id with kind"},"title":{"type":"string"},"kind":{"type":"string","enum":["ticket","pull_request","document","design","story","plan","link"],"description":"Default: from ref"}},"required":["ref"]}},"remove":{"type":"array","items":{"type":"string"},"description":"Refs"}}}`,
 			handler: tool(t, func(ctx context.Context, q *query.Service, args query.SessionLinksArgs, _ *mcp.CallToolRequest) (any, error) {
 				if args.SessionID == "" && !t.remote {
 					args.SessionID = t.codeView(ctx).SessionID

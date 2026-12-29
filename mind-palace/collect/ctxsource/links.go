@@ -3,13 +3,16 @@ package ctxsource
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 )
 
-// linksSource is the tickets, pull requests and documents linked to the
-// current work: those of the captured sessions that started on the
+// linksSource is the tickets, pull requests and documents, and clued's stories
+// and plans, linked to the current work: those of the captured sessions that started on the
 // checked-out branch, in any worktree, and of the current session. On the
 // default branch, a detached HEAD or outside a repository it is the current
 // session and the newest other one of the directory, as the default branch
@@ -37,13 +40,47 @@ func linksSource(d Deps, o Options) Source {
 				return nil, err
 			}
 			out := &ctxdata.Links{Branch: branch, Items: make([]ctxdata.Link, 0, len(found))}
+			var stories, plans []string
 			for _, l := range found {
-				out.Items = append(out.Items, SafeLink(l))
+				switch l.Kind {
+				case links.KindStory:
+					stories = append(stories, l.ID)
+				case links.KindPlan:
+					plans = append(plans, l.ID)
+				default:
+					out.Items = append(out.Items, SafeLink(l))
+				}
 			}
+			out.Stories = d.linkedDocs(ctx, o, kind.Story, stories)
+			out.Plans = d.linkedDocs(ctx, o, kind.Plan, plans)
 			return fresh(out), nil
 		},
 		Sentinel: storeSentinel("LINKS"),
 	}
+}
+
+// linkedDocs are the documents of ids as they are now, in the order of ids. One
+// that the project does not hold (deleted, or another repository's) is left
+// out. When the project's documents cannot be read, the ids are all there is to
+// tell.
+func (d Deps) linkedDocs(ctx context.Context, o Options, kind string, ids []string) []ctxdata.DocSummary {
+	if len(ids) == 0 {
+		return nil
+	}
+	if lookup, ok := d.Docs.(DocLookup); ok && !o.NoDocs {
+		if docs, err := lookup.Summaries(ctx, kind, ids); err == nil {
+			slices.SortStableFunc(docs, func(a, b ctxdata.DocSummary) int {
+				return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
+			})
+			return docs
+		}
+	}
+	out := make([]ctxdata.DocSummary, 0, len(ids))
+	for _, id := range ids {
+		id, _ = SafeField(id, SafeNameMax)
+		out = append(out, ctxdata.DocSummary{ID: id})
+	}
+	return out
 }
 
 // safeURLMax is the longest address shown; a cut one opens nothing, so it is

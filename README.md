@@ -138,8 +138,8 @@ note per day, one for the last 7 days and an archive per month
 ([docs/memory.md](docs/memory.md)).
 
 **Linked work.** clued links each session to the tickets, pull requests and
-documents that your prompts and commands name; `/clued-link` asks you for the
-rest. The next session on the branch starts with them
+documents that your prompts and commands name, and to the stories and plans it
+works on; `/clued-link` asks you for the rest. The next session on the branch starts with them
 ([docs/session-capture.md](docs/session-capture.md#linked-artifacts)).
 
 **From an idea to a design.** `/clued-brainstorm` looks up what clued already

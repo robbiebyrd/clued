@@ -69,6 +69,19 @@ func LinkLine(l ctxdata.Link) string {
 	return strings.Join(parts, " ")
 }
 
+// DocLine is one linked story or plan on a line: its kind and id, then its type
+// and status and its title as far as they are known.
+func DocLine(kind string, d ctxdata.DocSummary) string {
+	line := kind + ": " + d.ID
+	if d.Type != "" || d.Status != "" {
+		line += " [" + d.Type + "/" + d.Status + "]"
+	}
+	if d.Title != "" {
+		line += " " + d.Title
+	}
+	return line
+}
+
 // MemoryBody renders memory notes as the MEMORY section does: the header,
 // then a line per note (its kind, day, time and branch) and its text
 // indented; no notes is "none".
