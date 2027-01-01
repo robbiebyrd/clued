@@ -1958,15 +1958,36 @@ nothing of their content: `catch-up: 1 line too large to store, skipped`, or
 **Whose settings.** Each line of a transcript, a subagent's too, goes by the repository of the
 folder that it names itself (`cwd`), as a waiting event goes by that of its own (section 4.2.1,
 "Whose settings a replayed event gets"). A line that names none is of the folder of the line
-before it. The lines before the first that names one are of the folder of that one, in which the
+before it. A `relocated` line has its folder in `relocatedCwd`, in which the session works from there on. The lines before the first that names one are of the folder of that one, in which the
 session began; while no line of the file names any, they go by the hook's repository. The model, the title and the other fields
 that lines give the session go the same way. Lines that follow each other and go by the same
 repository are in the same batches, so a session that stays in one has the requests that it had
 without this rule. When it cannot be told for a folder, what is before the
 line is stored, and the line and all after it wait for the next run, so that the order
 stays that of the file: for a transcript also the files of the session wait, for a subagent's only the rest
-of that file. It is one note, without the folder. The session's record, its links and the blobs (tool results, file
-history, a subagent's meta file), none of which names a folder, go by the repository of the hook's own event.
+of that file. It is one note, without the folder. The session's record and its links go by the repository of the hook's own event.
+
+A blob names no folder, and goes with the line that refers to it, which the run looks for in the
+transcripts of the session and of its subagents:
+
+| Blob | The line |
+|---|---|
+| a tool result named after a call, `toolu_….txt` | the first with the id of the call, and the one of type `user` with its result (`tool_use_id`): the command can have changed the folder |
+| another tool result | the first with `tool-results/<name>` |
+| a file of the file history | the first with its name as a string (`backupFileName`) |
+| a subagent's meta file | the first of the subagent's transcript |
+
+It waits while that line is not stored, or while its folder cannot be told. Of blobs that wait for a
+folder there is one note in a run, `waits, one of <n> files: …`; one that waits only for its line gets none. A
+blob whose lines go by different repositories goes under the strictest settings (section 8). So does one that
+no line names, unless the session stayed: every line that the run read, the folder in force before them, and
+that of each subagent with lines since an hour before the file was written, go by the repository of the
+hook's own event, and then the blob does too. In a session that stayed a call without a result yet, and a meta file without a
+transcript, do not wait either. The line of a file is written after the file, so only
+the session's transcript and those of subagents that were written since the oldest of the new files are read for it. The others
+are read for at most a second, and only when a file is left that no line named; one that is still not found
+when that time is over goes under the strictest settings.
+
 When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
 no file has, so the next run sends only the lines not yet stored. A blob the
@@ -5273,7 +5294,10 @@ answer would apply, and nothing waits for one. When the decisions about checkout
 When the login changes during a call, all of the call waits, whatever copy is there: it was prepared for a login that the
 machine does not have any more. The hook compares the login that the call began with after the request and with the
 configuration that it built. The next call begins with the new login. When this is found while the data of another repository is
-looked at, what was sent before stays sent, and nothing more goes out by its folder.
+looked at, or that the excluded folders changed, what was sent before stays sent, and nothing more of the call goes
+out: no waiting event, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
+next call. The code sync runs again at the next event that starts one, and the trace only at another end of
+the session (`session otel-export` sends it by hand).
 
 **The strictest settings.** For data of which nothing will ever tell the repository (section
 4.2.1 has the cases) a hook takes the machine's own configuration with the excluded folders, and

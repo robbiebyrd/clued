@@ -347,25 +347,33 @@ func (e *Exclusion) waitingFolders(id string) ([]string, error) {
 }
 
 // leaving is the store of a run. It takes nothing more of the session once another
-// hook found that it is excluded, or the store did, by a line written since the look.
+// hook found that it is excluded, or the store did, by a line written since the look, and
+// nothing at all once the run is over (Paths.Over).
 type leaving struct {
 	session.Store
-	e       *Exclusion
-	account string
-	id      string
+	p *Paths // compared, so one for a run
 }
 
 func (s leaving) Unwrap() session.Store { return s.Store }
 
 func (s leaving) write(do func() error) error {
-	if excluded, err := s.e.isExcluded(s.id); err != nil {
+	if s.p.Over != nil {
+		if err := s.p.Over(); err != nil {
+			return err
+		}
+	}
+	e, id := s.p.Exclusion, s.p.SessionID
+	if e == nil {
+		return do()
+	}
+	if excluded, err := e.isExcluded(id); err != nil {
 		return err
 	} else if excluded {
 		return codex.ErrExcluded
 	}
 	err := do()
-	if st := session.ExcluderOf(s.Store); st != nil && st.SessionExcluded(s.account, s.id) {
-		_ = s.e.exclude(s.id) // the next look finds the line again
+	if st := session.ExcluderOf(s.Store); st != nil && st.SessionExcluded(s.p.AccountID, id) {
+		_ = e.exclude(id) // the next look finds the line again
 		return codex.ErrExcluded
 	}
 	return err

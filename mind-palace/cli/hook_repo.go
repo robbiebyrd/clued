@@ -435,7 +435,7 @@ type repoStores struct {
 	repos   []*repoStored    // those that were found, the event's own first
 	took    time.Duration    // for the looks, of repoFoldersTimeout
 	asked   map[string]error // why data waits, or nil, by the slugs that a request was sent for (askForRepo)
-	over    error            // why nothing more goes out in this process (errFoldersMoved, errLoginOver)
+	over    error            // why nothing more goes out in this process (nothingMore): errFoldersMoved or errLoginOver
 }
 
 // repoAnswered is what was found for a folder.
@@ -478,6 +478,15 @@ func (a *App) storeFor(ctx context.Context, cwd string) (session.Store, error) {
 		r.store = a.capturing(a.sess.opened, r.cfg)
 	}
 	return r.store, nil
+}
+
+// nothingMore is why nothing more goes out in this process, also of what storeFor is not
+// asked for, or nil: storeFor found that the login or the excluded folders changed since
+// the call began. What was sent until then stays sent.
+func (a *App) nothingMore() error {
+	a.sess.repos.mu.Lock()
+	defer a.sess.repos.mu.Unlock()
+	return a.sess.repos.over
 }
 
 // linksFor is the scanner for the links of an event that storeFor has a store for.

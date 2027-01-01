@@ -29,6 +29,8 @@ type Router struct {
 	begun bool
 	cwd   string
 	store session.Store
+	// moved says that a line has another store than own, or none now.
+	moved bool
 }
 
 // NewRouter is the router for the lines of the file at path from offset on. Without
@@ -47,6 +49,7 @@ func Next[T session.TranscriptLine | session.SubagentLine](ctx context.Context, 
 	var store session.Store
 	for i, l := range lines {
 		cwd, to, err := r.of(ctx, lineOf(l))
+		r.moved = r.moved || err != nil || to != r.own
 		if i > 0 && (err != nil || to != store) {
 			return store, lines[:i:i], nil
 		}
@@ -56,6 +59,16 @@ func Next[T session.TranscriptLine | session.SubagentLine](ctx context.Context, 
 		r.begun, r.cwd, r.store, store = true, cwd, to, to
 	}
 	return store, lines, nil
+}
+
+// stayed reports whether all lines that Next gave, and the folder in force before them,
+// have the session's own store.
+func (r *Router) stayed(ctx context.Context) bool {
+	if r.stores == nil {
+		return true
+	}
+	_, to, err := NewRouter(r.own, r.stores, r.path, r.offset).of(ctx, nil)
+	return !r.moved && (errors.Is(err, os.ErrNotExist) || err == nil && to == r.own)
 }
 
 // of is the folder and the store of the line after the last one.
@@ -91,10 +104,20 @@ func lineOf[T session.TranscriptLine | session.SubagentLine](line T) any {
 	panic("unreachable: a line is one of the two")
 }
 
+// folderOf is the folder that a line names. A relocated line, which has no cwd, names
+// the one that the session works in from there on.
 func folderOf(line any) string {
 	fields, _ := line.(map[string]any)
 	cwd, _ := fields["cwd"].(string)
+	if cwd == "" && fields["type"] == "relocated" {
+		cwd, _ = fields["relocatedCwd"].(string)
+	}
 	return cwd
+}
+
+// namesFolder is false for a line that names none, without decoding it.
+func namesFolder(text string) bool {
+	return strings.Contains(text, "cwd") || strings.Contains(text, "relocatedCwd")
 }
 
 // folderAfter is the folder of the first line from offset on that names one, "" without one.
@@ -109,7 +132,7 @@ func folderAfter(path string, offset int64) (cwd string, err error) {
 	}
 	errFound := errors.New("found")
 	_, err = EachLine(f, offset, func(l Line) error {
-		if strings.Contains(l.Text, "cwd") {
+		if namesFolder(l.Text) {
 			if cwd = folderOf(DecodeLine(l.Text)); cwd != "" {
 				return errFound
 			}
@@ -147,8 +170,8 @@ func folderBefore(path string, offset int64) (string, error) {
 			if at == 0 && !whole {
 				break // a part of a line
 			}
-			if line := part[at:]; bytes.Contains(line, []byte(`cwd`)) {
-				if cwd := folderOf(DecodeLine(string(line))); cwd != "" {
+			if line := string(part[at:]); namesFolder(line) {
+				if cwd := folderOf(DecodeLine(line)); cwd != "" {
 					return cwd, nil
 				}
 			}

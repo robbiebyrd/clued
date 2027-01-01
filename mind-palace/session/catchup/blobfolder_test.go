@@ -1,0 +1,307 @@
+package catchup
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+func (w *writesOf) UpsertBlob(ctx context.Context, b session.Blob) error {
+	w.note(w.folder, "blob:"+b.Name)
+	return w.Store.UpsertBlob(ctx, b)
+}
+
+// blobRun is a session whose folder /own has the event's store. run catches it up, and
+// gives the blobs written, as "<folder> <name>", sorted. "" is the store for what no
+// folder can be told for.
+type blobRun struct {
+	*fixture
+	t      *testing.T
+	untold map[string]error
+	over   error
+	store  *countingStore
+}
+
+func newBlobRun(t *testing.T) *blobRun {
+	return &blobRun{fixture: newFixture(t), t: t, untold: map[string]error{}, store: newStore()}
+}
+
+func (b *blobRun) run() (blobs []string, err error) {
+	b.t.Helper()
+	own := &writesOf{b.store, "own", func(folder, write string) {
+		if name, is := strings.CutPrefix(write, "blob:"); is {
+			blobs = append(blobs, folder+" "+name)
+		}
+	}}
+	each := storeOfEach(b.store, b.untold, own.note)
+	p := b.paths()
+	p.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
+		if cwd == "/own" {
+			return own, nil
+		}
+		return each(ctx, cwd)
+	}
+	p.Over = func() error { return b.over }
+	_, err = Run(context.Background(), own, p, b.stateDir)
+	slices.Sort(blobs)
+	return blobs, err
+}
+
+func (b *blobRun) want(where string, want ...string) {
+	b.t.Helper()
+	got, err := b.run()
+	if slices.Sort(want); err != nil || !slices.Equal(got, want) {
+		b.t.Errorf("%s: blobs = %q, %v; want %q", where, got, err, want)
+	}
+}
+
+func (b *blobRun) result(name string) {
+	write(b.t, filepath.Join(b.sessionDir, "tool-results", name), "x")
+}
+func (b *blobRun) history(name string) { write(b.t, filepath.Join(b.fhRoot, b.sid, name), "x") }
+
+const (
+	backupOfB = "0123456789abcdef@v1"
+	backupOfA = "fedcba9876543210@v2"
+)
+
+// says is a line of the folder cwd, "" for none, with the JSON fields more.
+func says(cwd, more string) string {
+	if cwd != "" {
+		more += `,"cwd":"` + cwd + `"`
+	}
+	return "{" + more + "}\n"
+}
+
+func calls(id string) string {
+	return `"type":"assistant","message":{"content":[{"type":"tool_use","id":"` + id + `"}]}`
+}
+
+// has is the line with the result of the call id.
+func has(id string) string {
+	return `"type":"user","message":{"content":[{"tool_use_id":"` + id + `","type":"tool_result"}]}`
+}
+
+// ends is a call in the folder from with its result in the folder in.
+func ends(id, from, in string) string { return says(from, calls(id)) + says(in, has(id)) }
+
+func resultIn(name string) string {
+	return `"type":"user","message":{"content":[{"type":"tool_result","content":"saved to: /p/tool-results/` + name + `\n\nPreview"}]}`
+}
+
+func backups(name string) string {
+	return `"type":"file-history-snapshot","snapshot":{"trackedFileBackups":{"/f":{"backupFileName":"` + name + `"}}}`
+}
+
+func TestABlobGoesByTheLineThatNamesIt(t *testing.T) {
+	b := newBlobRun(t)
+	sub := filepath.Join(b.sessionDir, "subagents", "agent-a1")
+	write(t, b.transcript, ends("toolu_a1", "/own", "/own")+
+		ends("toolu_b1", "/b", "/b")+ends("toolu_ab", "/own", "/b")+ends("toolu_ba", "/b", "/own")+says("/b", resultIn("res_b.txt"))+says("", backups(backupOfB))+
+		says("/own", resultIn("res_b.txt"))+says("/own", calls("toolu_b1"))+says("/own", has("toolu_b1"))+says("", backups(backupOfB))+says("", backups(backupOfA))+
+		ends("toolu_b2", "/b", "/b"))
+	write(t, sub+".jsonl", says("", `"type":"fork-context-ref"`)+ends("toolu_s1", "/b", "/b")+ends("toolu_s2", "/own", "/own"))
+	write(t, sub+".meta.json", "{}")
+	for _, name := range []string{"toolu_a1.txt", "toolu_b1.txt", "toolu_ab.txt", "toolu_ba.txt", "res_b.txt", "toolu_s1.json", "toolu_s2.txt", "image-1.png"} {
+		b.result(name)
+	}
+	b.history(backupOfB)
+	b.history(backupOfA)
+	b.want("all at once", "own toolu_a1.txt", "/b toolu_b1.txt", " toolu_ab.txt", " toolu_ba.txt", "/b res_b.txt", "/b toolu_s1.json", "own toolu_s2.txt", " image-1.png",
+		"/b "+backupOfB, "own "+backupOfA, "/b agent-a1.meta.json")
+
+	// The line can be stored long before the file is there.
+	appendTo(t, b.transcript, says("/own", `"uuid":"later"`))
+	b.result("toolu_b2.txt")
+	b.want("an older line", "/b toolu_b2.txt")
+	b.want("nothing new")
+}
+
+func TestABlobThatNoLineNames(t *testing.T) {
+	b := newBlobRun(t)
+	step := func(where, lines, want string) {
+		t.Helper()
+		appendTo(t, b.transcript, lines)
+		name := strings.ReplaceAll(where, " ", "-") + ".png"
+		b.result(name)
+		b.want(where, want+" "+name)
+	}
+	write(t, b.transcript, "")
+	step("no line yet", "", "own")
+	step("a session that stays", in("", "a", 1)+in("/own", "b", 2), "own")
+	step("no new line", "", "own")
+	step("a move", in("/b", "c", 1), "")
+	step("begun elsewhere", in("/own", "d", 1), "")
+	step("back again", in("/own", "e", 1), "own")
+	sub := filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl")
+	write(t, sub, in("/b", "f", 1))
+	step("a subagent elsewhere", "", "")
+	step("no new line of it", "", "")
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(sub, old, old); err != nil {
+		t.Fatal(err)
+	}
+	b.want("its time is read")
+	step("that one is long done", "", "own")
+}
+
+// The hook of a call can run before the line with the result is there, and the command can
+// have changed the folder.
+func TestABlobOfACallWaitsForTheResult(t *testing.T) {
+	b := newBlobRun(t)
+	write(t, b.transcript, says("/own", calls("toolu_a1")))
+	b.result("toolu_a1.txt")
+	b.want("a session that stays", "own toolu_a1.txt")
+	appendTo(t, b.transcript, says("/b", calls("toolu_b1"))+says("/b", calls("toolu_b2"))+says("/own", calls("toolu_a2")))
+	for _, name := range []string{"toolu_a2.txt", "toolu_b1.txt", "toolu_b2.txt"} {
+		b.result(name)
+	}
+	b.want("no result")
+	appendTo(t, b.transcript, says("/own", has("toolu_a2"))+says("/b", has("toolu_b1"))+strings.TrimSuffix(says("/own", has("toolu_b2")), "\n"))
+	b.want("the results", "own toolu_a2.txt", "/b toolu_b1.txt")
+	appendTo(t, b.transcript, "\n")
+	b.want("and the last", " toolu_b2.txt")
+	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.meta.json"), "{}")
+	appendTo(t, b.transcript, says("/b", `"uuid":"x"`))
+	b.want("a subagent without a line")
+	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/b", `"uuid":"y"`))
+	b.want("its first line", "/b agent-a1.meta.json")
+}
+
+// Two transcripts can name one file, and nothing says which of them wrote it.
+func TestABlobThatLinesOfTwoFoldersName(t *testing.T) {
+	b := newBlobRun(t)
+	write(t, b.transcript, says("/own", resultIn("res.txt")))
+	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/b", resultIn("res.txt")))
+	b.result("res.txt")
+	b.want("both", " res.txt")
+}
+
+func TestABlobWaitsWithItsLine(t *testing.T) {
+	b := newBlobRun(t)
+	b.untold["/b"] = errors.New("not told")
+	write(t, b.transcript, ends("toolu_a1", "/own", "/own"))
+	sub := filepath.Join(b.sessionDir, "subagents", "agent-")
+	write(t, sub+"a1.jsonl", ends("toolu_a2", "/own", "/own")+ends("toolu_b1", "/b", "/b")+ends("toolu_a3", "/own", "/own"))
+	write(t, sub+"a1.meta.json", "{}")
+	write(t, sub+"a2.jsonl", ends("toolu_b2", "/b", "/b"))
+	write(t, sub+"a2.meta.json", "{}")
+	for _, name := range []string{"toolu_a1.txt", "toolu_a2.txt", "toolu_a3.txt", "toolu_b1.txt", "toolu_b2.txt"} {
+		b.result(name)
+	}
+	first := []string{"own agent-a1.meta.json", "own toolu_a1.txt", "own toolu_a2.txt"}
+	for _, want := range [][]string{first, nil} {
+		got, err := b.run()
+		if !slices.Equal(got, want) || err == nil || strings.Contains(err.Error(), "/b") || strings.Contains(err.Error(), "toolu_") {
+			t.Errorf("blobs = %q, %v; want %q, and no word on those that wait with their lines", got, err, want)
+		}
+	}
+	delete(b.untold, "/b")
+	b.want("once it is told", "/b agent-a2.meta.json", "/b toolu_b1.txt", "/b toolu_b2.txt", "own toolu_a3.txt")
+
+	// A line that is stored, in a folder that cannot be told any more.
+	appendTo(t, b.transcript, ends("toolu_b3", "/b", "/b"))
+	b.want("the line")
+	b.untold["/b"] = errors.New("not told")
+	appendTo(t, b.transcript, says("/own", `"uuid":"x"`))
+	b.result("toolu_b3.txt")
+	if got, err := b.run(); len(got) != 0 || err == nil || !strings.Contains(err.Error(), "waits, one of 1 files: not told") {
+		t.Errorf("blobs = %q, %v; want it to wait", got, err)
+	}
+}
+
+// Without a folder in any line nothing else would ask.
+func TestNothingMoreGoesOutOnceTheCallIsOver(t *testing.T) {
+	b := newBlobRun(t)
+	b.over = errors.New("over")
+	write(t, b.transcript, in("", "a", 2))
+	b.result("image-1.png")
+	if got, err := b.run(); err == nil || len(got) != 0 || len(storedLines(t, b.store, b.sid)) != 0 {
+		t.Errorf("blobs = %q, %v; want nothing sent", got, err)
+	}
+	b.over = nil
+	b.want("the next call", "own image-1.png")
+}
+
+// The folder of a relocated line is that of the session from there on.
+func TestARelocatedLineNamesItsFolder(t *testing.T) {
+	f := newFixture(t)
+	st := newStore()
+	own, by, written := perFolder(st, nil)
+	run := func(want ...string) {
+		t.Helper()
+		if _, err := Run(context.Background(), own, by(f.paths()), f.stateDir); err != nil {
+			t.Fatal(err)
+		}
+		if got := written(); !slices.Equal(got, want) {
+			t.Errorf("written = %q, want %q", got, want)
+		}
+	}
+	write(t, f.transcript, in("/a", "a", 1)+`{"type":"relocated","relocatedCwd":"/b"}`+"\n"+in("", "b", 1))
+	run("/a lines", "/b lines")
+	appendTo(t, f.transcript, in("", "c", 1)+`{"type":"other","relocatedCwd":"/c"}`+"\n")
+	run("/b lines")
+}
+
+func TestABlobWaitsForWhatIsNotKnownYet(t *testing.T) {
+	t.Run("a call elsewhere without a result", func(t *testing.T) {
+		b := newBlobRun(t)
+		write(t, b.transcript, says("/b", calls("toolu_b1"))+says("/own", `"uuid":"x"`))
+		b.want("the lines")
+		b.result("toolu_b1.txt")
+		b.want("a run that stays")
+	})
+	t.Run("a line that is not complete", func(t *testing.T) {
+		b := newBlobRun(t)
+		write(t, b.transcript, says("/own", `"uuid":"x"`)+strings.TrimSuffix(says("/b", resultIn("res.txt")), "\n"))
+		b.result("res.txt")
+		b.want("half a line")
+		appendTo(t, b.transcript, "\n")
+		b.want("all of it", "/b res.txt")
+	})
+	t.Run("a folder that cannot be listed", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("the folder can be read whatever its mode")
+		}
+		b := newBlobRun(t)
+		dir := filepath.Join(b.sessionDir, "subagents")
+		write(t, filepath.Join(dir, "agent-a1.jsonl"), says("/b", resultIn("res.txt")))
+		write(t, b.transcript, says("/own", `"uuid":"x"`))
+		b.result("res.txt")
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		if got, err := b.run(); len(got) != 0 || err == nil {
+			t.Errorf("blobs = %q, %v; want it to wait, and a word on it", got, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b.want("listed again", "/b res.txt")
+	})
+}
+
+// The id of a call is also in lines that do not have its result.
+func TestTheResultOfACallIsInALineOfTheUser(t *testing.T) {
+	b := newBlobRun(t)
+	write(t, b.transcript, says("/own", calls("toolu_a1"))+says("/b", `"type":"data-flow-records","records":[{"tool_use_id":"toolu_a1"}]`)+says("/own", has("toolu_a1")))
+	b.result("toolu_a1.txt")
+	b.want("its result", "own toolu_a1.txt")
+}
+
+func TestASubagentThatWasElsewhereInThisRun(t *testing.T) {
+	b := newBlobRun(t)
+	write(t, b.transcript, says("/own", `"uuid":"x"`))
+	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/own", `"uuid":"y"`)+says("/b", `"uuid":"z"`)+says("/own", `"uuid":"w"`))
+	b.result("image-1.png")
+	b.want("back again", " image-1.png")
+}

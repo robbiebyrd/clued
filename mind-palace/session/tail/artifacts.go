@@ -168,17 +168,20 @@ func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 type Progress func(key string, stamp FileStamp, refused bool)
 
 // MirrorArtifactsWithProgress is MirrorArtifacts for a caller that may not see
-// it return. stores, when it is not nil, gives the store of each line of a subagent
-// transcript by its folder (Router). One that has none fails like one that could not be
-// stored. The blobs, which name no folder, go to store.
-func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, stores StoreFor, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
-	return mirrorArtifacts(ctx, store, stores, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
+// it return. folders, when it is not nil, gives the store of each line of a subagent
+// transcript (Router). One that has none fails like one that could not be stored. A blob
+// goes to the store of the line that refers to it (blobLines), and waits with it. One that
+// no line refers to goes to store in a session that stayed in its folders, and else to the
+// one for what no folder can be told for. A blob that waits is not stamped. Of those that
+// wait for more than a line that is not stored, one FileError tells.
+func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
+	return mirrorArtifacts(ctx, store, folders, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
 }
 
 // mirrorArtifacts is MirrorArtifactsWithProgress that tells tooLarge the file
 // and the numbers of the lines it passes.
-func mirrorArtifacts(ctx context.Context, store session.Store, stores StoreFor, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
-	m := &mirror{ctx: ctx, store: store, stores: stores, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
+func mirrorArtifacts(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
+	m := &mirror{ctx: ctx, store: store, folders: folders, sessionDir: sessionDir, routers: map[string]*Router{}, stays: map[string]bool{}, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
 	if seen == nil {
 		m.prev = map[string]FileStamp{}
 	}
@@ -214,6 +217,10 @@ func mirrorArtifacts(ctx context.Context, store session.Store, stores StoreFor, 
 		m.mirrorFile(f)
 	}
 	errs := m.errs
+	if fe := m.waits; fe != nil {
+		fe.Err = fmt.Errorf("waits, one of %d files: %w", m.waiting, fe.Err)
+		errs = append(errs, fe)
+	}
 	if err := ctx.Err(); err != nil {
 		errs = append(errs, err)
 	}
@@ -232,7 +239,8 @@ func join(dir, name string) string {
 type mirror struct {
 	ctx        context.Context
 	store      session.Store
-	stores     StoreFor
+	folders    *Folders // nil when all goes to store
+	sessionDir string
 	accountID  string
 	sessionID  string
 	host       *session.HostInfo
@@ -243,6 +251,17 @@ type mirror struct {
 	changed    []changedFile
 	progress   Progress
 	tooLarge   func(key string, seqs []int)
+
+	// For the blobs, with folders (blobStore).
+	routers  map[string]*Router // those that the subagents' lines went by, by the keys of their files
+	stays    map[string]bool    // what stayed found, by the same and "" for the session's own
+	looked   bool
+	named    map[string]blobLines // what lookForNames found
+	namedErr error
+	// subagents is what transcripts found.
+	subagents map[string]transcript
+	waiting   int        // how many blobs wait for more than a line
+	waits     *FileError // the first of them
 }
 
 // handler mirrors one file whose stamp changed: st is its previous stamp, zero
@@ -342,6 +361,9 @@ func (m *mirror) mirrorFile(f changedFile) {
 		}
 		return
 	}
+	if errors.Is(err, errLineFirst) {
+		return
+	}
 	var fe *FileError
 	if !errors.As(err, &fe) {
 		fe = &FileError{Op: OpRead, Err: err}
@@ -372,12 +394,22 @@ func (m *mirror) blob(blobType, name, encoding string, most int64, encode func([
 			}
 			return &FileError{Op: OpStore, Err: fmt.Errorf("%w: a file of %d bytes", session.ErrTooLarge, st.Size)}
 		}
+		store, err := m.blobStore(key, path, st.MTime)
+		if errors.Is(err, errLineFirst) {
+			return err
+		}
+		if err != nil {
+			if m.waiting++; m.waits == nil {
+				m.waits = &FileError{Key: key, Op: OpStore, Stamp: st, Err: err}
+			}
+			return errLineFirst
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		b := session.Blob{SessionID: m.sessionID, BlobType: blobType, Name: cmp.Or(name, filepath.Base(path)), Content: encode(data), Encoding: encoding, AccountID: m.accountID}
-		if err := m.store.UpsertBlob(m.ctx, b); err != nil {
+		if err := store.UpsertBlob(m.ctx, b); err != nil {
 			return &FileError{Op: OpStore, Err: err}
 		}
 		m.counts.Blobs++
@@ -487,7 +519,11 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	if err != nil {
 		return fail(OpRead, err)
 	}
-	route := NewRouter(m.store, m.stores, path, st.Offset)
+	route := NewRouter(m.store, nil, path, st.Offset)
+	if m.folders != nil {
+		route.stores = m.folders.Stores
+		m.routers[key] = route
+	}
 	// Decoded part by part: a file can be long.
 	for part := range slices.Chunk(lines, linebatch.MaxLines) {
 		decoded := make([]session.SubagentLine, len(part))

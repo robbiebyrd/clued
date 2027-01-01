@@ -1,0 +1,397 @@
+package tail
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
+)
+
+// Folders has each side artifact of a session go to the store of its folder.
+type Folders struct {
+	// Stores gives, for the folder "", the store for what no folder can be told for.
+	Stores StoreFor
+	// Main is the router that the lines of the session's transcript went by, and Sent
+	// the offset up to which they are stored.
+	Main *Router
+	Sent int64
+}
+
+// errLineFirst is why a blob waits for a line that is not stored. It is no failure: a
+// later pass has the line, and what holds that back has been said.
+var errLineFirst = errors.New("the line that names it is not stored")
+
+// blobLines is what the transcripts say of a blob, which names no folder itself. It goes
+// with the line that refers to it:
+//
+//   - a tool result named after a call (toolu_….txt) with the first line that has the id
+//     of the call, and that of the user with the result: a command can change the folder,
+//   - another tool result with the first line that has its path (tool-results/<name>),
+//   - a file of the file history with the first line that has its name, which is of the
+//     folder of the line before it,
+//   - the meta file of a subagent with the first line of its transcript.
+//
+// They are looked for in the transcripts (lookForNames), and not only in what this pass
+// stores: a blob can have waited, or failed, since its line was.
+type blobLines struct {
+	lines []lineAt
+	// due says that a line can still come that names another folder: that with the result
+	// of a call, or the first of a subagent.
+	due bool
+	// unread says that there is none in the transcripts that could be read in time.
+	unread bool
+}
+
+// lineAt is a line of the transcript at path that starts at offset.
+type lineAt struct {
+	path   string
+	offset int64
+	line   any
+	stored bool
+}
+
+// blobStore is the store for the blob in the file at path, which was written at mtime. The
+// error says why it has to wait.
+func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error) {
+	if m.folders == nil {
+		return m.store, nil
+	}
+	of, err := m.linesOf(key, path)
+	if err != nil {
+		return nil, err
+	}
+	var store session.Store
+	for _, l := range of.lines {
+		if !l.stored {
+			return nil, errLineFirst
+		}
+		_, to, err := NewRouter(m.store, m.folders.Stores, l.path, l.offset).of(m.ctx, l.line)
+		if err != nil {
+			return nil, err
+		}
+		if store != nil && to != store {
+			return m.folders.Stores(m.ctx, "") // nothing says whose it is
+		}
+		store = to
+	}
+	switch {
+	case of.due && (store != nil && store != m.store || !m.stayed(mtime)):
+		return nil, errLineFirst
+	case store != nil:
+		return store, nil
+	case !of.unread && m.stayed(mtime):
+		return m.store, nil
+	}
+	return m.folders.Stores(m.ctx, "")
+}
+
+func (m *mirror) linesOf(key, path string) (blobLines, error) {
+	if id, is := strings.CutSuffix(key, session.SubagentMetaExt); is && strings.HasPrefix(key, subagentsDir+"/") {
+		return firstLine(m.ctx, strings.TrimSuffix(path, session.SubagentMetaExt)+".jsonl", m.next[id+".jsonl"].Offset)
+	}
+	if !m.looked {
+		m.looked = true
+		m.named, m.namedErr = m.lookForNames()
+	}
+	return m.named[key], m.namedErr
+}
+
+// atWork is how long before a file was written the last line of the subagent that wrote
+// it can be: a command runs for so long.
+const atWork = int64(time.Hour)
+
+// stayed reports whether all that this pass can tell of the session is of the folder, or
+// of ones with the store, of the hook's own event: the lines that were read, and the folder
+// that was in force before them in the session and in each subagent that was at work when
+// a file was written at mtime. What it cannot tell counts as moved.
+func (m *mirror) stayed(mtime int64) bool {
+	stays := func(key string, r func() *Router) bool {
+		is, known := m.stays[key]
+		if !known {
+			is = r().stayed(m.ctx)
+			m.stays[key] = is
+		}
+		return is
+	}
+	if !stays("", func() *Router { return m.folders.Main }) {
+		return false
+	}
+	for key, t := range m.transcripts() {
+		r := m.routers[key]
+		if r == nil && t.mtime < mtime-atWork {
+			continue
+		}
+		if !stays(key, func() *Router {
+			if r != nil {
+				return r
+			}
+			return NewRouter(m.store, m.folders.Stores, t.path, t.sent)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// transcript is a file with lines, which are stored up to the offset sent.
+type transcript struct {
+	path  string
+	sent  int64
+	mtime int64
+}
+
+// transcripts is those of the subagents, by their keys.
+func (m *mirror) transcripts() map[string]transcript {
+	if m.subagents == nil {
+		m.subagents = map[string]transcript{}
+		for key, st := range m.next {
+			if strings.HasPrefix(key, subagentsDir+"/") && strings.HasSuffix(key, ".jsonl") {
+				t := transcript{path: filepath.Join(m.sessionDir, filepath.FromSlash(key)), sent: st.Offset, mtime: math.MaxInt64}
+				if info, err := os.Stat(t.path); err == nil {
+					t.mtime = info.ModTime().UnixNano()
+				}
+				m.subagents[key] = t
+			}
+		}
+	}
+	return m.subagents
+}
+
+// clockSlack is how much older than a file the transcript with its line can seem. The line
+// is written after the file.
+const clockSlack = int64(2 * time.Second)
+
+// olderLook is the time for the transcripts that were not written since.
+var olderLook = time.Second * timescale.Factor
+
+// lookForNames finds the lines for the blobs of this pass, by their keys. It reads the
+// session's transcript, and those of the subagents that were written since the oldest of
+// the files: a session can have a thousand more. Those it reads only for a file that no
+// line named, for as long as olderLook, since a copied file has another time. One that is
+// not found in that time is unread.
+func (m *mirror) lookForNames() (map[string]blobLines, error) {
+	for _, dir := range m.keep {
+		if strings.HasPrefix(dir, subagentsDir+"/") {
+			return nil, errors.New("a folder of subagents cannot be listed")
+		}
+	}
+	l := nameLook{keys: map[string][]string{}, lines: map[string][]lineAt{}, results: map[string]bool{}}
+	oldest := int64(math.MaxInt64)
+	for _, f := range m.changed {
+		if name := filepath.Base(f.path); strings.HasPrefix(f.key, toolResultsDir+"/") || strings.HasPrefix(f.key, fileHistoryKey+"/") {
+			if id, is := callID(name); is {
+				name = id
+			}
+			l.keys[name] = append(l.keys[name], f.key)
+			oldest = min(oldest, f.st.MTime)
+		}
+	}
+	if err := l.in(m.ctx, transcript{path: m.folders.Main.path, sent: m.folders.Sent}); err != nil {
+		return nil, err
+	}
+	var older []transcript
+	for _, t := range m.transcripts() {
+		if t.mtime < oldest-clockSlack {
+			older = append(older, t)
+		} else if err := l.in(m.ctx, t); err != nil {
+			return nil, err
+		}
+	}
+	unread := false
+	if len(l.lines) < len(l.keys) {
+		ctx, cancel := context.WithTimeout(m.ctx, olderLook)
+		defer cancel()
+		for _, t := range older {
+			if err := l.in(ctx, t); err != nil {
+				unread = true
+				break
+			}
+		}
+	}
+	if err := m.ctx.Err(); err != nil {
+		return nil, err
+	}
+	named := map[string]blobLines{}
+	for name, keys := range l.keys {
+		_, call := callID(name)
+		of := l.lines[name]
+		for _, key := range keys {
+			named[key] = blobLines{lines: of, due: call && len(of) > 0 && !l.results[name], unread: unread && len(of) == 0}
+		}
+	}
+	return named, nil
+}
+
+// nameLook is a look for lines that name blobs.
+type nameLook struct {
+	keys    map[string][]string // of the blobs, by what a line says of them
+	lines   map[string][]lineAt
+	results map[string]bool // the calls with a line that has the result
+}
+
+// in looks in one transcript.
+func (l *nameLook) in(ctx context.Context, t transcript) error {
+	first, result := map[string]bool{}, map[string]bool{}
+	return eachBlock(ctx, t.path, func(block []byte, offset int64) {
+		type hit struct {
+			at   int // where the line begins
+			name string
+		}
+		var hits []hit
+		namesIn(block, func(at int, name []byte) {
+			if len(l.keys[string(name)]) > 0 {
+				hits = append(hits, hit{bytes.LastIndexByte(block[:at], '\n') + 1, string(name)})
+			}
+		})
+		slices.SortStableFunc(hits, func(a, b hit) int { return cmp.Compare(a.at, b.at) })
+		for _, h := range hits {
+			text := block[h.at : h.at+bytes.IndexByte(block[h.at:], '\n')]
+			hasResult := false
+			if _, call := callID(h.name); call && !result[h.name] && bytes.Contains(text, []byte(`"tool_use_id":"`+h.name+`"`)) {
+				fields, _ := DecodeLine(string(text)).(map[string]any)
+				hasResult = fields["type"] == "user"
+			}
+			if first[h.name] && !hasResult {
+				continue
+			}
+			first[h.name] = true
+			if hasResult {
+				result[h.name], l.results[h.name] = true, true
+			}
+			begin := offset + int64(h.at)
+			l.lines[h.name] = append(l.lines[h.name], lineAt{path: t.path, offset: begin, line: DecodeLine(string(text)), stored: begin+int64(len(text)) < t.sent})
+		}
+	})
+}
+
+// eachBlock reads the file at path in blocks of whole lines; the last one is ended when it
+// is not complete. A file that is not there has none.
+func eachBlock(ctx context.Context, path string, visit func(block []byte, offset int64)) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	buf, have, offset := make([]byte, 1<<20), 0, int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if have+1 >= len(buf) {
+			buf = append(buf, make([]byte, len(buf))...) // a long line
+		}
+		n, err := f.Read(buf[have : len(buf)-1])
+		have += n
+		if err == io.EOF {
+			if have > 0 {
+				buf[have] = '\n'
+				visit(buf[:have+1], offset)
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if end := bytes.LastIndexByte(buf[have-n:have], '\n') + 1; end > 0 {
+			end += have - n
+			visit(buf[:end], offset)
+			offset += int64(end)
+			have = copy(buf, buf[end:have])
+		}
+	}
+}
+
+// firstLine is the line for the meta file of the subagent with the transcript at path.
+func firstLine(ctx context.Context, path string, sent int64) (blobLines, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return blobLines{due: true}, nil
+	}
+	if err != nil {
+		return blobLines{}, err
+	}
+	defer f.Close()
+	of, errFound := blobLines{due: true}, errors.New("found")
+	_, err = EachLine(io.MultiReader(f, strings.NewReader("\n")), 0, func(l Line) error {
+		of = blobLines{lines: []lineAt{{path: path, line: DecodeLine(l.Text), stored: l.End <= sent}}}
+		return errFound
+	})
+	if errors.Is(err, errFound) {
+		err = nil
+	}
+	return of, cmp.Or(err, ctx.Err())
+}
+
+// callMark begins the id of a call.
+const callMark = "toolu_"
+
+// callID is the id of the call that the name of a tool result has.
+func callID(name string) (id string, is bool) {
+	if !strings.HasPrefix(name, callMark) {
+		return "", false
+	}
+	end := len(callMark)
+	for end < len(name) && inCallID(name[end]) {
+		end++
+	}
+	return name[:end], true
+}
+
+func inCallID(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+// namesIn visits what text has that can name a blob, and where: ids of calls, names after
+// tool-results/, and strings that are the name of a file of the file history.
+func namesIn(text []byte, visit func(at int, name []byte)) {
+	each := func(mark string, name func(at, after int) []byte) {
+		for from := 0; ; {
+			at := bytes.Index(text[from:], []byte(mark))
+			if at < 0 {
+				return
+			}
+			at += from
+			from = at + len(mark)
+			if n := name(at, from); len(n) > 0 {
+				visit(at, n)
+			}
+		}
+	}
+	each(callMark, func(at, after int) []byte {
+		for after < len(text) && inCallID(text[after]) {
+			after++
+		}
+		return text[at:after]
+	})
+	each(toolResultsDir, func(_, after int) []byte {
+		name := bytes.TrimLeft(text[after:min(len(text), after+maxName)], `/\`)
+		if end := bytes.IndexAny(name, "\"\\/ <>'`\n"); end >= 0 {
+			name = name[:end]
+		}
+		return name
+	})
+	each("@v", func(at, after int) []byte {
+		begin := bytes.LastIndexByte(text[max(0, at-maxName):at], '"')
+		end := bytes.IndexByte(text[after:min(len(text), after+maxName)], '"')
+		if begin < 0 || end < 0 {
+			return nil
+		}
+		return text[max(0, at-maxName)+begin+1 : after+end]
+	})
+}
+
+// maxName is more than a file's name can have.
+const maxName = 300

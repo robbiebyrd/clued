@@ -99,7 +99,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
-			Exclusion: excluded, StoreFor: svc.StoreFor,
+			Exclusion: excluded, StoreFor: svc.StoreFor, Over: a.nothingMore,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.
@@ -126,7 +126,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return ev.Agent == session.AgentCodex &&
 			errors.Is(svc.MayStore(ctx, session.Doc{"session_id": sid, "clued_agent": ev.Agent}), codex.ErrExcluded)
 	}
-	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && !left() {
+	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && a.nothingMore() == nil && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
 			problems.add("OpenTelemetry: " + err.Error())
@@ -135,7 +135,9 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 	// Code sync runs last, with what is left of the budget; the cache
 	// warming is its own listener (context-warm), after this one.
-	a.relayCodeSync(ctx, cfg, configDir, ev, problems)
+	if a.nothingMore() == nil {
+		a.relayCodeSync(ctx, cfg, configDir, ev, problems)
+	}
 	if msg := problems.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
