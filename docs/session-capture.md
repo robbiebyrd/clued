@@ -415,6 +415,14 @@ config file from the earlier Node implementation keeps working; its
 `mcpPort` is no longer read (the session tools are served over stdio, not
 SSE on port 8086).
 
+`cloudContext: false` keeps the text that Clued Cloud holds for a repository
+out of your sessions: the guidance, which an agent is to follow, and the
+notes, which it reads as facts. It removes nothing else. The settings that
+Clued Cloud sets for the repository still apply, and you are still told when
+one of them lets more be captured or sent than your own configuration does.
+Unless you switch it off, both texts reach your sessions.
+`CLUED_CLOUD_CONTEXT`, `true` or `false`, overrides the file.
+
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
 [Session ids in documents](plans-and-stories.md#session-ids-in-documents).
