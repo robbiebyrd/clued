@@ -1,0 +1,337 @@
+package reposettings
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
+)
+
+// NotFoundWait is how long a client does not ask again after a 404.
+const NotFoundWait = time.Hour
+
+// defaultLockWait is the LockWait of a Store that names none.
+const defaultLockWait = 500 * time.Millisecond
+
+// The files of a Store, below its Dir.
+const (
+	copiesName  = "repositories" // a folder with one file for each slug
+	lockName    = "repositories.lock"
+	numberName  = "repositories.seq" // the number of the last fetch, as text
+	allowedName = "repositories-allowed.json"
+)
+
+var errLocked = errors.New("another process is writing the repository settings")
+
+// Identity is the server and the account that a copy came from. A client knows its
+// account only by its credential, so a new login counts as another account.
+type Identity struct {
+	Server     string `json:"server"`
+	Credential string `json:"credential"` // a fingerprint, never the credential itself
+}
+
+// IdentityOf is the identity that cfg's requests have, and false in local mode. As
+// in remote.New, the server key counts only when there is no token.
+func IdentityOf(cfg session.Config) (Identity, bool) {
+	if !cfg.Remote() {
+		return Identity{}, false
+	}
+	credential := cfg.ServerToken
+	if credential == "" {
+		credential = cfg.ServerKey
+	}
+	sum := sha256.Sum256([]byte("clued-repo-settings\n" + credential))
+	return Identity{Server: cfg.ServerURL, Credential: hex.EncodeToString(sum[:16])}, true
+}
+
+// Mark records that this machine announced a loosening value.
+type Mark struct {
+	Key     string          `json:"key"`
+	Value   json.RawMessage `json:"value"`
+	From    string          `json:"from"`
+	Session string          `json:"session"` // the one it was announced in
+}
+
+// Copy is what a client keeps of a repository's settings.
+type Copy struct {
+	Answer        Answer    `json:"answer"` // empty when the server refused one
+	Identity      Identity  `json:"identity"`
+	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch that wrote
+	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
+	Checked       time.Time `json:"checked,omitzero"`         // when a fetch last ended, also one that failed
+	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404: when to ask again
+	Announced     []Mark    `json:"announced,omitempty"`
+	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
+	AskedSession  string    `json:"asked_session,omitempty"`  // the last session that asked about the checkout
+}
+
+// GuidanceRevision is a hash of the guidance alone, and empty without any: what
+// Announce takes as the guidance that was shown.
+func (a Answer) GuidanceRevision() string {
+	if len(a.Guidance) == 0 {
+		return ""
+	}
+	return Answer{Guidance: a.Guidance}.WithRevision().Revision
+}
+
+// OutcomeKind is how a fetch ended.
+type OutcomeKind int
+
+// The kinds of an Outcome.
+const (
+	Fresh    OutcomeKind = iota // a new answer
+	Same                        // 304: the answer of the revision sent still holds
+	Gone                        // 401 or 403
+	NotFound                    // 404
+	Failed                      // no answer that can be used
+)
+
+// Outcome is what a fetch brought.
+type Outcome struct {
+	Kind     OutcomeKind
+	Answer   Answer // of Fresh
+	Revision string // of Same: the one that the request sent
+}
+
+// Store keeps the copies of a machine. Whatever writes takes one lock, which waits
+// for LockWait; without the lock nothing is written, and that is an error.
+type Store struct {
+	Dir      string           // the folder of config.json
+	Now      func() time.Time // nil is time.Now
+	LockWait time.Duration    // 0 is 500 ms
+}
+
+// Path is the file of the copy for slug.
+func (s Store) Path(slug string) string {
+	return filepath.Join(s.Dir, copiesName, slug+".json")
+}
+
+// Read is the copy for slug. One that cannot be read counts as missing, and the next
+// fetch writes it again.
+func (s Store) Read(slug string) (Copy, bool) {
+	if !session.SafeID(slug) {
+		return Copy{}, false
+	}
+	data, err := os.ReadFile(s.Path(slug))
+	if err != nil {
+		return Copy{}, false
+	}
+	var c Copy
+	// Each copy that was written names its identity.
+	if json.Unmarshal(data, &c) != nil || c.Identity == (Identity{}) {
+		return Copy{}, false
+	}
+	return c, true
+}
+
+// Begin is the number of a fetch that starts now: one more than the last one's.
+func (s Store) Begin(ctx context.Context) (uint64, error) {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	last, err := s.lastNumber()
+	if err != nil {
+		return 0, err
+	}
+	n := last + 1
+	return n, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10)))
+}
+
+// lastNumber is the number of the last fetch. When its file is missing or holds no
+// number it is the highest of the copies, since a copy refuses every fetch up to its
+// own number.
+func (s Store) lastNumber() (uint64, error) {
+	data, err := os.ReadFile(filepath.Join(s.Dir, numberName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
+	}
+	if n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64); err == nil {
+		return n, nil
+	}
+	files, err := os.ReadDir(filepath.Join(s.Dir, copiesName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
+	}
+	var last uint64
+	for _, file := range files {
+		if slug, ok := strings.CutSuffix(file.Name(), ".json"); ok {
+			c, _ := s.Read(slug)
+			last = max(last, c.Fetch)
+		}
+	}
+	return last, nil
+}
+
+// Commit writes the outcome of fetch n, which began as started, to the copy for slug,
+// and reports whether it did. It does not when slug is no safe file name, when a
+// fetch with this or a higher number has written, or when current, which it asks under
+// the lock, is no longer started: after a logout or another login. The Copy is the one
+// that is there afterwards.
+func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
+	if !session.SafeID(slug) {
+		return Copy{}, false, nil
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		stored, _ := s.Read(slug)
+		return stored, false, err
+	}
+	defer release()
+	stored, _ := s.Read(slug)
+	if id, linked := current(); !linked || id != started || stored.Fetch >= n {
+		return stored, false, nil
+	}
+	next := stored.after(o, started, s.now())
+	next.Fetch = n
+	if err := s.write(slug, next); err != nil {
+		return stored, false, err
+	}
+	return next, true, nil
+}
+
+// after is c, the zero Copy for none, once a fetch for id ended with o at now.
+func (c Copy) after(o Outcome, id Identity, now time.Time) Copy {
+	same := c.Identity == id
+	switch o.Kind {
+	case Fresh:
+		next := Copy{Answer: o.Answer, Identity: id, LastAnswered: now, Checked: now}
+		if same {
+			for _, m := range c.Announced {
+				if o.Answer.holds(m) {
+					next.Announced = append(next.Announced, m)
+				}
+			}
+			next.GuidanceShown, next.AskedSession = c.GuidanceShown, c.AskedSession
+		}
+		return next
+	case Gone:
+		return Copy{Identity: id, Checked: now}
+	case NotFound:
+		return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}
+	case Same:
+		// A cleared copy has no revision, so nothing confirms it.
+		if same && o.Revision != "" && o.Revision == c.Answer.Revision {
+			c.LastAnswered = now
+		}
+	}
+	if c.Identity == (Identity{}) {
+		c.Identity = id
+	}
+	c.Checked = now
+	return c
+}
+
+// holds reports whether a still sets m's key to its value from its source.
+func (a Answer) holds(m Mark) bool {
+	setting, ok := a.Settings[m.Key]
+	return ok && setting.From == m.From && sameValue(setting.Value, m.Value)
+}
+
+// sameValue compares two values by their meaning, as the copy's file spells one in
+// another way than the server.
+func sameValue(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// Announce records in the copy for slug what this machine showed of it: the values
+// shown, the guidance by its GuidanceRevision, and asked, the session in which the
+// question about the checkout was put. An empty one leaves what is recorded. Of the
+// first two it records only what the copy still holds, and nothing at all when there is
+// no copy of id.
+func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []Mark, guidance, asked string) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	c, ok := s.Read(slug)
+	if !ok || c.Identity != id {
+		return nil
+	}
+	for _, m := range shown {
+		known := slices.ContainsFunc(c.Announced, func(k Mark) bool {
+			return k.Key == m.Key && k.From == m.From && sameValue(k.Value, m.Value)
+		})
+		if !known && c.Answer.holds(m) {
+			c.Announced = append(c.Announced, m)
+		}
+	}
+	if guidance != "" && guidance == c.Answer.GuidanceRevision() {
+		c.GuidanceShown = guidance
+	}
+	if asked != "" {
+		c.AskedSession = asked
+	}
+	return s.write(slug, c)
+}
+
+// Logout removes every copy and every decision about a checkout. The machine must be
+// unlinked before: a fetch that commits later then finds that it is. The lock and the
+// number of the last fetch stay.
+func (s Store) Logout(ctx context.Context) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = os.Remove(filepath.Join(s.Dir, allowedName))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return errors.Join(os.RemoveAll(filepath.Join(s.Dir, copiesName)), err)
+}
+
+// lock takes the lock under which everything here is written.
+func (s Store) lock(ctx context.Context) (release func(), err error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	wait := s.LockWait
+	if wait == 0 {
+		wait = defaultLockWait
+	}
+	release, held, err := statefile.WaitLock(ctx, filepath.Join(s.Dir, lockName), time.Now().Add(wait), nil)
+	if err != nil {
+		return nil, fmt.Errorf("locking the repository settings: %w", err)
+	}
+	if held {
+		return nil, errLocked
+	}
+	return release, nil
+}
+
+// write writes the copy for slug; the caller holds the lock.
+func (s Store) write(slug string, c Copy) error {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	path := s.Path(slug)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return statefile.WriteFile(path, data)
+}
+
+func (s Store) now() time.Time {
+	if s.Now == nil {
+		return time.Now().UTC()
+	}
+	return s.Now().UTC()
+}
