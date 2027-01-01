@@ -75,6 +75,16 @@ func (s Store) Allowed(id Identity, root, slug, authority string) (bool, error) 
 	return allowed, err
 }
 
+// MayBeAllowed reports whether there is a yes for the checkout at root and the project slug,
+// whoever's settings it is for: without an answer nothing says whose they would be. It is
+// true as well when the decisions cannot be read.
+func (s Store) MayBeAllowed(id Identity, root, slug string) bool {
+	list, err := s.decisions()
+	return err != nil || slices.ContainsFunc(list, func(d Decision) bool {
+		return d.Allowed && d.Identity == id && d.Root == root && d.Slug == slug
+	})
+}
+
 // decided is Decided, with the error of decisions.
 func (s Store) decided(id Identity, root, slug, authority string) (allowed, decided bool, err error) {
 	question := Decision{Identity: id, Root: root, Slug: slug, Authority: authority}

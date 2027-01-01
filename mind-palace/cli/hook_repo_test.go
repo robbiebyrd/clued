@@ -2398,3 +2398,156 @@ func TestTheFirstLinesOfATranscriptGoByTheFirstFolder(t *testing.T) {
 		t.Errorf("lines = %q, want the first ones masked", parts)
 	}
 }
+
+// holdCopies holds the lock of the copies, as another process that writes them does.
+func holdCopies(t *testing.T, configDir string) (release func()) {
+	t.Helper()
+	release, held, err := statefile.TryLock(filepath.Join(configDir, "repositories.lock"))
+	if err != nil || held {
+		t.Fatal(held, err)
+	}
+	return sync.OnceFunc(release)
+}
+
+// While another process has the lock the server cannot be asked. That holds back what
+// there can be settings for, and nothing else.
+func TestACallThatCannotAskNowHoldsItsCaptureBack(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	blog, plain := checkout(t, blogOrigin), checkout(t, "")
+	strict := masking(blogSlug, `CUSTOMER-[0-9]+`, nil)
+	t.Run("a repository without a copy", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		asked := r.answers(blogSlug, strict, 0)
+		release := holdCopies(t, r.configDir)
+		r.line(blog, "line "+customer)
+		r.heldBack(1, reposettings.ErrAskLater.Error(), func() { r.event("PostToolUse", blog, "words "+customer) })
+		release()
+		r.event("PostToolUse", blog, "ls")
+		r.waiting(0)
+		events, _ := r.eventsOf(claudeSession)
+		if strings.Count(events, "\n") != 2 || strings.Contains(events+r.lines(), customer) || !strings.Contains(r.lines(), "[REDACTED") || asked() != 1 {
+			t.Errorf("sent = %s, %s after %d requests; want both events and the line masked", events, r.lines(), asked())
+		}
+	})
+	t.Run("one with a stale answer", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now().Add(-time.Hour))
+		defer holdCopies(t, r.configDir)()
+		r.event("PostToolUse", blog, customer)
+		r.waiting(0)
+		if events, _ := r.eventsOf(claudeSession); events == "" || strings.Contains(events, customer) {
+			t.Errorf("sent = %s, want it at once by the copy", events)
+		}
+	})
+	for name, dir := range map[string]string{"a checkout without its yes": plain, "no repository": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			defer holdCopies(t, r.configDir)()
+			r.wait("sid-x", checkout(t, ""), map[string]any{"prompt": customer}) // and as another one's
+			r.event("PostToolUse", dir, customer)
+			r.waiting(0)
+			for _, id := range []string{claudeSession, "sid-x"} {
+				if events, _ := r.eventsOf(id); !strings.Contains(events, customer) {
+					t.Errorf("sent of %s = %s, want it at once as the machine's own configuration has it", id, events)
+				}
+			}
+		})
+	}
+	t.Run("a checkout with its yes", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		app := appFor(r.configPath)
+		id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+		place, err := app.repoPlace(t.Context(), plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.repoStore().Decide(t.Context(), reposettings.Decision{Identity: id, Root: place.root, Slug: place.project.Slug, Authority: "project:x", Allowed: true, At: time.Now()},
+			func() (reposettings.Identity, bool) { return id, true }); err != nil {
+			t.Fatal(err)
+		}
+		defer holdCopies(t, r.configDir)()
+		r.heldBack(1, reposettings.ErrAskLater.Error(), func() { r.event("PostToolUse", plain, "words") })
+	})
+	t.Run("not linked", func(t *testing.T) {
+		path, _ := relayConfig(t, "", "")
+		defer holdCopies(t, filepath.Dir(path))()
+		app := appFor(path)
+		app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, blog), true)
+		if lines := fileLines(t, filepath.Join(filepath.Dir(path), "hook.log")); app.holdsBack() || len(lines) != 0 {
+			t.Errorf("holds back: %v, hook.log = %q", app.holdsBack(), lines)
+		}
+	})
+}
+
+// Each way in which a request ends has its value.
+func TestHowARenewalEnded(t *testing.T) {
+	blog := checkout(t, blogOrigin)
+	for name, tc := range map[string]struct {
+		how      renewal
+		requests int
+		with     func(t *testing.T, r *claudeRelay, place *repoPlace, id *reposettings.Identity) context.Context
+	}{
+		"an answer": {asked, 1, nil},
+		"a folder that the machine excludes": {askNothing, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+			raw, _ := os.ReadFile(r.configPath)
+			raw = bytes.Replace(raw, []byte("{"), []byte(`{"excludePaths":["`+blog+`"],`), 1)
+			if err := os.WriteFile(r.configPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return t.Context()
+		}},
+		"no slug": {askNothing, 0, func(t *testing.T, _ *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+			place.project.Slug = ""
+			return t.Context()
+		}},
+		"the lock is held": {askLater, 0, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			t.Cleanup(holdCopies(t, r.configDir))
+			return t.Context()
+		}},
+		"no time is left": {askLater, 0, func(t *testing.T, _ *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx
+		}},
+		"another login": {askLater, 0, func(t *testing.T, _ *claudeRelay, _ *repoPlace, id *reposettings.Identity) context.Context {
+			id.Credential = "another"
+			return t.Context()
+		}},
+		"a 503": {asked, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			r.srv.answer = func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(503); return true }
+			return t.Context()
+		}},
+		"no answer in time": {asked, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			r.srv.answer = func(_ http.ResponseWriter, req *http.Request) bool { <-req.Context().Done(); return true }
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			t.Cleanup(cancel)
+			return ctx
+		}},
+		"an answer that cannot be kept": {askedNotKept, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			answer := r.srv.answer
+			r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				t.Cleanup(holdCopies(t, r.configDir))
+				return answer(w, req)
+			}
+			return t.Context()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			r.answers(blogSlug, repoAnswer(blogSlug, nil), 0)
+			app, ctx := appFor(r.configPath), t.Context()
+			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+			place, err := app.repoPlace(ctx, blog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.with != nil {
+				ctx = tc.with(t, r, &place, &id)
+			}
+			how, _, err := app.renewPlace(ctx, place, id)
+			if n := len(r.requests()); how != tc.how || n != tc.requests {
+				t.Errorf("renewPlace = %v, %v after %d requests, want %v after %d", how, err, n, tc.how, tc.requests)
+			}
+		})
+	}
+}

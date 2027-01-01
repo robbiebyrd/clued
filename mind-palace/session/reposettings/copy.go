@@ -39,8 +39,8 @@ const (
 )
 
 var (
-	// ErrNotAsked is Renew without a request.
-	ErrNotAsked = errors.New("the server was not asked")
+	// ErrAskLater is Renew without a request, since it cannot be made now. A later call can.
+	ErrAskLater = errors.New("the server could not be asked now")
 	// ErrNotKept is Renew with the server's own word on the settings, which could not be
 	// written. They are not on this machine.
 	ErrNotKept = errors.New("the server's answer could not be kept")

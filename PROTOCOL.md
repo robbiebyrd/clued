@@ -481,8 +481,9 @@ panic there is logged without its value, and the listeners run.
 repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
-strictest settings cannot be told, or the server answered about a repository that had no
-answer here and the answer could not be written. A folder in no repository, a repository without a copy or without the yes it needs, and a server that
+strictest settings cannot be told. So is a background run that was due to ask for the settings
+of a repository without an answer here, and could not ask now or could not write
+the answer (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
 `repositories-folders.json` cannot be read (section 8, "Excluded folders"):
 
@@ -5240,8 +5241,8 @@ answer about that repository: there is no copy, or one of another server or logi
 without an answer. After a 401 or 403 it asks again after 10 minutes, and after a 404 after an hour. It asks
 once for a project in one process, and a request has the same 1.8 seconds. A checkout for which nothing
 is asked (below) does not count: another one of the project still asks. Without an answer
-the machine's own configuration applies, as in a hook of that repository. When the request cannot be
-sent, when the server answered and that could not be written, or when the time of the capture is over, the data waits. A copy that
+the machine's own configuration applies, as in a hook of that repository. When the time of the
+capture is over, the data waits. A copy that
 cannot be read is not asked for again here, and what goes by it waits until a hook in that
 repository has renewed it. One with an answer, however old, is used as it is.
 
@@ -5255,6 +5256,19 @@ asked:
   what Clued Cloud adds to them): the event's `cwd` or the top folder of its
   repository, by its name or by where its symlinks lead, and also when that cannot
   be told. The copy on disk still applies there.
+
+**When the data waits.** With a copy that has an answer for this server and login, the capture goes by that, however the request
+ends. Without one, the end of the request decides, for the repository of the event and for another one:
+
+| What happened | The data |
+|---|---|
+| Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
+| It cannot be asked now: another process holds the lock of the copies for 500 ms, or the lock or the fetch's number cannot be written, the time was used up before the request, the login changed during the call, or no request can be sent with the configured server | waits for a later call |
+| The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
+| The server answered, also with a 401, 403 or 404, and that could not be written | waits for a later call |
+
+In a checkout that needs a yes and has none (section 2.6, step 4), and so in a folder that is in no repository, nothing of an
+answer would apply, and nothing waits for one. When the decisions about checkouts cannot be read it can have one.
 
 **The strictest settings.** For data of which nothing will ever tell the repository (section
 4.2.1 has the cases) a hook takes the machine's own configuration with the excluded folders, and

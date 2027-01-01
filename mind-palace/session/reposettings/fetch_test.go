@@ -483,8 +483,8 @@ func TestRenewDoesNotAskForWhatItCannotKeep(t *testing.T) {
 		t.Fatal(held, err)
 	}
 	defer release()
-	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
-		t.Errorf("without the lock Renew = %+v, %v, %v; want ErrLocked", got, written, err)
+	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) || !errors.Is(err, reposettings.ErrAskLater) {
+		t.Errorf("without the lock Renew = %+v, %v, %v; want ErrLocked before the request", got, written, err)
 	}
 }
 
@@ -503,8 +503,8 @@ func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
 			t.Cleanup(release)
 			result(quoted(t, a))(w, r)
 		})
-		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
-			t.Errorf("Renew = %+v, %v, %v; want ErrLocked", got, written, err)
+		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) || !errors.Is(err, reposettings.ErrNotKept) {
+			t.Errorf("Renew = %+v, %v, %v; want ErrLocked after the answer", got, written, err)
 		}
 	})
 	t.Run("the write fails", func(t *testing.T) {

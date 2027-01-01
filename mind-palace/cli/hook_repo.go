@@ -167,19 +167,18 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		renew = !has || c.Stale(time.Now(), id)
 	}
 	if renew && !session.NoCapture() {
-		sent, _, err := a.renewPlace(ctx, place)
+		how, _, err := a.renewPlace(ctx, place, id)
 		if err != nil {
 			o.problems = append(o.problems, err)
 		}
-		if errors.Is(err, reposettings.ErrNotKept) {
-			// What is set there is not on this machine, unless an older answer is.
-			if c, has := a.repoStore().Read(place.project.Slug); c.Unanswered(has, time.Now(), id) {
-				return o
-			}
-			o.askedErr = err
+		if background && a.waitsFor(place, id, how) {
+			return o
 		}
-		if sent {
+		if how.sent() {
 			o.asked = place.project.Slug
+		}
+		if how == askedNotKept {
+			o.askedErr = err
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
@@ -270,7 +269,8 @@ func (a *App) repoAt(ctx context.Context, place repoPlace, id reposettings.Ident
 // renewRepo asks the server for the settings of the repository that dir is in, within
 // wait, and reports whether the outcome is in the copy. A problem is in hook.log.
 func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) bool {
-	if !a.ownSessionConfig().Remote() {
+	id, linked := reposettings.IdentityOf(a.ownSessionConfig())
+	if !linked {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -278,7 +278,7 @@ func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) boo
 	place, err := a.repoPlace(ctx, dir)
 	written := false
 	if err == nil {
-		_, written, err = a.renewPlace(ctx, place)
+		_, written, err = a.renewPlace(ctx, place, id)
 	}
 	if err != nil {
 		a.repoProblem(err)
@@ -286,30 +286,78 @@ func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) boo
 	return written
 }
 
-// renewPlace asks the server for the settings of the repository at place, and reports
-// whether it sent the request and whether the outcome is in the copy. It asks nothing when the machine is not linked to
-// a server, and nothing for a folder that the machine's own excludePaths cover: not
-// even the name of such a repository leaves the machine. A server that gave no answer
-// is no error; the copy has the time.
-func (a *App) renewPlace(ctx context.Context, place repoPlace) (sent, written bool, err error) {
+// renewal is how a request for the settings of a repository ended. Two values are for one
+// that was not sent, since only what is not to be asked at all leaves the machine's own
+// configuration in force (waitsFor).
+type renewal int
+
+const (
+	askNothing   renewal = iota // nothing is asked about this folder, now or later
+	askLater                    // the request could not be sent now, and a later call can send it
+	askedNotKept                // the server answered, and that could not be written
+	asked                       // what the server said is in the copy, or it gave no answer
+)
+
+// sent reports whether there was a request.
+func (r renewal) sent() bool { return r == askedNotKept || r == asked }
+
+// waitsFor reports whether the data of the repository at place waits after such a renewal:
+// there are settings for it that this machine does not have, or can be, and a later call
+// will know. So it is without an answer for the login id in the copy, and where one would
+// apply: in a checkout that needs a yes and has none nothing of it does.
+func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) bool {
+	if how != askLater && how != askedNotKept {
+		return false
+	}
+	store, slug := a.repoStore(), place.project.Slug
+	if c, has := store.Read(slug); !c.Unanswered(has, time.Now(), id) {
+		return false
+	}
+	return place.project.Source == clientcfg.ProjectFromOrigin || store.MayBeAllowed(id, place.root, slug)
+}
+
+// renewPlace asks the server for the settings of the repository at place, for a call of a
+// machine linked as id, and reports whether the outcome is in the copy. It asks nothing
+// for a folder that the machine's own excludePaths cover: not even the name of such a
+// repository leaves the machine. A server that gave no answer is no error; the copy has
+// the time.
+func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.Identity) (how renewal, written bool, err error) {
 	own := a.ownSessionConfig()
-	id, linked := reposettings.IdentityOf(own)
-	if !linked || ownExcludes(ctx, own, place.dir, place.root) {
-		return false, false, nil
+	current := func() (reposettings.Identity, bool) { return reposettings.IdentityOf(a.ownSessionConfig()) }
+	if now, _ := reposettings.IdentityOf(own); now != id {
+		return askLater, false, errLoginChanged
+	}
+	if ownExcludes(ctx, own, place.dir, place.root) {
+		return askNothing, false, nil
+	}
+	if !session.SafeID(place.project.Slug) { // no copy can have this name
+		return askNothing, false, fmt.Errorf("the project slug %q is no safe file name", place.project.Slug)
 	}
 	client, ok := remote.FromConfig(own)
 	if !ok {
 		// The client's error can hold the address, and a login in it.
-		return false, false, errors.New("no requests can be sent with the configured server")
+		return askLater, false, errors.New("no requests can be sent with the configured server")
+	}
+	if ctx.Err() != nil {
+		return askLater, false, fmt.Errorf("%w: the time was used up", reposettings.ErrAskLater)
 	}
 	// The listeners' requests have shorter deadlines than an exchange may take, and
 	// share its token. When it fails, Renew finds out why and keeps or clears the copy.
 	_ = client.Authenticate(ctx)
-	_, written, err = a.repoStore().Renew(ctx, client, place.project.Slug, id, func() (reposettings.Identity, bool) {
-		return reposettings.IdentityOf(a.ownSessionConfig())
-	})
-	return !errors.Is(err, reposettings.ErrNotAsked), written, err
+	_, written, err = a.repoStore().Renew(ctx, client, place.project.Slug, id, current)
+	switch now, _ := current(); {
+	case now != id:
+		return askLater, written, errLoginChanged
+	case errors.Is(err, reposettings.ErrAskLater):
+		return askLater, written, err
+	case errors.Is(err, reposettings.ErrNotKept):
+		return askedNotKept, written, err
+	}
+	return asked, written, err
 }
+
+// errLoginChanged is for a call that began with another login than the machine has now.
+var errLoginChanged = errors.New("the login changed during the call")
 
 var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
 
@@ -472,7 +520,7 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	known := &a.sess.repos
 	id, _ := reposettings.IdentityOf(a.sessionConfig())
 	if now, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked || now != id {
-		return nil, errors.New("the login changed during the call")
+		return nil, errLoginChanged
 	}
 	// The one for all that no repository can be told for.
 	strictest := func() (*repoStored, error) {
@@ -557,13 +605,12 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 // askForRepo asks the server for the settings of another repository than the event's,
 // once in a process, when no answer for the login id is there (Copy.Unanswered): a
 // session can have begun there while the server was away. It is the request, with the
-// limit, by which lookUpRepo asks for the event's own. That the server gives no answer is
-// no error, and the machine's own configuration applies. A copy that cannot be read is
-// left to unread: a request that fails would put one without settings in its place. The
-// error is for a request that could not be sent, for an answer that could not be kept, and
-// for a capture whose time is over: the data waits. Only what came of a request that was
-// sent, or may have been, is remembered. A checkout that the machine's own excludePaths
-// cover sends none, and another one of the project still does.
+// limit, by which lookUpRepo asks for the event's own, and the same outcomes make the data
+// wait (waitsFor): the error says so. A copy that cannot be read is left to unread: a
+// request that fails would put one without settings in its place.
+//
+// Only what came of a request that was sent, or may have been, is remembered. A checkout
+// about which nothing is asked sends none, and another one of the project still does.
 func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.Identity) error {
 	known, slug := &a.sess.repos, place.project.Slug
 	c, has := a.repoStore().Read(slug)
@@ -571,37 +618,43 @@ func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.I
 		return nil
 	}
 	if err, done := known.asked[slug]; done {
+		if err != nil && !a.waitsFor(place, id, askedNotKept) {
+			err = nil
+		}
 		return err
 	}
 	type outcome struct {
-		sent    bool
+		how     renewal
 		problem error
 	}
 	o, err := within(ctx, repoRenewTimeout, func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout-repoApplyReserve)
 		defer cancel()
-		sent, _, err := a.renewPlace(ctx, place)
-		return outcome{sent, err}, nil
+		how, _, err := a.renewPlace(ctx, place, id)
+		return outcome{how, err}, nil
 	})
-	if now, _ := reposettings.IdentityOf(a.ownSessionConfig()); err == nil && now != id {
-		err = errors.New("the login changed during the call")
-	}
-	switch {
-	case err != nil: // also of a request that is on its way
-	case !o.sent:
-		return o.problem
-	case errors.Is(o.problem, reposettings.ErrNotKept):
-		err = o.problem
-	case ctx.Err() != nil:
+	if err == nil && ctx.Err() != nil {
 		err = errors.New("the time of the capture is over")
-	case o.problem != nil: // the server gave no answer, and the time of that is not kept
+	}
+	if err != nil { // the request can be on its way all the same
+		o = outcome{askedNotKept, err}
+	}
+	if o.how.sent() {
+		if known.asked == nil {
+			known.asked = map[string]error{}
+		}
+		known.asked[slug] = nil
+		if o.how == askedNotKept {
+			known.asked[slug] = o.problem
+		}
+	}
+	if a.waitsFor(place, id, o.how) {
+		return o.problem
+	}
+	if o.problem != nil {
 		a.repoProblem(o.problem)
 	}
-	if known.asked == nil {
-		known.asked = map[string]error{}
-	}
-	known.asked[slug] = err
-	return err
+	return nil
 }
 
 // copyThere reports whether there is a file of a copy for slug, or that cannot be told.
