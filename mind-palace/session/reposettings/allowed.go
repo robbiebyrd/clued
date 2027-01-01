@@ -15,6 +15,9 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
+// errDamagedDecisions is a file of the decisions of which not all can be read.
+var errDamagedDecisions = errors.New("the decisions about checkouts cannot all be read")
+
 // Root is the folder of a checkout that a decision is for: the top folder of the
 // repository that dir is in, else dir, absolute and without symlinks. Those stay when
 // the file system does not answer soon; a decision is then not found.
@@ -58,21 +61,37 @@ func (d Decision) complete() bool {
 // holds. decided is false when nothing was said, when a part of the question is empty,
 // and when the decisions cannot be read.
 func (s Store) Decided(id Identity, root, slug, authority string) (allowed, decided bool) {
+	allowed, decided, _ = s.decided(id, root, slug, authority)
+	return allowed, decided
+}
+
+// Allowed is whether there is a yes, as in Decided. The error says that there can be a
+// decision which could not be read, so that false is no answer.
+func (s Store) Allowed(id Identity, root, slug, authority string) (bool, error) {
+	allowed, decided, err := s.decided(id, root, slug, authority)
+	if decided {
+		err = nil
+	}
+	return allowed, err
+}
+
+// decided is Decided, with the error of decisions.
+func (s Store) decided(id Identity, root, slug, authority string) (allowed, decided bool, err error) {
 	question := Decision{Identity: id, Root: root, Slug: slug, Authority: authority}
 	if !question.complete() {
-		return false, false
+		return false, false, nil
 	}
-	list, _ := s.decisions()
+	list, err := s.decisions()
 	for _, d := range list {
 		if !d.about(question) {
 			continue
 		}
 		if !d.Allowed {
-			return false, true
+			return false, true, err
 		}
 		decided = true
 	}
-	return decided, decided
+	return decided, decided, err
 }
 
 // Decide records d in place of an earlier answer to the same question. d must name all
@@ -92,7 +111,7 @@ func (s Store) Decide(ctx context.Context, d Decision, current func() (Identity,
 		return ErrNotLinked
 	}
 	list, err := s.decisions()
-	if err != nil {
+	if err != nil && !errors.Is(err, errDamagedDecisions) {
 		return err
 	}
 	data, err := json.Marshal(append(slices.DeleteFunc(list, d.about), d))
@@ -103,7 +122,8 @@ func (s Store) Decide(ctx context.Context, d Decision, current func() (Identity,
 }
 
 // decisions is each decision in the file that decodes alone and is complete: nothing
-// without the file, and nothing when it holds no list, which Decide then writes anew.
+// without the file. With errDamagedDecisions there was something else in it, or no list;
+// Decide then writes it anew.
 func (s Store) decisions() ([]Decision, error) {
 	if err := s.checkDir(); err != nil {
 		return nil, err
@@ -117,14 +137,16 @@ func (s Store) decisions() ([]Decision, error) {
 	}
 	var entries []json.RawMessage
 	if json.Unmarshal(data, &entries) != nil {
-		return nil, nil
+		return nil, errDamagedDecisions
 	}
 	var list []Decision
 	for _, entry := range entries {
 		var d Decision
-		if json.Unmarshal(entry, &d) == nil && d.complete() {
-			list = append(list, d)
+		if json.Unmarshal(entry, &d) != nil || !d.complete() {
+			err = errDamagedDecisions
+			continue
 		}
+		list = append(list, d)
 	}
-	return list, nil
+	return list, err
 }

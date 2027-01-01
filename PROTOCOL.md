@@ -448,7 +448,8 @@ answers first) and timeout:
 Each call works in this order, with and without `--background`:
 
 1. It loads the machine's own configuration (section 11.1) and decodes the
-   payload.
+   payload. In remote mode `excludePaths` also gets the folders that Clued Cloud
+   excludes in any checkout of this machine (section 8, "Excluded folders").
 2. In remote mode it finds the repository of the event's `cwd` (of the
    process's working directory when there is none): its top folder and the slug
    of its project (section 7.2).
@@ -462,16 +463,17 @@ Each call works in this order, with and without `--background`:
    the copy applies without a yes to it for that checkout. A value that would let
    more be captured or sent than the machine's own is held back. More than 24
    hours after the server's last answer only the values that tighten and the
-   joined lists apply.
+   joined lists apply. The folders that the copy adds to `excludePaths` are kept for
+   the other processes, and theirs are in this configuration too.
 5. It runs the listeners. None of them reads the configuration before that.
 
 Steps 2 to 4 have 2 s in all, in both runs, whatever holds them up: after that the
-listeners run with the machine's own configuration, and what the steps still find
+listeners run with the configuration of step 1, and what the steps still find
 is not used. git and the server have the first 1.8 s of it, so that the copy on
 disk is still used when the server does not answer. In local mode the steps do
 nothing. Any other problem (the 2 s were over, git did not answer in time, the repository's `mind-palace.config.yaml` does not load, the
-copy cannot be written) is one `hook.log` line `repository settings: <problem>`,
-and a repository that could not be found gets the machine's own configuration. A
+copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings: <problem>`,
+and a repository that could not be found gets the configuration of step 1. A
 panic there is logged without its value, and the listeners run.
 
 Without `--background` the synchronous listeners run one after the other in
@@ -5167,6 +5169,39 @@ asked:
 The copy is `<config dir>/repositories/<slug>.json`, mode 0600. It holds the
 answer, when it was given and the server's address with a hash of the credential,
 never the credential itself.
+
+**Excluded folders.** A folder that Clued Cloud excludes in one repository is
+excluded in every process of the machine, as an entry of its own `excludePaths` is:
+a session that was in it stores nothing, whichever repository its later events are
+in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders for each
+checkout:
+
+```json
+[{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "folders": ["/src/shop/fixtures/customers"]}]
+```
+
+- `folders` is what the copy adds to the machine's own `excludePaths` in the checkout
+  whose top folder is `root`: a workspace's or project's entry below `root`, a
+  policy's as it is written. It holds no note, no guidance and no other setting.
+- A hook writes it, under the lock of the copies, when the copy for the repository of
+  its event gives other folders than the file has. A copy that the server cleared, one
+  that excludes nothing and a checkout without the yes it needs give none, and the
+  checkout goes from the file. A copy or a yes that cannot be read changes nothing, nor
+  does a copy about which the server has said nothing yet. A write also drops the
+  checkouts of another server or login, which count for nothing, and those whose
+  `root` is not there any more.
+- In remote mode every hook, command and MCP server reads it with the config file, a hook
+  again after it found its repository; one that goes on running keeps what it read, as it
+  does with the config file. `excludePaths` is then the machine's own entries in their order,
+  followed by the folders of all checkouts, sorted, without those that the machine's
+  entries hold. The list, and the hash of it that the capture keeps with what it knows of a
+  session (section 4.4), is therefore the same in every repository. A change of the
+  file is a change of `excludePaths`.
+- When it cannot be written, the hook still excludes the folders of its own checkout.
+- One that cannot be read at all gives no folders and is not replaced. Of a damaged one the
+  entries that can be read count; the next hook with a copy writes it anew, with a line in
+  `hook.log`, and each checkout that was lost counts again after the next hook there.
+- In local mode nothing reads it.
 
 ## 9. The command line
 

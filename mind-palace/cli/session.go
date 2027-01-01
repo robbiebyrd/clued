@@ -47,6 +47,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
@@ -96,7 +97,7 @@ type sessionState struct {
 	cfg        *session.Config
 	store      session.Store
 	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
-	// cfg is the machine's own.
+	// cfg is the machine's (machineConfig).
 	repo *repoState
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
@@ -116,14 +117,25 @@ type sessionState struct {
 // of the event's repository (beforeListeners).
 func (a *App) sessionConfig() session.Config {
 	if a.sess.cfg == nil {
-		cfg := a.ownSessionConfig()
+		cfg := a.machineConfig()
 		a.sess.cfg = &cfg
 	}
 	return *a.sess.cfg
 }
 
-// ownSessionConfig is the machine's own configuration as it is now, without what
-// Clued Cloud sets for a repository.
+// machineConfig is the configuration of a process that has no repository: the machine's
+// own, on a linked machine with the folders that Clued Cloud excludes in any of its
+// checkouts.
+func (a *App) machineConfig() session.Config {
+	cfg := a.ownSessionConfig()
+	if id, linked := reposettings.IdentityOf(cfg); linked {
+		cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, a.repoStore().Folders(id))
+	}
+	return cfg
+}
+
+// ownSessionConfig is the machine's own configuration as it is now, without anything
+// that Clued Cloud sets for a repository.
 func (a *App) ownSessionConfig() session.Config {
 	return session.LoadConfig(a.sess.configPath)
 }

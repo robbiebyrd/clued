@@ -44,7 +44,7 @@ type repoPlace struct {
 }
 
 // repoOutcome is what the step before the listeners found: no state when the machine's
-// own configuration stays, and the problems for hook.log.
+// configuration stays, and the problems for hook.log.
 type repoOutcome struct {
 	state    *repoState
 	problems []error
@@ -54,8 +54,8 @@ type repoOutcome struct {
 var lookUpRepo = (*App).lookUpRepo
 
 // beforeListeners builds the configuration for the repository of the event, in place
-// of the machine's own that hookRunCmd has loaded, so that no listener reads another
-// one. A problem is a line in hook.log and leaves the machine's own configuration, or
+// of the machine's that hookRunCmd has loaded (machineConfig), so that no listener reads
+// another one. A problem is a line in hook.log and leaves the machine's configuration, or
 // the one that the copy on disk gives when only the renewal failed.
 //
 // The work can hang where no context reaches, in a file system that is away or a child
@@ -125,7 +125,10 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
-	o.state = a.repoAt(place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
+	o.state, err = a.repoAt(ctx, place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
+	if err != nil {
+		o.problems = append(o.problems, err)
+	}
 	return o
 }
 
@@ -149,21 +152,45 @@ func (a *App) repoFor(ctx context.Context, dir string, use reposettings.Use) *re
 		a.repoProblem(err)
 		return nil
 	}
-	return a.repoAt(place, id, use)
+	r, err := a.repoAt(ctx, place, id, use)
+	if err != nil {
+		a.repoProblem(err)
+	}
+	return r
 }
 
-// repoAt is repoFor for the repository at place, on a machine linked as id.
-func (a *App) repoAt(place repoPlace, id reposettings.Identity, use reposettings.Use) *repoState {
+// repoAt is repoFor for the repository at place, on a machine linked as id. The folders
+// that the copy excludes are kept for every other process, and theirs are in this
+// configuration. The error is of that alone: there is a state all the same, with the
+// folders of this checkout and those that were kept before.
+func (a *App) repoAt(ctx context.Context, place repoPlace, id reposettings.Identity, use reposettings.Use) (*repoState, error) {
 	r := &repoState{dir: place.dir, root: place.root, project: place.project, id: id}
 	store := a.repoStore()
 	r.copy, r.has = store.Read(r.project.Slug)
 	use.Root = r.root
 	use.Allowed = r.project.Source == clientcfg.ProjectFromOrigin
+	var err error
 	if !use.Allowed && r.has {
-		use.Allowed, _ = store.Decided(id, r.root, r.project.Slug, r.copy.Answer.Authority())
+		use.Allowed, err = store.Allowed(id, r.root, r.project.Slug, r.copy.Answer.Authority())
 	}
 	r.applied = reposettings.Effective(a.sess.configPath, r.copy, r.has, id, use)
-	return r
+	folders := r.applied.Excluded()
+	// What could not be read, a copy or a yes, frees no folder.
+	if err == nil && r.has && r.copy.Told(id) {
+		err = store.KeepFolders(ctx, id, r.root, folders, func() (reposettings.Identity, bool) {
+			// Asked under the lock of the copies. When another process has renewed this
+			// one since, its folders are the present ones, and that process keeps them.
+			if now, _ := store.Read(r.project.Slug); now.Fetch != r.copy.Fetch {
+				return reposettings.Identity{}, false
+			}
+			return reposettings.IdentityOf(a.ownSessionConfig())
+		})
+		if errors.Is(err, reposettings.ErrNotLinked) {
+			err = nil
+		}
+	}
+	r.applied.Config.ExcludePaths = reposettings.JoinFolders(r.applied.Own.ExcludePaths, append(store.Folders(id), folders...))
+	return r, err
 }
 
 // renewRepo asks the server for the settings of the repository that dir is in, within

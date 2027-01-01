@@ -22,8 +22,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 const (
@@ -133,8 +135,8 @@ func repoApp(t *testing.T, keys map[string]any) *App {
 func appFor(path string) *App {
 	app := New()
 	app.sess.configPath = path
-	own := app.ownSessionConfig()
-	app.sess.cfg = &own
+	cfg := app.machineConfig()
+	app.sess.cfg = &cfg
 	return app
 }
 
@@ -672,5 +674,365 @@ func TestAProblemOfTheStepIsOneLine(t *testing.T) {
 	}
 	if asked := srv.asked(); len(asked) != 0 {
 		t.Errorf("requests = %q", asked)
+	}
+}
+
+// excludingAnswer is an answer for slug that excludes folders of its repository.
+func excludingAnswer(slug string, folders ...string) reposettings.Answer {
+	a := repoAnswer(slug, nil)
+	if len(folders) > 0 {
+		var s reposettings.Setting
+		for _, folder := range folders {
+			s.Entries = append(s.Entries, reposettings.Entry{Value: folder, From: reposettings.FromProject})
+		}
+		a.Settings["excludePaths"] = s
+	}
+	return a.WithRevision()
+}
+
+// folderIn is the folder name of the checkout dir, as the client resolves it.
+func folderIn(t *testing.T, dir, name string) string {
+	t.Helper()
+	return filepath.Join(reposettings.Root(t.Context(), dir), name)
+}
+
+// hookIn is the App of a hook of its own in dir, after its step before the listeners.
+func hookIn(t *testing.T, path, dir string) *App {
+	t.Helper()
+	app := appFor(path)
+	app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPre, dir), false)
+	return app
+}
+
+func wantExcluded(t *testing.T, app *App, want ...string) {
+	t.Helper()
+	if got := app.sessionConfig().ExcludePaths; !slices.Equal(got, want) {
+		t.Errorf("excludePaths = %q, want %q", got, want)
+	}
+}
+
+func TestAFolderExcludedInOneRepositoryIsExcludedInAHookOfAnother(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets, drafts := folderIn(t, blog, "secrets"), folderIn(t, shop, "drafts")
+	// The last one is an entry of the machine's too.
+	own := []string{"/z/own", "/a/own", folderIn(t, blog, "both")}
+	first := repoApp(t, srv.linked(map[string]any{"excludePaths": own}))
+	path := first.sess.configPath
+	keep(t, first, blogSlug, excludingAnswer(blogSlug, "secrets", "both"), time.Now())
+	keep(t, first, shopSlug, excludingAnswer(shopSlug, "drafts"), time.Now())
+	hookIn(t, path, blog)
+	inShop := hookIn(t, path, shop)
+	inBlog := hookIn(t, path, blog)
+	added := []string{secrets, drafts}
+	slices.Sort(added)
+	want := slices.Concat(own, added)
+	wantExcluded(t, inShop, want...)
+	wantExcluded(t, inBlog, want...)
+	wantExcluded(t, hookIn(t, path, t.TempDir()), want...) // in no repository
+	if a, b := exclusion.RulesHash(inShop.sessionConfig().ExcludePaths), exclusion.RulesHash(inBlog.sessionConfig().ExcludePaths); a != b {
+		t.Errorf("the hash of the list is %s in one repository and %s in the other", a, b)
+	}
+	// A command has no repository.
+	command := New()
+	command.sess.configPath = path
+	wantExcluded(t, command, want...)
+	// What the repository's own copy does is what it did before.
+	for _, c := range inShop.sess.repo.applied.Changes {
+		if value := slices.Concat(own, []string{drafts}); c.Key == "excludePaths" && !slices.Equal(c.Value.([]string), value) {
+			t.Errorf("the change names %q, want %q", c.Value, value)
+		}
+	}
+	if lines := repoLog(t, first); len(lines) != 0 {
+		t.Errorf("hook.log = %q", lines)
+	}
+}
+
+func TestTheFoldersHoldWhenTheRepositoryCannotBeTold(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := folderIn(t, blog, "secrets")
+	first := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{"/own"}}))
+	path := first.sess.configPath
+	keep(t, first, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	keep(t, first, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
+	hookIn(t, path, blog)
+
+	check := func(name string, app *App) {
+		t.Helper()
+		if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() {
+			t.Errorf("%s: the settings of a repository apply: %+v", name, app.sess.repo)
+		}
+		wantExcluded(t, app, "/own", secrets)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	noGit := appFor(path)
+	noGit.beforeListeners(ended, repoEvent(agenthook.KindToolPre, shop), false)
+	check("git does not answer", noGit)
+
+	release, prev := make(chan struct{}), lookUpRepo
+	left := make(chan struct{})
+	lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+		defer close(left)
+		<-release
+		return repoOutcome{}
+	}
+	t.Cleanup(func() { lookUpRepo = prev })
+	check("an abandoned step", hookIn(t, path, shop))
+	close(release)
+	<-left
+}
+
+func TestAnAnswerWithoutTheFolderFreesIt(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := folderIn(t, blog, "secrets")
+	for name, lose := range map[string]func(t *testing.T, app *App){
+		"another answer": func(t *testing.T, app *App) { keep(t, app, blogSlug, excludingAnswer(blogSlug), time.Now()) },
+		"a cleared copy": func(t *testing.T, app *App) {
+			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+			store := app.repoStore()
+			n, err := store.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			current := func() (reposettings.Identity, bool) { return id, true }
+			if _, written, err := store.Commit(t.Context(), blogSlug, n, id, current, reposettings.Outcome{Kind: reposettings.Gone}); err != nil || !written {
+				t.Fatal(written, err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := repoApp(t, srv.linked(nil))
+			path := app.sess.configPath
+			keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+			hookIn(t, path, blog)
+			wantExcluded(t, hookIn(t, path, shop), secrets)
+			lose(t, app)
+			wantExcluded(t, hookIn(t, path, blog))
+			wantExcluded(t, hookIn(t, path, shop))
+		})
+	}
+}
+
+// Of a checkout without an origin the folders count while there is a yes to it. A yes
+// that cannot be read is no reason to free them.
+func TestACheckoutThatIsNotAllowedHasNoFolders(t *testing.T) {
+	srv := newSettingsServer(t)
+	dir := checkout(t, "")
+	secrets, slug := folderIn(t, dir, "secrets"), strings.ToLower(filepath.Base(dir))
+	app := repoApp(t, srv.linked(nil))
+	path := app.sess.configPath
+	answer := excludingAnswer(slug, "secrets")
+	keep(t, app, slug, answer, time.Now())
+	wantExcluded(t, hookIn(t, path, dir))
+	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+	decide := func(allowed bool) {
+		t.Helper()
+		err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+			Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: allowed, At: time.Now(),
+		}, func() (reposettings.Identity, bool) { return id, true })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(true)
+	wantExcluded(t, hookIn(t, path, dir), secrets)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "repositories-allowed.json"), []byte("["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantExcluded(t, hookIn(t, path, dir), secrets)
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "decisions") {
+		t.Errorf("hook.log = %q, want one line", lines)
+	}
+	decide(false)
+	wantExcluded(t, hookIn(t, path, dir))
+}
+
+// A damaged copy must not free a folder, nor the one that is written in its place while
+// the server does not answer.
+func TestADamagedCopyFreesNoFolder(t *testing.T) {
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	t.Cleanup(away.Close)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := folderIn(t, blog, "secrets")
+	app := repoApp(t, map[string]any{"serverUrl": away.URL, "serverToken": repoToken})
+	path, file := app.sess.configPath, app.repoStore().Path(blogSlug)
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	hookIn(t, path, blog)
+	for name, damage := range map[string]func() error{
+		"damaged": func() error { return os.WriteFile(file, []byte("{"), 0o600) },
+		"missing": func() error { return os.Remove(file) },
+	} {
+		if err := damage(); err != nil {
+			t.Fatal(err)
+		}
+		wantExcluded(t, hookIn(t, path, blog), secrets)
+		background := appFor(path)
+		background.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, blog), true)
+		if r := background.sess.repo; r == nil || !r.has || !r.copy.LastAnswered.IsZero() {
+			t.Fatalf("%s: no copy without an answer was written: %+v", name, r)
+		}
+		wantExcluded(t, background, secrets)
+		wantExcluded(t, hookIn(t, path, shop), secrets)
+	}
+}
+
+// The process's own checkout counts also when it cannot be kept for the others.
+func TestTheFoldersOfTheCheckoutCountWithoutTheLock(t *testing.T) {
+	srv := newSettingsServer(t)
+	blog := checkout(t, blogOrigin)
+	app := repoApp(t, srv.linked(nil))
+	path := app.sess.configPath
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	release, held, err := statefile.TryLock(filepath.Join(filepath.Dir(path), "repositories.lock"))
+	if err != nil || held {
+		t.Fatal(held, err)
+	}
+	defer release()
+	wantExcluded(t, hookIn(t, path, blog), folderIn(t, blog, "secrets"))
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], reposettings.ErrLocked.Error()) {
+		t.Errorf("hook.log = %q, want one line of the lock", lines)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "repositories-folders.json")); !os.IsNotExist(err) {
+		t.Errorf("the folders were written without the lock (%v)", err)
+	}
+}
+
+func TestLocalModeReadsNoFolders(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	app := repoApp(t, srv.linked(nil))
+	path := app.sess.configPath
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	hookIn(t, path, blog)
+	wantExcluded(t, hookIn(t, path, shop), folderIn(t, blog, "secrets"))
+	if err := os.WriteFile(path, []byte(`{"excludePaths": ["/own"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{shop, blog} {
+		wantExcluded(t, hookIn(t, path, dir), "/own")
+	}
+}
+
+func TestACloudExcludedFolderIsStillAskedFor(t *testing.T) {
+	srv := newSettingsServer(t)
+	blog := checkout(t, blogOrigin)
+	secrets := filepath.Join(blog, "secrets")
+	if err := os.Mkdir(secrets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := repoApp(t, srv.linked(nil))
+	path := app.sess.configPath
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	wantExcluded(t, hookIn(t, path, blog), folderIn(t, blog, "secrets"))
+	srv.set(blogSlug, nil)
+	start := appFor(path)
+	start.beforeListeners(t.Context(), repoEvent(agenthook.KindSessionStart, secrets), false)
+	if asked := srv.asked(); !slices.Equal(asked, []string{reposettings.Path(blogSlug)}) {
+		t.Errorf("requests = %q, want one for the repository", asked)
+	}
+	wantExcluded(t, start) // the new answer excludes nothing
+}
+
+// In one session of Claude Code: what is sent while its events are in another repository
+// than the one with the folder that it was in.
+func TestASessionThatLeftAFolderCluedCloudExcludesStaysExcluded(t *testing.T) {
+	work, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := filepath.Join(blog, "secrets")
+	// relay is a machine after a hook of another session in the repository blog.
+	relay := func(t *testing.T, copied bool) *claudeRelay {
+		r := newClaudeRelay(t, nil)
+		if copied {
+			keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+		}
+		raw, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": "sid-other", "cwd": blog, "tool_name": "Bash"})
+		runRelay(t, r.configPath, string(raw))
+		r.writes()
+		return r
+	}
+	// nothing checks that no request stored anything. The context cache of the
+	// repository asks the server with two kinds of POST.
+	nothing := func(t *testing.T, r *claudeRelay) {
+		t.Helper()
+		stores := slices.DeleteFunc(r.writes(), func(request string) bool {
+			return strings.HasSuffix(request, "/memory-events") || strings.HasSuffix(request, "/sessions/find")
+		})
+		if len(stores) != 0 {
+			t.Errorf("requests = %q, want none that stores", stores)
+		}
+	}
+	t.Run("a line was inside", func(t *testing.T) {
+		r := relay(t, true)
+		r.line(secrets, "line a")
+		r.step(work, "b")
+		r.event("SessionEnd", work, "event c")
+		nothing(t, r)
+		r.want("")
+		r.waiting(0)
+	})
+	t.Run("only an event was inside", func(t *testing.T) {
+		r := relay(t, true)
+		r.event("PostToolUse", secrets, "event a")
+		r.step(work, "b")
+		nothing(t, r)
+		r.want("")
+	})
+	t.Run("the step before the listeners is abandoned", func(t *testing.T) {
+		r := relay(t, true)
+		prev := lookUpRepo
+		release, left := make(chan struct{}), make(chan struct{})
+		lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+			defer close(left)
+			<-release
+			return repoOutcome{}
+		}
+		t.Cleanup(func() { lookUpRepo = prev })
+		r.line(secrets, "line a")
+		r.step(work, "b")
+		nothing(t, r)
+		r.want("")
+		close(release)
+		<-left
+	})
+	t.Run("without the copy it is sent", func(t *testing.T) {
+		r := relay(t, false)
+		r.line(secrets, "line a")
+		r.step(work, "b")
+		r.want("b | a b")
+	})
+}
+
+// A hook that read a copy before another process renewed it must not put the folders of
+// the older answer in place of those of the present one.
+func TestAHookWithAnOlderCopyKeepsNoFolders(t *testing.T) {
+	srv := newSettingsServer(t)
+	blog := checkout(t, blogOrigin)
+	app := repoApp(t, srv.linked(nil))
+	path := app.sess.configPath
+	store := app.repoStore()
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	release, held, err := statefile.TryLock(filepath.Join(store.Dir, "repositories.lock"))
+	if err != nil || held {
+		t.Fatal(held, err)
+	}
+	var hook sync.WaitGroup
+	hook.Go(func() { hookIn(t, path, blog) })
+	// Time for the hook to read the copy and wait for the lock. With too little of it the
+	// hook reads the new copy, which gives no folders either.
+	time.Sleep(200 * time.Millisecond)
+	c, _ := store.Read(blogSlug)
+	c.Fetch++
+	c.Answer = excludingAnswer(blogSlug)
+	raw, _ := json.Marshal(c)
+	if err := statefile.WriteFile(store.Path(blogSlug), raw); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	hook.Wait()
+	wantExcluded(t, hookIn(t, path, t.TempDir()))
+	if lines := repoLog(t, app); len(lines) != 0 {
+		t.Errorf("hook.log = %q", lines)
 	}
 }

@@ -35,6 +35,7 @@ const (
 	lockName    = "repositories.lock"
 	numberName  = "repositories.seq" // the number of the last fetch, as text
 	allowedName = "repositories-allowed.json"
+	foldersName = "repositories-folders.json"
 )
 
 var (
@@ -347,20 +348,22 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	return s.write(slug, c)
 }
 
-// Logout removes every copy and every decision about a checkout. The machine must be
-// unlinked before: a fetch that commits later then finds that it is. The lock and the
-// number of the last fetch stay.
+// Logout removes every copy, every decision about a checkout and the excluded folders of
+// every checkout. The machine must be unlinked before: a fetch that commits later then
+// finds that it is. The lock and the number of the last fetch stay.
 func (s Store) Logout(ctx context.Context) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	err = os.Remove(filepath.Join(s.Dir, allowedName))
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
+	errs := []error{os.RemoveAll(filepath.Join(s.Dir, copiesName))}
+	for _, name := range []string{allowedName, foldersName} {
+		if err := os.Remove(filepath.Join(s.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return errors.Join(os.RemoveAll(filepath.Join(s.Dir, copiesName)), err)
+	return errors.Join(errs...)
 }
 
 // lock takes the lock under which everything here is written.
