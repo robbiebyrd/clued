@@ -156,13 +156,13 @@ func (m *mirror) stayed(mtime int64) (bool, error) {
 }
 
 // noteMoved keeps in Folders.Moved what the lines of a subagent say, before they count as
-// stored.
+// stored. No later pass looks at them again, so what cannot be told now is a move.
 func (m *mirror) noteMoved(r *Router) {
 	if m.folders == nil || *m.folders.Moved {
 		return
 	}
 	for _, r := range []*Router{r, m.folders.Main} {
-		if moved, err := r.Moved(m.ctx); moved && err == nil {
+		if moved, err := r.Moved(m.ctx); moved || err != nil {
 			*m.folders.Moved = true
 		}
 	}

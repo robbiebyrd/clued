@@ -210,8 +210,10 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 					return nil, err
 				}
 				if !st.Moved {
-					// Before they count as stored. What cannot be told now is no move.
-					st.Moved, _ = route.Moved(ctx)
+					// Before they count as stored: no later run looks at them again, so what
+					// cannot be told now is a move.
+					moved, err := route.Moved(ctx)
+					st.Moved = moved || err != nil
 				}
 				st.Seq += len(batch)
 				st.Offset, part = part[len(batch)-1].End, part[len(batch):]

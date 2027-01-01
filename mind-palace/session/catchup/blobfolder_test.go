@@ -453,3 +453,48 @@ func TestAResultIsNotWaitedForForever(t *testing.T) {
 	}
 	b.want("an hour later", " toolu_a1.txt", " toolu_b1.txt")
 }
+
+// The lines are stored, so no later run looks at the folder before them again.
+func TestAMoveThatCannotBeToldIsOne(t *testing.T) {
+	line := func(cwd string) string { return says(cwd, `"uuid":"x"`) }
+	late := func(t *testing.T, prepare func(b *blobRun, sub string) (file string)) {
+		b := newBlobRun(t)
+		sub := filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl")
+		b.fails = true
+		b.result("image-1.png")
+		file := prepare(b, sub)
+		b.at, b.untold["/b"] = "/own", errors.New("not told")
+		appendTo(t, file, line("/own"))
+		if got, err := b.run(); !slices.Equal(got, []string{" image-1.png"}) || err == nil { // tried, and the server is away
+			t.Errorf("blobs = %q, %v; want it by the strictest settings", got, err)
+		}
+		if !b.state().Moved {
+			t.Error("the state does not say that the session moved")
+		}
+		delete(b.untold, "/b")
+		b.fails = false
+		appendTo(t, file, line("/own"))
+		b.want("once it is told", " image-1.png")
+	}
+	t.Run("in the session", func(t *testing.T) {
+		late(t, func(b *blobRun, _ string) string {
+			b.at = "/b"
+			write(t, b.transcript, line("/b"))
+			_, _ = b.run()
+			return b.transcript
+		})
+	})
+	t.Run("in a subagent", func(t *testing.T) {
+		late(t, func(b *blobRun, sub string) string {
+			write(t, b.transcript, line("/own"))
+			write(t, sub, line("/b"))
+			_, _ = b.run()
+			st := b.state()
+			st.Moved = false // as an older version leaves it
+			if err := saveState(filepath.Join(b.stateDir, b.sid+".json"), st); err != nil {
+				t.Fatal(err)
+			}
+			return sub
+		})
+	})
+}

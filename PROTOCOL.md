@@ -1928,7 +1928,7 @@ after a minute; a held lock skips the run) and `<session_id>.json`:
 ```
 
 `moved` is there once lines of the session, its subagents' too, were of folders with more than one set of
-settings ("Whose settings" below). It stays. An older version ignores it and leaves it out of what it writes;
+settings ("Whose settings" below), or when it could not be told whether they were. It stays. An older version ignores it and leaves it out of what it writes;
 without it a run goes by what it sees itself.
 
 `looked`, only with `excludePaths`, is how far each file of the session was looked through
