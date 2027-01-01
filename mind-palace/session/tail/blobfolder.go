@@ -25,6 +25,9 @@ type Folders struct {
 	// the offset up to which they are stored.
 	Main *Router
 	Sent int64
+	// Moved says that lines of the session, in this pass or in one before, were of folders
+	// with more than one store. A pass sets it before it reports what it stored (Progress).
+	Moved *bool
 }
 
 // errLineFirst is why a blob waits for a line that is not stored. It is no failure: a
@@ -46,7 +49,7 @@ var errLineFirst = errors.New("the line that names it is not stored")
 type blobLines struct {
 	lines []lineAt
 	// due says that a line can still come that names another folder: that with the result
-	// of a call, or the first of a subagent.
+	// of a call, or the first of a subagent. It is waited for as long as dueFor.
 	due bool
 	// unread says that there is none in the transcripts that could be read in time.
 	unread bool
@@ -84,16 +87,27 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 		}
 		store = to
 	}
-	switch {
-	case of.due && (store != nil && store != m.store || !m.stayed(mtime)):
-		return nil, errLineFirst
-	case store != nil:
+	if store != nil && !of.due {
 		return store, nil
-	case !of.unread && m.stayed(mtime):
+	}
+	if m.cutOff {
+		return nil, errLineFirst // the lines that were not read can be of any folder
+	}
+	stayed, err := m.stayed(mtime)
+	switch {
+	case err != nil:
+		return nil, err
+	case stayed && !of.unread && (store == nil || store == m.store):
 		return m.store, nil
+	case of.due && time.Since(time.Unix(0, mtime)) < dueFor:
+		return nil, errLineFirst
 	}
 	return m.folders.Stores(m.ctx, "")
 }
+
+// dueFor is how long after a file was written the line that it waits for can come. One
+// that was broken off never does.
+const dueFor = 10 * time.Minute
 
 func (m *mirror) linesOf(key, path string) (blobLines, error) {
 	if id, is := strings.CutSuffix(key, session.SubagentMetaExt); is && strings.HasPrefix(key, subagentsDir+"/") {
@@ -110,37 +124,48 @@ func (m *mirror) linesOf(key, path string) (blobLines, error) {
 // it can be: a command runs for so long.
 const atWork = int64(time.Hour)
 
-// stayed reports whether all that this pass can tell of the session is of the folder, or
-// of ones with the store, of the hook's own event: the lines that were read, and the folder
-// that was in force before them in the session and in each subagent that was at work when
-// a file was written at mtime. What it cannot tell counts as moved.
-func (m *mirror) stayed(mtime int64) bool {
-	stays := func(key string, r func() *Router) bool {
-		is, known := m.stays[key]
-		if !known {
-			is = r().stayed(m.ctx)
-			m.stays[key] = is
-		}
-		return is
+// stayed reports whether all that is known of the session is of the folder, or of ones with
+// the store, of the hook's own event: no pass before found it moved, and neither do the
+// lines of this one, nor the folder that was in force before them in the session and in
+// each subagent that was at work when a file was written at mtime. The error means that
+// this cannot be told.
+func (m *mirror) stayed(mtime int64) (bool, error) {
+	if *m.folders.Moved {
+		return false, nil
 	}
-	if !stays("", func() *Router { return m.folders.Main }) {
-		return false
+	if moved, err := m.folders.Main.Moved(m.ctx); moved || err != nil {
+		return false, err
 	}
 	for key, t := range m.transcripts() {
 		r := m.routers[key]
-		if r == nil && t.mtime < mtime-atWork {
-			continue
-		}
-		if !stays(key, func() *Router {
-			if r != nil {
-				return r
+		if r == nil {
+			if t.mtime < mtime-atWork {
+				continue
 			}
-			return NewRouter(m.store, m.folders.Stores, t.path, t.sent)
-		}) {
-			return false
+			r = NewRouter(m.store, m.folders.Stores, t.path, t.sent)
+			m.routers[key] = r
+		}
+		if moved, err := r.Moved(m.ctx); err != nil {
+			return false, err
+		} else if moved {
+			*m.folders.Moved = true // the session's own lines are of another store
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
+}
+
+// noteMoved keeps in Folders.Moved what the lines of a subagent say, before they count as
+// stored.
+func (m *mirror) noteMoved(r *Router) {
+	if m.folders == nil || *m.folders.Moved {
+		return
+	}
+	for _, r := range []*Router{r, m.folders.Main} {
+		if moved, err := r.Moved(m.ctx); moved && err == nil {
+			*m.folders.Moved = true
+		}
+	}
 }
 
 // transcript is a file with lines, which are stored up to the offset sent.

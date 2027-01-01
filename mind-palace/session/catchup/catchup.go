@@ -209,6 +209,10 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 				if err != nil {
 					return nil, err
 				}
+				if !st.Moved {
+					// Before they count as stored. What cannot be told now is no move.
+					st.Moved, _ = route.Moved(ctx)
+				}
 				st.Seq += len(batch)
 				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
 				rep.Lines += len(batch) - len(tooLarge)
@@ -242,7 +246,7 @@ func pushArtifacts(ctx context.Context, store session.Store, p Paths, route *tai
 	st, before := s.st, s.st.Artifacts
 	var folders *tail.Folders
 	if p.StoreFor != nil {
-		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset}
+		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved}
 	}
 	st.Artifacts = maps.Clone(before)
 	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, folders, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {

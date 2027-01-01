@@ -171,8 +171,8 @@ type Progress func(key string, stamp FileStamp, refused bool)
 // it return. folders, when it is not nil, gives the store of each line of a subagent
 // transcript (Router). One that has none fails like one that could not be stored. A blob
 // goes to the store of the line that refers to it (blobLines), and waits with it. One that
-// no line refers to goes to store in a session that stayed in its folders, and else to the
-// one for what no folder can be told for. A blob that waits is not stamped. Of those that
+// no line refers to goes to store in a session that stayed in its folders, waits when not
+// all lines could be read, and else goes to the one for what no folder can be told for. A blob that waits is not stamped. Of those that
 // wait for more than a line that is not stored, one FileError tells.
 func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
 	return mirrorArtifacts(ctx, store, folders, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
@@ -181,7 +181,7 @@ func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, folde
 // mirrorArtifacts is MirrorArtifactsWithProgress that tells tooLarge the file
 // and the numbers of the lines it passes.
 func mirrorArtifacts(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
-	m := &mirror{ctx: ctx, store: store, folders: folders, sessionDir: sessionDir, routers: map[string]*Router{}, stays: map[string]bool{}, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
+	m := &mirror{ctx: ctx, store: store, folders: folders, sessionDir: sessionDir, routers: map[string]*Router{}, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
 	if seen == nil {
 		m.prev = map[string]FileStamp{}
 	}
@@ -254,7 +254,7 @@ type mirror struct {
 
 	// For the blobs, with folders (blobStore).
 	routers  map[string]*Router // those that the subagents' lines went by, by the keys of their files
-	stays    map[string]bool    // what stayed found, by the same and "" for the session's own
+	cutOff   bool               // a subagent's transcript was not read to its end
 	looked   bool
 	named    map[string]blobLines // what lookForNames found
 	namedErr error
@@ -513,6 +513,7 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	}
 	fail := func(op string, err error) error {
 		m.next[key] = FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}
+		m.cutOff = true
 		return &FileError{Op: op, Stamp: st, Err: err}
 	}
 	lines, end, err := ReadLines(path, st.Offset)
@@ -548,6 +549,7 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 				m.counts.Subagents += len(batch) - len(tooLarge)
 				st.Seq += len(batch)
 				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+				m.noteMoved(route)
 				m.progress(key, FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}, false)
 			}
 		}

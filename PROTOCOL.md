@@ -1534,7 +1534,7 @@ the agents of its workflows, for a line that names an excluded folder, by the ru
 the store judges a line. When there is one, nothing of the session is stored: no
 event, no record, no line; what an earlier run stored stays, and `daemon.log` says so once,
 without the folder. A session is read once in each run; after that every line and event
-is judged as it is stored. Without `excludePaths` no file is read for this.
+is judged as it is stored. A line of Claude Code names the folder in its `cwd`, and a `relocated` line that in `relocatedCwd`. Without `excludePaths` no file is read for this.
 
 - The file is the event's `transcript_path`, when the daemon would tail it (absolute, under
   `projectsDir`). When the event names no such file, or the file is not there, it is
@@ -1923,8 +1923,13 @@ after a minute; a held lock skips the run) and `<session_id>.json`:
 
 ```json
 {"offset": 0, "seq": 0, "artifacts": {"<key>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}, "refused": {"<key>": true},
- "looked": {"rules": "<hash of excludePaths>", "files": {"<path below projectsDir>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}}}
+ "moved": true,
+ "looked": {"rules": "<hash of excludePaths>", "reading": 1, "files": {"<path below projectsDir>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}}}
 ```
+
+`moved` is there once lines of the session, its subagents' too, were of folders with more than one set of
+settings ("Whose settings" below). It stays. An older version ignores it and leaves it out of what it writes;
+without it a run goes by what it sees itself.
 
 `looked`, only with `excludePaths`, is how far each file of the session was looked through
 ("Excluded folders" below). It has `"unresolved": "<places>"` when patterns did not resolve then (section
@@ -1979,11 +1984,17 @@ transcripts of the session and of its subagents:
 
 It waits while that line is not stored, or while its folder cannot be told. Of blobs that wait for a
 folder there is one note in a run, `waits, one of <n> files: …`; one that waits only for its line gets none. A
-blob whose lines go by different repositories goes under the strictest settings (section 8). So does one that
-no line names, unless the session stayed: every line that the run read, the folder in force before them, and
-that of each subagent with lines since an hour before the file was written, go by the repository of the
-hook's own event, and then the blob does too. In a session that stayed a call without a result yet, and a meta file without a
-transcript, do not wait either. The line of a file is written after the file, so only
+blob whose lines go by different repositories goes under the strictest settings (section 8).
+
+So does one that no line names, unless the session stayed: no line of it, in this run or in one before (`moved`), was of a
+folder with other settings than those of the hook's own event, and neither is the folder in force before the lines of this run,
+nor that of a subagent with lines since an hour before the file was written. Then the blob goes by the repository of the event. When
+a subagent's transcript could not be read or stored to its end, such a blob waits with the lines.
+
+A call without a result yet, and a meta file without a transcript, go at once in a session that stayed. Else
+they wait for the line until ten minutes after the file was written, and then go under the strictest settings.
+
+The line of a file is written after the file, so only
 the session's transcript and those of subagents that were written since the oldest of the new files are read for it. The others
 are read for at most a second, and only when a file is left that no line named; one that is still not found
 when that time is over goes under the strictest settings.
@@ -2033,7 +2044,8 @@ folder is never sent. The rule for a line, and which files are the session's, ar
   goes on. A hook that finds the lock held judges its event all the same, sends it, and leaves
   the lines and `looked` to the others.
 - A session without `looked` (a first hook, a lost state, one that an older clued wrote, which
-  leaves the field out), and one whose `rules` are of other `excludePaths`, is read from the start, and
+  leaves the field out), one whose `rules` are of other `excludePaths`, and one whose `reading` is not `1` (an older
+  clued, which did not read the folder of a `relocated` line), is read from the start, and
   so is a file that is shorter than its `offset`.
 - After a change of `excludePaths` a session that was excluded stays so when one of its `folders` is
   still excluded; the file gets the new `rules`. When none is, the session is read from the start,

@@ -49,7 +49,7 @@ func LineFolders(line any, r record.Record, base string) (folders []string, know
 	}
 	l := value.Object(line)
 	payload := value.Object(l["payload"])
-	for _, dir := range []string{r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"),
+	for _, dir := range []string{r.Cwd, value.LineFolder(l), value.Str(payload, "cwd"),
 		value.Str(value.Object(payload["item"]), "cwd"), value.Str(value.Object(payload["thread_settings"]), "cwd")} {
 		add(dir, base)
 	}

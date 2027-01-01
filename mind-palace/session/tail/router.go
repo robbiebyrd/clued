@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 )
 
 // StoreFor gives the store for what came from the folder cwd. Folders whose data is
@@ -29,8 +30,10 @@ type Router struct {
 	begun bool
 	cwd   string
 	store session.Store
-	// moved says that a line has another store than own, or none now.
-	moved bool
+	// moved says that a line that Next gave has another store than own, or that the one
+	// before them does.
+	moved  bool
+	looked bool // at the folder before them
 }
 
 // NewRouter is the router for the lines of the file at path from offset on. Without
@@ -49,7 +52,6 @@ func Next[T session.TranscriptLine | session.SubagentLine](ctx context.Context, 
 	var store session.Store
 	for i, l := range lines {
 		cwd, to, err := r.of(ctx, lineOf(l))
-		r.moved = r.moved || err != nil || to != r.own
 		if i > 0 && (err != nil || to != store) {
 			return store, lines[:i:i], nil
 		}
@@ -57,18 +59,26 @@ func Next[T session.TranscriptLine | session.SubagentLine](ctx context.Context, 
 			return nil, nil, err
 		}
 		r.begun, r.cwd, r.store, store = true, cwd, to, to
+		r.moved = r.moved || to != r.own
 	}
 	return store, lines, nil
 }
 
-// stayed reports whether all lines that Next gave, and the folder in force before them,
-// have the session's own store.
-func (r *Router) stayed(ctx context.Context) bool {
-	if r.stores == nil {
-		return true
+// Moved reports whether a line that Next gave, or the folder in force before them, has
+// another store than the session's own. The error means that the store of that folder
+// cannot be told.
+func (r *Router) Moved(ctx context.Context) (bool, error) {
+	if r.stores == nil || r.moved {
+		return r.moved, nil
 	}
-	_, to, err := NewRouter(r.own, r.stores, r.path, r.offset).of(ctx, nil)
-	return !r.moved && (errors.Is(err, os.ErrNotExist) || err == nil && to == r.own)
+	if !r.looked {
+		_, to, err := NewRouter(r.own, r.stores, r.path, r.offset).of(ctx, nil)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		r.looked, r.moved = true, err == nil && to != r.own
+	}
+	return r.moved, nil
 }
 
 // of is the folder and the store of the line after the last one.
@@ -104,16 +114,7 @@ func lineOf[T session.TranscriptLine | session.SubagentLine](line T) any {
 	panic("unreachable: a line is one of the two")
 }
 
-// folderOf is the folder that a line names. A relocated line, which has no cwd, names
-// the one that the session works in from there on.
-func folderOf(line any) string {
-	fields, _ := line.(map[string]any)
-	cwd, _ := fields["cwd"].(string)
-	if cwd == "" && fields["type"] == "relocated" {
-		cwd, _ = fields["relocatedCwd"].(string)
-	}
-	return cwd
-}
+func folderOf(line any) string { return value.LineFolder(value.Object(line)) }
 
 // namesFolder is false for a line that names none, without decoding it.
 func namesFolder(text string) bool {

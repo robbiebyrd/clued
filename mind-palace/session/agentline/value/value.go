@@ -63,6 +63,19 @@ func Str(d session.Doc, key string) string {
 	return s
 }
 
+// LineFolder is the folder that a line of a transcript names, "" for none: its cwd, or for
+// a relocated line of Claude Code the one that the session works in from there on. By it a
+// line goes out under the settings of its repository (tail.Router), and is judged by
+// excludePaths (codex.LineFolders).
+func LineFolder(line session.Doc) string {
+	if Str(line, "type") == "relocated" {
+		if dir := Str(line, "relocatedCwd"); dir != "" {
+			return dir
+		}
+	}
+	return Str(line, "cwd")
+}
+
 // Has reports whether the key is there, whatever its value.
 func Has(d session.Doc, key string) bool {
 	_, ok := d[key]

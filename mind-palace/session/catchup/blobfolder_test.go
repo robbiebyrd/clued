@@ -19,7 +19,7 @@ func (w *writesOf) UpsertBlob(ctx context.Context, b session.Blob) error {
 	return w.Store.UpsertBlob(ctx, b)
 }
 
-// blobRun is a session whose folder /own has the event's store. run catches it up, and
+// blobRun is a session whose folder at, /own at first, has the event's store. run catches it up, and
 // gives the blobs written, as "<folder> <name>", sorted. "" is the store for what no
 // folder can be told for.
 type blobRun struct {
@@ -27,24 +27,26 @@ type blobRun struct {
 	t      *testing.T
 	untold map[string]error
 	over   error
+	fails  bool // the uploads of blobs
+	at     string
 	store  *countingStore
 }
 
 func newBlobRun(t *testing.T) *blobRun {
-	return &blobRun{fixture: newFixture(t), t: t, untold: map[string]error{}, store: newStore()}
+	return &blobRun{fixture: newFixture(t), t: t, untold: map[string]error{}, at: "/own", store: newStore()}
 }
 
 func (b *blobRun) run() (blobs []string, err error) {
 	b.t.Helper()
-	own := &writesOf{b.store, "own", func(folder, write string) {
+	own := &writesOf{failsBlobs{b.store, b.fails}, strings.TrimPrefix(b.at, "/"), func(folder, write string) {
 		if name, is := strings.CutPrefix(write, "blob:"); is {
 			blobs = append(blobs, folder+" "+name)
 		}
 	}}
-	each := storeOfEach(b.store, b.untold, own.note)
+	each := storeOfEach(failsBlobs{b.store, b.fails}, b.untold, own.note)
 	p := b.paths()
 	p.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
-		if cwd == "/own" {
+		if cwd == b.at {
 			return own, nil
 		}
 		return each(ctx, cwd)
@@ -53,6 +55,19 @@ func (b *blobRun) run() (blobs []string, err error) {
 	_, err = Run(context.Background(), own, p, b.stateDir)
 	slices.Sort(blobs)
 	return blobs, err
+}
+
+// failsBlobs is a store that takes no blob while fails is set.
+type failsBlobs struct {
+	session.Store
+	fails bool
+}
+
+func (f failsBlobs) UpsertBlob(ctx context.Context, b session.Blob) error {
+	if f.fails {
+		return errors.New("the server is away")
+	}
+	return f.Store.UpsertBlob(ctx, b)
 }
 
 func (b *blobRun) want(where string, want ...string) {
@@ -140,17 +155,40 @@ func TestABlobThatNoLineNames(t *testing.T) {
 	step("no new line", "", "own")
 	step("a move", in("/b", "c", 1), "")
 	step("begun elsewhere", in("/own", "d", 1), "")
-	step("back again", in("/own", "e", 1), "own")
+	step("back again", in("/own", "e", 1), "")
+}
+
+// An older clued leaves out of the state that the session moved. Then only what a run sees
+// of it says so.
+func TestABlobThatNoLineNamesAfterAnOlderVersion(t *testing.T) {
+	b := newBlobRun(t)
 	sub := filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl")
-	write(t, sub, in("/b", "f", 1))
-	step("a subagent elsewhere", "", "")
-	step("no new line of it", "", "")
+	write(t, b.transcript, says("/b", calls("toolu_b1"))+says("/own", `"uuid":"x"`))
+	write(t, sub, says("/b", `"uuid":"y"`))
+	forget := func() {
+		t.Helper()
+		st := b.state()
+		if !st.Moved {
+			t.Error("the state does not say that the session moved")
+		}
+		st.Moved = false
+		if err := saveState(filepath.Join(b.stateDir, b.sid+".json"), st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.want("the lines")
+	forget()
+	b.result("one.png")
+	b.want("a subagent elsewhere", " one.png")
+	forget()
 	old := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(sub, old, old); err != nil {
 		t.Fatal(err)
 	}
 	b.want("its time is read")
-	step("that one is long done", "", "own")
+	b.result("two.png")
+	b.result("toolu_b1.txt")
+	b.want("that one is long done", "own two.png")
 }
 
 // The hook of a call can run before the line with the result is there, and the command can
@@ -304,4 +342,114 @@ func TestASubagentThatWasElsewhereInThisRun(t *testing.T) {
 	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/own", `"uuid":"y"`)+says("/b", `"uuid":"z"`)+says("/own", `"uuid":"w"`))
 	b.result("image-1.png")
 	b.want("back again", " image-1.png")
+}
+
+// Which folder a file is of cannot be told by the lines that are new when it is sent.
+func TestASessionThatMovedOnceHasMoved(t *testing.T) {
+	late := func(t *testing.T, before func(b *blobRun)) {
+		b := newBlobRun(t)
+		b.result("image-1.png")
+		b.fails = true
+		before(b)
+		b.fails, b.at = false, "/own"
+		appendTo(t, b.transcript, says("/own", `"uuid":"last"`))
+		b.want("the lines of one folder", " image-1.png")
+		if !b.state().Moved {
+			t.Error("the state does not say that the session moved")
+		}
+	}
+	run := func(b *blobRun, at, lines string) {
+		b.at = at
+		appendTo(b.t, b.transcript, lines)
+		if _, err := b.run(); err == nil {
+			b.t.Error("the blob is sent")
+		}
+	}
+	line := func(cwd string) string { return says(cwd, `"uuid":"x"`) }
+	t.Run("one call in each", func(t *testing.T) {
+		late(t, func(b *blobRun) { run(b, "/b", line("/b")) })
+	})
+	t.Run("and another one", func(t *testing.T) {
+		late(t, func(b *blobRun) { run(b, "/b", line("/b")); run(b, "/own", line("/own")) })
+	})
+	t.Run("in one call", func(t *testing.T) {
+		late(t, func(b *blobRun) { run(b, "/own", line("/b")+line("/own")) })
+	})
+	t.Run("a subagent", func(t *testing.T) {
+		late(t, func(b *blobRun) {
+			sub := filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl")
+			write(t, sub, line("/b")+line("/own"))
+			run(b, "/own", line("/own"))
+			old := time.Now().Add(-2 * time.Hour)
+			if err := os.Chtimes(sub, old, old); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("a subagent while the session stands still", func(t *testing.T) {
+		late(t, func(b *blobRun) {
+			run(b, "/own", line("/own"))
+			sub := filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl")
+			write(t, sub, line("/b"))
+			old := time.Now().Add(-2 * time.Hour)
+			if err := os.Chtimes(sub, old, old); err != nil {
+				t.Fatal(err)
+			}
+			run(b, "/b", "")
+			run(b, "/own", line("/own"))
+		})
+	})
+	t.Run("a run that stops", func(t *testing.T) {
+		late(t, func(b *blobRun) {
+			b.untold["/c"] = errors.New("not told")
+			run(b, "/b", line("/own")+line("/b")+line("/c"))
+			if !b.state().Moved {
+				t.Error("what was stored is forgotten")
+			}
+			delete(b.untold, "/c")
+			run(b, "/c", "")
+		})
+	})
+	t.Run("a session that stays", func(t *testing.T) {
+		b := newBlobRun(t)
+		for range 3 {
+			appendTo(t, b.transcript, line("/own"))
+			b.want("no blob")
+		}
+		if b.result("image-1.png"); b.state().Moved {
+			t.Error("the state says that the session moved")
+		}
+		b.want("the blob", "own image-1.png")
+	})
+}
+
+func TestABlobThatNoLineNamesWaitsForLinesThatWait(t *testing.T) {
+	b := newBlobRun(t)
+	b.untold["/b"] = errors.New("not told")
+	write(t, b.transcript, says("/own", `"uuid":"x"`))
+	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/own", `"uuid":"y"`)+says("/b", `"uuid":"z"`))
+	b.result("image-1.png")
+	for range 2 {
+		if got, err := b.run(); len(got) != 0 || err == nil {
+			t.Errorf("blobs = %q, %v; want none", got, err)
+		}
+	}
+	delete(b.untold, "/b")
+	b.want("once it is told", " image-1.png")
+}
+
+// A call that was broken off has no result, and its file is not looked for for good.
+func TestAResultIsNotWaitedForForever(t *testing.T) {
+	b := newBlobRun(t)
+	write(t, b.transcript, says("/own", calls("toolu_a1"))+says("/b", calls("toolu_b1")))
+	b.result("toolu_a1.txt")
+	b.result("toolu_b1.txt")
+	b.want("at first")
+	old := time.Now().Add(-time.Hour)
+	for _, name := range []string{"toolu_a1.txt", "toolu_b1.txt"} {
+		if err := os.Chtimes(filepath.Join(b.sessionDir, "tool-results", name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.want("an hour later", " toolu_a1.txt", " toolu_b1.txt")
 }

@@ -119,3 +119,23 @@ func TestPath(t *testing.T) {
 		}
 	}
 }
+
+func TestLineFolder(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"type":"user","cwd":"/a"}`:                               "/a",
+		`{"type":"relocated","relocatedCwd":"/b"}`:                 "/b",
+		`{"type":"relocated","relocatedCwd":"/b","cwd":"/a"}`:      "/b",
+		`{"type":"relocated","cwd":"/a"}`:                          "/a",
+		`{"type":"user","relocatedCwd":"/b"}`:                      "",
+		`{"type":"user","message":{"cwd":"/a"},"cwd":["/a"]}`:      "",
+		`{"type":"worktree-state","worktreeSession":{"cwd":"/a"}}`: "",
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatal(err)
+		}
+		if got := LineFolder(Object(v)); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}

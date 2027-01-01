@@ -42,7 +42,7 @@ func TestABlobNamedInAnOlderTranscript(t *testing.T) {
 			}
 			put(filepath.Join(dir, "tool-results", "res.txt"), "x")
 			st, own, asked := memsession.New(), session.Store(memsession.New()), []string{}
-			folders := &Folders{Sent: 15, Stores: func(_ context.Context, cwd string) (session.Store, error) {
+			folders := &Folders{Sent: 15, Moved: new(bool), Stores: func(_ context.Context, cwd string) (session.Store, error) {
 				if cwd == "/own" {
 					return own, nil
 				}

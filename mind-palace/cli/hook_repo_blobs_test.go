@@ -248,3 +248,36 @@ func TestALoginThatChangesBeforeTheSettingsAreReadHoldsTheDataBack(t *testing.T)
 	r.event("PostToolUse", shop, "ls")
 	r.waiting(0)
 }
+
+// A file that no line names can be sent long after the lines of its folder.
+func TestAFileThatIsLateDoesNotGoByTheLinesOfTheCall(t *testing.T) {
+	const words = "a picture of the other repository"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	for name, between := range map[string]int{"the next call": 0, "the call after it": 1} {
+		t.Run(name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			away := true
+			r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				if !away || !strings.HasSuffix(req.URL.Path, "/blobs") {
+					return false
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
+			}
+			r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "image-1.png"), words)
+			r.step(blog, "b")
+			for range between {
+				r.step(shop, "a")
+			}
+			away = false
+			seen := r.spied(words)
+			keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, map[string]string{"captureContent": "false"}), time.Now())
+			r.step(shop, "a")
+			if seen() {
+				t.Error("the content reached the server by the settings of the hook's own repository")
+			}
+		})
+	}
+}
