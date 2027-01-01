@@ -733,9 +733,33 @@ func TestAnUnreadableCopyCountsAsMissing(t *testing.T) {
 		if c, ok := s.Read(slug); ok {
 			t.Errorf("Read of %q = %+v; want none", content, c)
 		}
-		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now}
-		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Failed}); !reflect.DeepEqual(got, want) {
+		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now, Fetch: 1}
+		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Gone}); !reflect.DeepEqual(got, want) {
 			t.Errorf("over %q Commit wrote %+v", content, got)
+		}
+	}
+}
+
+// What such a file held may have been settings that protect, and a copy without any in its
+// place would say that there are none.
+func TestOnlyTheServersWordReplacesAnUnreadableCopy(t *testing.T) {
+	for kind, replaces := range map[reposettings.OutcomeKind]bool{
+		reposettings.Failed: false, reposettings.NoRoute: false, reposettings.Same: false,
+		reposettings.Fresh: true, reposettings.Gone: true, reposettings.NotFound: true,
+	} {
+		s, _ := clock(t)
+		commit(t, s, 1, dana, fresh(answer("true", "project")))
+		if err := os.WriteFile(s.Path(slug), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o := reposettings.Outcome{Kind: kind}
+		if kind == reposettings.Fresh {
+			o = fresh(answer("true", "project"))
+		}
+		_, written, err := s.Commit(t.Context(), slug, 2, dana, linkedTo(&dana), o)
+		raw, _ := os.ReadFile(s.Path(slug))
+		if err != nil || written != replaces || (string(raw) != "{") != replaces {
+			t.Errorf("outcome %d: written %v, %v; the file is %q, want it replaced: %v", kind, written, err, raw, replaces)
 		}
 	}
 }

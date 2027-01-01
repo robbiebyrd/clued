@@ -65,6 +65,18 @@ func (r *claudeRelay) file(path, content string) {
 	}
 }
 
+// settled writes a tool result that is a minute old, which waits no more for a line that
+// names it.
+func (r *claudeRelay) settled(name, content string) {
+	r.t.Helper()
+	path := filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", name)
+	r.file(path, content)
+	at := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(path, at, at); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // spied has the server note what any request holds of text.
 func (r *claudeRelay) spied(text string) (seen func() bool) {
 	found, before := false, r.srv.answer
@@ -145,10 +157,76 @@ func TestAFileOfATurnInAnotherRepositoryKeepsItsSettings(t *testing.T) {
 	t.Run("a file that no line names", func(t *testing.T) {
 		r := relay(t, "false")
 		seen := r.spied("a picture")
-		r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "image-1.png"), "a picture")
+		r.settled("image-1.png", "a picture")
 		r.event("PostToolUse", shop, "ls")
 		if seen() {
 			t.Error("the content reached the server by the settings of the hook's own repository")
+		}
+	})
+}
+
+// A hook can run after a file is written and before the line that names it.
+func TestAFileThatIsThereBeforeItsLineWaitsForIt(t *testing.T) {
+	const words = "the words of a file"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	line := func(cwd string, more map[string]any) string {
+		more["cwd"] = cwd
+		raw, _ := json.Marshal(more)
+		return string(raw)
+	}
+	call := func(cwd string) string {
+		return line(cwd, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": "toolu_b"}}}})
+	}
+	result := func(cwd string) string {
+		return line(cwd, map[string]any{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_b"}}}})
+	}
+	saved := func(cwd string) string {
+		return line(cwd, map[string]any{"type": "user", "text": "saved to: /p/tool-results/res.txt"})
+	}
+	relay := func(t *testing.T) *claudeRelay {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, map[string]string{"captureContent": "false"}), time.Now())
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		return r
+	}
+	for name, tc := range map[string]struct{ file, before, subagent, main string }{
+		"the result of a call":   {"tool-results/toolu_b.txt", call(shop), "", result(blog)},
+		"another tool result":    {"tool-results/res.txt", "", "", saved(blog)},
+		"the file of a subagent": {"subagents/agent-a1.meta.json", "", lineIn(blog, "x"), lineIn(shop, "y")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := relay(t)
+			seen := r.spied(words)
+			r.line(shop, "first")
+			if tc.before != "" {
+				appendLine(t, r.transcript, tc.before)
+			}
+			r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, filepath.FromSlash(tc.file)), words)
+			r.event("PostToolUse", shop, "ls")
+			appendLine(t, r.transcript, tc.main)
+			if tc.subagent != "" {
+				r.file(r.subagent, tc.subagent+"\n")
+			}
+			for range 2 {
+				r.event("PostToolUse", shop, "ls")
+			}
+			if seen() || len(r.blobs()) != 0 {
+				t.Errorf("the content reached the server by the settings of the hook's own repository; blobs %q", r.blobs())
+			}
+		})
+	}
+	t.Run("a session that came back", func(t *testing.T) {
+		r := relay(t)
+		r.line(blog, "elsewhere")
+		r.line(shop, "back")
+		r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "res.txt"), words)
+		r.event("PostToolUse", shop, "ls")
+		r.wantBlobs("before the line")
+		appendLine(t, r.transcript, saved(shop))
+		r.event("PostToolUse", shop, "ls")
+		r.wantBlobs("after it", "res.txt")
+		if lines := r.log(); len(lines) != 0 {
+			t.Errorf("hook.log = %q", lines)
 		}
 	})
 }
@@ -266,7 +344,7 @@ func TestAFileThatIsLateDoesNotGoByTheLinesOfTheCall(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return true
 			}
-			r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "image-1.png"), words)
+			r.settled("image-1.png", words)
 			r.step(blog, "b")
 			for range between {
 				r.step(shop, "a")

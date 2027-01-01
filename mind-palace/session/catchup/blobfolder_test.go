@@ -78,10 +78,26 @@ func (b *blobRun) want(where string, want ...string) {
 	}
 }
 
-func (b *blobRun) result(name string) {
-	write(b.t, filepath.Join(b.sessionDir, "tool-results", name), "x")
+// result and history write a file that is a minute old, which waits no more for a line that
+// none names it in; only that of a call does.
+func (b *blobRun) result(name string) { b.resultOf(name, time.Minute) }
+func (b *blobRun) history(name string) {
+	b.file(filepath.Join(b.fhRoot, b.sid, name), time.Minute)
 }
-func (b *blobRun) history(name string) { write(b.t, filepath.Join(b.fhRoot, b.sid, name), "x") }
+
+func (b *blobRun) resultOf(name string, age time.Duration) {
+	b.t.Helper()
+	b.file(filepath.Join(b.sessionDir, "tool-results", name), age)
+}
+
+func (b *blobRun) file(path string, age time.Duration) {
+	b.t.Helper()
+	write(b.t, path, "x")
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		b.t.Fatal(err)
+	}
+}
 
 const (
 	backupOfB = "0123456789abcdef@v1"
@@ -197,7 +213,9 @@ func TestABlobOfACallWaitsForTheResult(t *testing.T) {
 	b := newBlobRun(t)
 	write(t, b.transcript, says("/own", calls("toolu_a1")))
 	b.result("toolu_a1.txt")
-	b.want("a session that stays", "own toolu_a1.txt")
+	b.want("a session that stays")
+	appendTo(t, b.transcript, says("/own", has("toolu_a1")))
+	b.want("its result", "own toolu_a1.txt")
 	appendTo(t, b.transcript, says("/b", calls("toolu_b1"))+says("/b", calls("toolu_b2"))+says("/own", calls("toolu_a2")))
 	for _, name := range []string{"toolu_a2.txt", "toolu_b1.txt", "toolu_b2.txt"} {
 		b.result(name)
@@ -212,6 +230,53 @@ func TestABlobOfACallWaitsForTheResult(t *testing.T) {
 	b.want("a subagent without a line")
 	write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/b", `"uuid":"y"`))
 	b.want("its first line", "/b agent-a1.meta.json")
+}
+
+// A hook can run between a file and the line that names it. Until then nothing says that the
+// session does not move with that line.
+func TestAFileWaitsForItsLine(t *testing.T) {
+	meta := filepath.Join("subagents", "agent-a1.meta.json")
+	for where, before := range map[string]string{
+		"a session that stays": says("/own", `"uuid":"x"`),
+		"one that moved":       says("/b", `"uuid":"x"`) + says("/own", `"uuid":"y"`),
+	} {
+		t.Run(where, func(t *testing.T) {
+			b := newBlobRun(t)
+			write(t, b.transcript, before+says("/own", calls("toolu_ab")))
+			files := func(age time.Duration) {
+				for _, name := range []string{"toolu_ab.txt", "toolu_b.txt", "res_a.txt", "res_b.txt"} {
+					b.resultOf(name, age)
+				}
+				b.file(filepath.Join(b.fhRoot, b.sid, backupOfA), age)
+				b.file(filepath.Join(b.sessionDir, meta), age)
+			}
+			files(0)
+			b.want("just written")
+			files(20 * time.Second)
+			b.want("a little later")
+			appendTo(t, b.transcript, says("/own", resultIn("res_a.txt"))+says("", backups(backupOfA))+
+				says("/b", has("toolu_ab"))+ends("toolu_b", "/b", "/b")+says("/b", resultIn("res_b.txt")))
+			write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/b", `"uuid":"z"`))
+			b.want("the lines", " toolu_ab.txt", "/b toolu_b.txt", "own res_a.txt", "/b res_b.txt", "own "+backupOfA, "/b agent-a1.meta.json")
+		})
+	}
+	t.Run("no line comes", func(t *testing.T) {
+		for where, tc := range map[string]struct{ lines, want string }{
+			"a session that stays": {says("/own", `"uuid":"x"`), "own"},
+			"one that moved":       {says("/b", `"uuid":"x"`) + says("/own", `"uuid":"y"`), ""},
+		} {
+			b := newBlobRun(t)
+			write(t, b.transcript, tc.lines)
+			b.result("toolu_a.txt")
+			b.result("res.txt")
+			b.file(filepath.Join(b.sessionDir, meta), time.Minute)
+			b.want(where+", a minute later", tc.want+" res.txt", tc.want+" agent-a1.meta.json")
+			b.resultOf("toolu_a.txt", 9*time.Minute)
+			b.want(where + ", nine minutes later")
+			b.resultOf("toolu_a.txt", 11*time.Minute)
+			b.want(where+", eleven minutes later", tc.want+" toolu_a.txt")
+		}
+	})
 }
 
 // Two transcripts can name one file, and nothing says which of them wrote it.

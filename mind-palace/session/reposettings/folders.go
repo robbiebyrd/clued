@@ -72,8 +72,8 @@ func (p projectFolders) with(folders []string, now time.Time) projectFolders {
 func (a Applied) Excluded() []string { return slices.Clone(a.excluded) }
 
 // Told reports whether the copy says which folders it excludes, if only that there are
-// none: whether the server answered id about it. A copy that was damaged, and then written
-// anew by a request without an answer, does not.
+// none: whether the server answered id about it. One that a request without an answer
+// wrote does not.
 func (c Copy) Told(id Identity) bool { return c.Identity == id && c.Fetch > 0 }
 
 // JoinFolders is the excludePaths of every process of a linked machine: own, the

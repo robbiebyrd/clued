@@ -455,8 +455,8 @@ Each call works in this order, with and without `--background`:
    of its project (section 7.2).
 3. It renews the copy of what Clued Cloud sets for that repository, when one is
    due: at a `session.start` without `--background`, and with `--background`
-   when the copy is missing or stale. Section 8 says when that is, and when
-   nothing is asked.
+   when the copy is missing, has no answer for this login or is stale. Section 8 says when
+   that is, and when nothing is asked.
 4. It builds the configuration: the defaults, the config file, the copy, the
    environment variables, later over earlier. Of a repository without a git
    origin (a slug from `remote.project` or from the folder's name) nothing of
@@ -478,12 +478,15 @@ copy or the excluded folders cannot be read or written) is one `hook.log` line `
 panic there is logged without its value, and the listeners run.
 
 **A call that cannot tell its repository** is one in which these steps ended without the
-repository of the event: git did not answer in time, the repository's
+repository of the event: git did not answer in time, git fails in a folder that has a `.git` in it
+or above it (see below), the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
 strictest settings cannot be told. So is a background run that was due to ask for the settings
 of a repository without an answer here, and could not ask now or could not write
-the answer, and a call during which the login changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
+the answer, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
+the checkout while `repositories-allowed.json` cannot be read, and a call during which the login
+changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
 `repositories-folders.json` cannot be read (section 8, "Excluded folders"):
 
@@ -498,6 +501,14 @@ does not answer are no such case. In such a call, and in one in which
   nothing to the server and leaves what is kept of excluded sessions as it is;
 - the one line of the problem ends, in the background run, in `; the capture waits until a hook can
   tell the repository`, or `; the capture waits until the file is repaired or removed`.
+
+**When git fails.** A folder without a `.git` in it or above it is in no repository, whatever git says. With one, and
+neither a top folder nor an origin from git (there is no git on the hook's `PATH`, git refuses the owner of
+the folder), the project is the one that this machine wrote down for that checkout and this login: the one
+of `remote.project` or of the folder's name when `repositories-allowed.json` has a yes or a no for it there, or
+the only one that `repositories-folders.json` has there without such an entry, which is that of the
+origin. When there is none, or more than one, or one of the files cannot be read, the repository cannot be told, and the
+data waits: `git does not name the repository of the folder`.
 
 The next call that can tell its repository sends its event and the new lines of its
 session, and then what waits (section 4.2.1). In local mode nothing is held back.
@@ -1446,11 +1457,11 @@ append is an error and a replay does nothing.
   a folder and a second in all in one call, and an answer is kept for the call, also that there
   was none. For a repository that has no answer of the server the server is asked first
   (section 8). The event stays in the log as it is, and the replay goes on with
-  the next one, when that time is over, git or the file system of the folder does not answer, the repository's
-  `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
+  the next one, when that time is over, git or the file system of the folder does not answer, git fails
+  beside a `.git` (section 2.6, "When git fails"), the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
   excluded folders cannot be read; for the strictest settings, when any copy cannot be read.
-  When another folder turns out to be excluded than this call knew of,
-  all that was not stored by then waits for the next call. This is one error line for each
+  When another folder turns out to be excluded than this call knew of, or the login changed during the call,
+  all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for each
   replay, without the folder.
 - **`clued_folder`**: a hook that puts the event of its call into the log adds this field when the
   event names no `cwd`: the folder in which the agent ran the hook. What judges the event, whose
@@ -1991,13 +2002,16 @@ folder with other settings than those of the hook's own event, and neither is th
 nor that of a subagent with lines since an hour before the file was written. Then the blob goes by the repository of the event. When
 a subagent's transcript could not be read or stored to its end, such a blob waits with the lines.
 
-A call without a result yet, and a meta file without a transcript, go at once in a session that stayed. Else
-they wait for the line until ten minutes after the file was written, and then go under the strictest settings.
+A hook can run between a file and its line, and the session can move with that line. So neither rule
+applies at once: a tool result named after a call waits for the line with the result until ten minutes after the file was written,
+since a call that was broken off never has one, and any other file that no line names, also a
+meta file without a transcript, until 30 seconds after. Then a session that stayed has it go by the repository of the event, and
+one that did not under the strictest settings. Only a later hook of the same session sends a file that waited.
 
 The line of a file is written after the file, so only
 the session's transcript and those of subagents that were written since the oldest of the new files are read for it. The others
 are read for at most a second, and only when a file is left that no line named; one that is still not found
-when that time is over goes under the strictest settings.
+when that time is over waits until ten minutes after it was written, and then goes under the strictest settings.
 
 When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
@@ -5264,9 +5278,11 @@ hooks do (section 2.6), for the repository of the event, before their listeners
 run:
 
 - at each session start, in the run that the agent waits for;
-- in the background run of any event, when there is no copy, or the last request
-  ended more than 10 minutes ago, or the copy is of another server or login.
-  After a 404 that left it without an answer, the client waits an hour instead.
+- in the background run of any event, when there is no copy, or the copy is of
+  another server or login, or the last request ended more than 10 minutes ago. While the
+  copy has no answer since the server gave none (a 5xx, no answer in time), each such run asks
+  again. After a 401 or 403 the client waits the 10 minutes, and after a 404 that left the copy
+  without an answer an hour.
 
 The background run also asks for another repository before it sends something of it (a waiting
 event, a line of a transcript or of a rollout file), when the server has given this login no
@@ -5277,7 +5293,7 @@ is asked (below) does not count: another one of the project still asks. Without 
 the machine's own configuration applies, as in a hook of that repository. When the time of the
 capture is over, the data waits. A copy that
 cannot be read is not asked for again here, and what goes by it waits until a hook in that
-repository has renewed it. One with an answer, however old, is used as it is.
+repository has had an answer (below). One with an answer, however old, is used as it is.
 
 A request, with the exchange of an environment key before it (section 7.11), has
 what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
@@ -5287,8 +5303,8 @@ asked:
 - with `CLUED_NO_CAPTURE=1`, a memory engine's own run;
 - for a folder that the machine's own `excludePaths` cover (section 11.1, without
   what Clued Cloud adds to them): the event's `cwd` or the top folder of its
-  repository, by its name or by where its symlinks lead, and also when that cannot
-  be told. The copy on disk still applies there.
+  repository, by its name or by where its symlinks lead. The copy on disk still applies there.
+  When it cannot be told, as the file system does not answer, nothing is asked now.
 
 **When the data waits.** With a copy that has an answer for this server and login, the capture goes by that, however the request
 ends. Without one, the end of the request decides, for the repository of the event and for another one:
@@ -5296,18 +5312,23 @@ ends. Without one, the end of the request decides, for the repository of the eve
 | What happened | The data |
 |---|---|
 | Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
-| It cannot be asked now: another process holds the lock of the copies for 500 ms, or the lock or the fetch's number cannot be written, the time was used up before the request, or no request can be sent with the configured server | waits for a later call |
+| It cannot be asked now: another process holds the lock of the copies for 500 ms, or the lock or the fetch's number cannot be written, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
 | The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
 | The server answered, also with a 401, 403 or 404, and that could not be written | waits for a later call |
 
 In a checkout that needs a yes and has none (section 2.6, step 4), and so in a folder that is in no repository, nothing of an
 answer would apply, and nothing waits for one. When the decisions about checkouts cannot be read it can have one.
 
+A copy that is there and cannot be read may have had settings that protect. Only the server's own word (an answer, or a 401,
+403 or 404 with the envelope) replaces it; after a request that brought none the file stays as it is, and the data of the repository
+waits, its own hooks' too. Each of their background runs asks again. Removing the file ends the wait too, and then the machine's own configuration applies until the server answers. The
+data waits as well when the copy has an answer that counts only with a yes for the checkout, and the decisions cannot be read.
+
 When the login changes during a call, all of the call waits, whatever copy is there: it was prepared for a login that the
 machine does not have any more. The hook compares the login that the call began with after the request and with the
 configuration that it built. The next call begins with the new login. When this is found while the data of another repository is
 looked at, or that the excluded folders changed, what was sent before stays sent, and nothing more of the call goes
-out: no waiting event, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
+out: no waiting event, also none that names no folder, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
 next call. The code sync runs again at the next event that starts one, and the trace only at another end of
 the session (`session otel-export` sends it by hand).
 

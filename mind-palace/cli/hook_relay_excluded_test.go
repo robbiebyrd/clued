@@ -160,13 +160,7 @@ func TestARemoteSessionThatLeftAnExcludedFolderSendsNothingMore(t *testing.T) {
 			r.want("a | a")
 			inside(r)
 			r.writes()
-			artifact := filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "out.txt")
-			if err := os.MkdirAll(filepath.Dir(artifact), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(artifact, []byte("result"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			r.settled("out.txt", "result")
 			r.step("/work", "c")
 			r.step("/work", "d")
 			r.event("Stop", "/work", "event e")

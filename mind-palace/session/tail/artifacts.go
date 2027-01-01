@@ -171,9 +171,10 @@ type Progress func(key string, stamp FileStamp, refused bool)
 // it return. folders, when it is not nil, gives the store of each line of a subagent
 // transcript (Router). One that has none fails like one that could not be stored. A blob
 // goes to the store of the line that refers to it (blobLines), and waits with it. One that
-// no line refers to goes to store in a session that stayed in its folders, waits when not
-// all lines could be read, and else goes to the one for what no folder can be told for. A blob that waits is not stamped. Of those that
-// wait for more than a line that is not stored, one FileError tells.
+// no line refers to waits when not all lines could be read, and for as long as its line can
+// still come (settleFor, dueFor). Then it goes to store in a session that stayed in its
+// folders, and else to the one for what no folder can be told for. A blob that waits is not
+// stamped. Of those that wait for more than a line that is not stored, one FileError tells.
 func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
 	return mirrorArtifacts(ctx, store, folders, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
 }

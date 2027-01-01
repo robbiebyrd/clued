@@ -361,7 +361,7 @@ func TestExcludedIsWhatTheCopyExcludes(t *testing.T) {
 
 func TestOnlyTheServersWordTellsTheFoldersOfACopy(t *testing.T) {
 	s, _ := clock(t)
-	// The copy was damaged, and then the server did not answer.
+	// The first request, and the server did not answer.
 	if commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Failed}).Told(dana) {
 		t.Error("a copy that the server said nothing about tells its folders")
 	}
@@ -411,5 +411,60 @@ func TestAllowedTellsDecisionsThatCannotBeRead(t *testing.T) {
 	}
 	if allowed, err := ask(); allowed || err == nil {
 		t.Errorf("a file that cannot be read: %v, %v; want an error", allowed, err)
+	}
+}
+
+func TestTheProjectsThatAreKnownOfACheckout(t *testing.T) {
+	s, _ := clock(t)
+	decide := func(id reposettings.Identity, root, slug string, allowed bool) {
+		t.Helper()
+		d := reposettings.Decision{Identity: id, Root: root, Slug: slug, Authority: "project:x", Allowed: allowed, At: start}
+		if err := s.Decide(t.Context(), d, linkedTo(&id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exclude := func(root, slug string) {
+		t.Helper()
+		if err := s.KeepFolders(t.Context(), dana, root, slug, []string{root + "/secrets"}, linkedTo(&dana)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(dana, "/src/a", "yes", true)
+	decide(dana, "/src/a", "no", false)
+	decide(dana, "/src/b", "elsewhere", true)
+	decide(erin, "/src/a", "of-erin", true)
+	exclude("/src/a", "yes")
+	exclude("/src/a", "origin")
+	exclude("/src/b", "origin-of-b")
+	for _, tc := range []struct {
+		id                  reposettings.Identity
+		root                string
+		decided, fromOrigin []string
+	}{
+		{dana, "/src/a", []string{"no", "yes"}, []string{"origin"}},
+		{dana, "/src/b", []string{"elsewhere"}, []string{"origin-of-b"}},
+		{erin, "/src/a", []string{"of-erin"}, nil},
+		{dana, "/src", nil, nil},
+	} {
+		decided, fromOrigin, err := s.KnownAt(tc.id, tc.root)
+		if err != nil || !slices.Equal(decided, tc.decided) || !slices.Equal(fromOrigin, tc.fromOrigin) {
+			t.Errorf("KnownAt(%s, %s) = %q, %q, %v; want %q, %q", tc.id.Credential, tc.root, decided, fromOrigin, err, tc.decided, tc.fromOrigin)
+		}
+	}
+	for _, name := range []string{"repositories-allowed.json", "repositories-folders.json"} {
+		path := filepath.Join(s.Dir, name)
+		good, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("["), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.KnownAt(dana, "/src/a"); err == nil || strings.Contains(err.Error(), s.Dir) {
+			t.Errorf("with a damaged %s: %v, want an error without its path", name, err)
+		}
+		if err := os.WriteFile(path, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

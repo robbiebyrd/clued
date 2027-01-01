@@ -172,8 +172,11 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 	starts := !background && ev.Kind == agenthook.KindSessionStart
 	renew := starts
 	if background {
+		// Without an answer each call asks again: until there is one the data goes out by the
+		// machine's own configuration.
 		c, has := a.repoStore().Read(place.project.Slug)
-		renew = !has || c.Stale(time.Now(), id)
+		now := time.Now()
+		renew = c.Unanswered(has, now, id) || c.Stale(now, id)
 	}
 	if renew && !session.NoCapture() {
 		how, _, err := a.renewPlace(ctx, place, id)
@@ -191,10 +194,16 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
-	o.state, err = a.repoAt(ctx, place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
+	state, err := a.repoAt(ctx, place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
+	// The folders that cannot be read have a word of their own (beforeListeners).
+	if untold := a.unread(state, err); background && untold != nil && state.foldersErr == nil {
+		o.problems = append(o.problems, untold)
+		return o
+	}
 	if err != nil {
 		o.problems = append(o.problems, err)
 	}
+	o.state = state
 	return o
 }
 
@@ -335,8 +344,8 @@ func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) b
 
 // renewPlace asks the server for the settings of the repository at place, for a call of a
 // machine linked as id, and reports whether the outcome is in the copy. It asks nothing
-// for a folder that the machine's own excludePaths cover: not even the name of such a
-// repository leaves the machine. A server that gave no answer is no error; the copy has
+// for a folder that the machine's own excludePaths cover, and not now when that cannot be
+// told: not even the name of such a repository leaves the machine. A server that gave no answer is no error; the copy has
 // the time.
 func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.Identity) (how renewal, written bool, err error) {
 	own := a.ownSessionConfig()
@@ -344,8 +353,10 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.I
 	if now, _ := reposettings.IdentityOf(own); now != id {
 		return askLater, false, errLoginChanged
 	}
-	if ownExcludes(ctx, own, place.dir, place.root) {
+	if excluded, err := ownExcludes(ctx, own, place.dir, place.root); excluded {
 		return askNothing, false, nil
+	} else if err != nil {
+		return askLater, false, err
 	}
 	if !session.SafeID(place.project.Slug) { // no copy can have this name
 		return askNothing, false, fmt.Errorf("the project slug %q is no safe file name", place.project.Slug)
@@ -379,34 +390,75 @@ var errLoginChanged = errors.New("the login changed during the call")
 var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
 
 // repoPlace finds the repository that dir is in and the slug of its project. It is an
-// error when git did not answer in time, since the slug would be a guess.
+// error when git did not answer in time, since the slug would be a guess. So is one where
+// git fails beside a .git, unless this machine knows the checkout (knownPlace).
 func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	repo, err := a.loadConfigIn(dir)
 	if err != nil {
 		// Its error can quote the file, which can hold the login of a store.
 		return repoPlace{}, errRepoConfig
 	}
-	p := repoPlace{dir: dir, root: reposettings.Root(ctx, dir), project: clientcfg.ResolveProject(ctx, dir, repo.Remote.Project)}
+	root, named := reposettings.Top(ctx, dir)
+	p := repoPlace{dir: dir, root: root, project: clientcfg.ResolveProject(ctx, dir, repo.Remote.Project)}
 	if p.project.OriginErr != nil || ctx.Err() != nil {
 		return repoPlace{}, errors.New("git did not answer in time")
+	}
+	if !named && p.project.Source != clientcfg.ProjectFromOrigin {
+		return a.knownPlace(ctx, p)
 	}
 	return p, nil
 }
 
+// knownPlace is p, the place for a folder that git names no top folder of, when there is
+// no .git from it up: then it is in no repository. Else git is not there, or refuses the
+// folder, and the project is what this machine wrote down of the checkout, with a yes to
+// its settings or with the folders that they exclude. It is an error when that is nothing,
+// or more than one.
+func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
+	f, err := a.lookAtFolder(ctx, p.dir)
+	if err != nil {
+		return repoPlace{}, err
+	}
+	if there, err := exists(filepath.Join(f.top, ".git")); err != nil {
+		return repoPlace{}, err
+	} else if !there {
+		return p, nil
+	}
+	id, _ := reposettings.IdentityOf(a.ownSessionConfig())
+	decided, fromOrigin, err := a.repoStore().KnownAt(id, f.top)
+	p.root = f.top
+	switch {
+	case err != nil:
+		return repoPlace{}, fmt.Errorf("git does not name the repository of the folder, and %w", err)
+	case slices.Contains(decided, p.project.Slug) && (p.project.Source == clientcfg.ProjectFromConfig || len(fromOrigin) == 0):
+		return p, nil
+	case p.project.Source == clientcfg.ProjectFromDirectory && !slices.Contains(decided, p.project.Slug) && len(fromOrigin) == 1:
+		p.project = clientcfg.Project{Slug: fromOrigin[0], Source: clientcfg.ProjectFromOrigin}
+		return p, nil
+	}
+	return repoPlace{}, errors.New("git does not name the repository of the folder")
+}
+
 // ownExcludes reports whether the excludePaths of own, the machine's configuration
 // without a repository's settings, cover one of the folders. It is the rule by which
-// the sessions there are not stored; a folder of which that cannot be told counts.
-func ownExcludes(ctx context.Context, own session.Config, dirs ...string) bool {
+// the sessions there are not stored. The error says that none is known to be covered, and
+// that it cannot be told of each.
+func ownExcludes(ctx context.Context, own session.Config, dirs ...string) (bool, error) {
 	rule := redact.FolderRule(own.ExcludePaths)
 	if rule == nil {
-		return false
+		return false, nil
 	}
+	var untold error
 	for _, dir := range dirs {
-		if excluded, err := rule.Judge(ctx, dir); excluded || err != nil {
-			return true
+		excluded, err := rule.Judge(ctx, dir)
+		if excluded {
+			return true, nil
+		}
+		if err != nil {
+			untold = errors.New("whether the machine excludes the folder cannot be told")
 		}
 	}
-	return false
+	return false, untold
 }
 
 // repoProblem writes a problem with the settings of a repository to hook.log. err
@@ -644,8 +696,8 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 // once in a process, when no answer for the login id is there (Copy.Unanswered): a
 // session can have begun there while the server was away. It is the request, with the
 // limit, by which lookUpRepo asks for the event's own, and the same outcomes make the data
-// wait (waitsFor): the error says so. A copy that cannot be read is left to unread: a
-// request that fails would put one without settings in its place.
+// wait (waitsFor): the error says so. A copy that cannot be read is left to unread, and to
+// a hook in that repository.
 //
 // Only what came of a request that was sent, or may have been, is remembered. A checkout
 // about which nothing is asked sends none, and another one of the project still does.
@@ -701,7 +753,7 @@ func (a *App) copyThere(slug string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// unread is why the state of another repository cannot be taken for what is set there:
+// unread is why the state of a repository cannot be taken for what is set there:
 // something that is there could not be read. problem is the error of repoAt.
 func (a *App) unread(r *repoState, problem error) error {
 	switch {

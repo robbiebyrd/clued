@@ -48,8 +48,8 @@ var errLineFirst = errors.New("the line that names it is not stored")
 // stores: a blob can have waited, or failed, since its line was.
 type blobLines struct {
 	lines []lineAt
-	// due says that a line can still come that names another folder: that with the result
-	// of a call, or the first of a subagent. It is waited for as long as dueFor.
+	// due says that the line with the result of the call can still come, and name another
+	// folder than the others.
 	due bool
 	// unread says that there is none in the transcripts that could be read in time.
 	unread bool
@@ -90,8 +90,14 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 	if store != nil && !of.due {
 		return store, nil
 	}
-	if m.cutOff {
-		return nil, errLineFirst // the lines that were not read can be of any folder
+	// The line that is missing can be the one with which the session moves, so that it
+	// stayed until now decides nothing yet. So can those that were not read (cutOff).
+	wait := settleFor
+	if of.due || of.unread {
+		wait = dueFor
+	}
+	if m.cutOff || time.Since(time.Unix(0, mtime)) < wait {
+		return nil, errLineFirst
 	}
 	stayed, err := m.stayed(mtime)
 	switch {
@@ -99,15 +105,18 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 		return nil, err
 	case stayed && !of.unread && (store == nil || store == m.store):
 		return m.store, nil
-	case of.due && time.Since(time.Unix(0, mtime)) < dueFor:
-		return nil, errLineFirst
 	}
 	return m.folders.Stores(m.ctx, "")
 }
 
-// dueFor is how long after a file was written the line that it waits for can come. One
-// that was broken off never does.
-const dueFor = 10 * time.Minute
+// How long after a file was written a line that names it can come: one that no line names
+// has settled after settleFor, as the line follows the file within seconds. dueFor is for
+// the result of a call, which never comes when the call was broken off, and for a look
+// that did not get through the transcripts.
+const (
+	settleFor = 30 * time.Second
+	dueFor    = 10 * time.Minute
+)
 
 func (m *mirror) linesOf(key, path string) (blobLines, error) {
 	if id, is := strings.CutSuffix(key, session.SubagentMetaExt); is && strings.HasPrefix(key, subagentsDir+"/") {
@@ -251,7 +260,7 @@ func (m *mirror) lookForNames() (map[string]blobLines, error) {
 		_, call := callID(name)
 		of := l.lines[name]
 		for _, key := range keys {
-			named[key] = blobLines{lines: of, due: call && len(of) > 0 && !l.results[name], unread: unread && len(of) == 0}
+			named[key] = blobLines{lines: of, due: call && !l.results[name], unread: unread && len(of) == 0}
 		}
 	}
 	return named, nil
@@ -343,13 +352,13 @@ func eachBlock(ctx context.Context, path string, visit func(block []byte, offset
 func firstLine(ctx context.Context, path string, sent int64) (blobLines, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return blobLines{due: true}, nil
+		return blobLines{}, nil
 	}
 	if err != nil {
 		return blobLines{}, err
 	}
 	defer f.Close()
-	of, errFound := blobLines{due: true}, errors.New("found")
+	of, errFound := blobLines{}, errors.New("found")
 	_, err = EachLine(io.MultiReader(f, strings.NewReader("\n")), 0, func(l Line) error {
 		of = blobLines{lines: []lineAt{{path: path, line: DecodeLine(l.Text), stored: l.End <= sent}}}
 		return errFound

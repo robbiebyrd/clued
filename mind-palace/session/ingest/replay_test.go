@@ -267,6 +267,36 @@ func TestAReplayedEventGoesThroughTheStoreOfItsFolder(t *testing.T) {
 		f.flush(t)
 		check(t, s, map[string][]string{"s1": {"[/a] record", "[/a] event", "[/b] event", "[/b] touch"}})
 	})
+	t.Run("nothing more once the call is over", func(t *testing.T) {
+		f := newFixture(t)
+		s, over := f.storesFor(), error(nil)
+		f.svc.Session = "mine"
+		f.svc.Over = func() error { return over }
+		each := f.svc.StoreFor
+		f.svc.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
+			if cwd == "/c" {
+				over = errors.New("over")
+				return nil, over
+			}
+			return each(ctx, cwd)
+		}
+		for i, doc := range []session.Doc{prompt("s1", "/b"), prompt("s2", "/c"), prompt("mine", ""), prompt("s3", "/b")} {
+			f.wait(t, doc, at.Add(time.Duration(i)*time.Second))
+		}
+		f.flush(t)
+		if events, _ := f.waiting(t); len(events) != 3 || len(s.written["s1"]) == 0 || len(s.written["mine"])+len(s.written["s3"]) != 0 {
+			t.Errorf("waiting = %q, written = %q; want all from the second on to wait", events, s.written)
+		}
+		if n := strings.Count(f.logs.String(), "goes on waiting"); n != 1 {
+			t.Errorf("log = %s, want one line", f.logs)
+		}
+		f.logs.Reset()
+		f.svc.StoreFor, over = each, nil
+		f.flush(t)
+		if events, _ := f.waiting(t); len(events) != 0 || !slices.Contains(s.written["mine"], "own event") {
+			t.Errorf("waiting = %q, written = %q; want all of it sent", events, s.written)
+		}
+	})
 	t.Run("the links are those of its folder", func(t *testing.T) {
 		f := newFixture(t)
 		s := f.storesFor()

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -877,6 +878,12 @@ func TestACheckoutThatIsNotAllowedRetiresItsFolders(t *testing.T) {
 	if got := retired(t, app); len(got) != 0 {
 		t.Errorf("a yes that cannot be read retired %+v", got)
 	}
+	// It sends nothing, so it goes on with what it has.
+	synchronous := appFor(path)
+	synchronous.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPre, dir), false)
+	if r := synchronous.sess.repo; r == nil || synchronous.sess.untold {
+		t.Errorf("the synchronous run has no repository")
+	}
 	decide(false)
 	wantExcluded(t, hookIn(t, path, dir), secrets)
 	if got := retired(t, app); len(got) != 1 {
@@ -884,8 +891,8 @@ func TestACheckoutThatIsNotAllowedRetiresItsFolders(t *testing.T) {
 	}
 }
 
-// A damaged copy must not free a folder, nor the one that is written in its place while
-// the server does not answer.
+// A damaged copy must not free a folder, nor the one without an answer that is written where
+// there is none while the server does not answer.
 func TestADamagedCopyFreesNoFolder(t *testing.T) {
 	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
 	t.Cleanup(away.Close)
@@ -905,7 +912,11 @@ func TestADamagedCopyFreesNoFolder(t *testing.T) {
 		wantExcluded(t, hookIn(t, path, blog), secrets)
 		background := appFor(path)
 		background.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, blog), true)
-		if r := background.sess.repo; r == nil || !r.has || !r.copy.LastAnswered.IsZero() {
+		if r := background.sess.repo; name == "damaged" {
+			if r != nil || !background.holdsBack() {
+				t.Errorf("the call goes on with %+v, want it to hold back", r)
+			}
+		} else if r == nil || !r.has || !r.copy.LastAnswered.IsZero() {
 			t.Fatalf("%s: no copy without an answer was written: %+v", name, r)
 		}
 		wantExcluded(t, background, secrets)
@@ -1527,22 +1538,38 @@ func TestWhenTheRepositoryOfACallIsUntold(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(broken, "mind-palace.config.yaml"), []byte("remote: ["), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowed, damaged := checkout(t, ""), func(name string) func(*App) {
+		return func(app *App) {
+			if err := os.WriteFile(filepath.Join(app.repoStore().Dir, name), []byte("["), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, tc := range map[string]struct {
 		ctx    context.Context
 		dir    string
 		untold bool
+		spoil  func(app *App)
 	}{
-		"git does not answer":                {ended, shop, true},
-		"its configuration does not load":    {t.Context(), broken, true},
-		"no copy yet":                        {t.Context(), shop, false},
-		"a folder that is gone":              {t.Context(), filepath.Join(t.TempDir(), "gone"), false},
-		"a folder in no repository":          {t.Context(), t.TempDir(), false},
-		"a checkout that nobody allowed":     {t.Context(), checkout(t, ""), false},
-		"a folder that the machine excludes": {t.Context(), filepath.Join(shop, "own"), false},
+		"git does not answer":                {ended, shop, true, nil},
+		"its configuration does not load":    {t.Context(), broken, true, nil},
+		"no copy yet":                        {t.Context(), shop, false, nil},
+		"a folder that is gone":              {t.Context(), filepath.Join(t.TempDir(), "gone"), false, nil},
+		"a folder in no repository":          {t.Context(), t.TempDir(), false, nil},
+		"a checkout that nobody allowed":     {t.Context(), checkout(t, ""), false, nil},
+		"a folder that the machine excludes": {t.Context(), filepath.Join(shop, "own"), false, nil},
+		"damaged decisions":                  {t.Context(), allowed, true, damaged("repositories-allowed.json")},
+		"damaged decisions of no matter":     {t.Context(), shop, false, damaged("repositories-allowed.json")},
+		"a damaged copy, and no answer":      {t.Context(), allowed, true, damaged(filepath.Join("repositories", strings.ToLower(filepath.Base(allowed))+".json"))},
 	} {
 		app := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{filepath.Join(shop, "own")}}))
+		if tc.spoil != nil {
+			slug := strings.ToLower(filepath.Base(allowed))
+			keep(t, app, slug, repoAnswer(slug, nil), time.Now())
+			tc.spoil(app)
+		}
 		app.beforeListeners(tc.ctx, repoEvent(agenthook.KindToolPost, tc.dir), true)
 		if app.sess.untold != tc.untold || app.holdsBack() != tc.untold {
 			t.Errorf("%s: untold %v, holds back %v, want %v", name, app.sess.untold, app.holdsBack(), tc.untold)
@@ -2509,6 +2536,24 @@ func TestHowARenewalEnded(t *testing.T) {
 			cancel()
 			return ctx
 		}},
+		"whether the machine excludes it cannot be told": {askLater, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{"/own"}})
+			place.dir = filepath.Join(blog, "away")
+			t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
+			return t.Context()
+		}},
+		"one of its folders is excluded, and the other cannot be told": {askNothing, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{blog}})
+			place.dir = filepath.Join(t.TempDir(), "away")
+			t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
+			return t.Context()
+		}},
+		"no time is left, and the machine excludes folders": {askLater, 0, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{"/own"}})
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx
+		}},
 		"another login": {askLater, 0, func(t *testing.T, _ *claudeRelay, _ *repoPlace, id *reposettings.Identity) context.Context {
 			id.Credential = "another"
 			return t.Context()
@@ -2635,8 +2680,9 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
 		r.wait("sid-b", blog, map[string]any{"prompt": customer})
 		r.wait("sid-d", shop, map[string]any{"prompt": "of the hook's own repository"})
+		r.wait(claudeSession, "", map[string]any{"prompt": "of the hook's own session"}) // as an older version leaves it
 		r.event("PostToolUse", shop, "ls")
-		r.waiting(2)
+		r.waiting(3)
 		if events, _ := r.eventsOf("sid-b"); events != "" {
 			t.Errorf("sent = %s, want it to wait", events)
 		}
@@ -2654,4 +2700,329 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 			t.Errorf("err = %v, want the data to wait", err)
 		}
 	})
+}
+
+// allow records a yes to the settings of answer in the checkout dir.
+func allow(t *testing.T, app *App, dir, slug string, answer reposettings.Answer) {
+	t.Helper()
+	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+	err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+		Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: true, At: time.Now(),
+	}, func() (reposettings.Identity, bool) { return id, true })
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sentMasked checks that the session id has n events on the server, and nothing the word.
+func (r *claudeRelay) sentMasked(where, id string, n int, word string) {
+	r.t.Helper()
+	if events, _ := r.eventsOf(id); strings.Count(events, "\n") != n || strings.Contains(events, word) {
+		r.t.Errorf("%s: sent of %s = %s, want %d events without %q", where, id, events, n, word)
+	}
+}
+
+// The decisions say whether the copy applies in such a checkout.
+func TestACallWhoseDecisionsCannotBeReadHoldsItsCaptureBack(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	plain := checkout(t, "")
+	slug := strings.ToLower(filepath.Base(plain))
+	r := newClaudeRelay(t, nil)
+	app, answer := appFor(r.configPath), masking(slug, `CUSTOMER-[0-9]+`, nil)
+	keep(t, app, slug, answer, time.Now())
+	allow(t, app, plain, slug, answer)
+	r.event("PostToolUse", plain, customer)
+	r.sentMasked("with its yes", claudeSession, 1, customer)
+
+	file := filepath.Join(r.configDir, "repositories-allowed.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.file(file, "[")
+	r.line(plain, "line "+customer)
+	r.heldBack(1, "the decisions about checkouts cannot be read", func() { r.event("PostToolUse", plain, "words "+customer) })
+	r.file(file, string(before))
+	r.event("PostToolUse", plain, "ls")
+	r.waiting(0)
+	r.sentMasked("repaired", claudeSession, 3, customer)
+	if got := r.lines(); got == "" || strings.Contains(got, customer) {
+		t.Errorf("lines = %s, want them masked", got)
+	}
+}
+
+// The folders of the copy count in the call itself, so that they cannot be kept for the
+// others is no reason to wait.
+func TestFoldersThatCannotBeKeptHoldNothingBack(t *testing.T) {
+	blog := checkout(t, blogOrigin)
+	r := newClaudeRelay(t, nil)
+	keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	defer holdCopies(t, r.configDir)()
+	r.event("PostToolUse", blog, "ls")
+	r.waiting(0)
+	if lines := r.log(); len(lines) != 1 || strings.Contains(lines[0], "waits") {
+		t.Errorf("hook.log = %q, want one line on the folders", lines)
+	}
+}
+
+// The next call asks again, and does not wait until the last request is ten minutes old.
+func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	blog := checkout(t, blogOrigin)
+	strict := masking(blogSlug, `CUSTOMER-[0-9]+`, nil)
+	t.Run("the server was away at the start", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		r.answers(blogSlug, strict, http.StatusServiceUnavailable)
+		r.event("SessionStart", blog, "")
+		asked := r.answers(blogSlug, strict, 0)
+		for range 2 {
+			r.event("PostToolUse", blog, customer)
+		}
+		r.sentMasked("once it is back", claudeSession, 3, customer)
+		if n := asked(); n != 1 {
+			t.Errorf("%d requests, want one: the answer is fresh", n)
+		}
+	})
+	t.Run("a server without the route", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		asked := r.answers(blogSlug, strict, http.StatusNotFound)
+		for range 2 {
+			r.event("PostToolUse", blog, "ls")
+		}
+		if r.waiting(0); asked() != 1 {
+			t.Errorf("%d requests, want none for an hour after the 404", asked())
+		}
+	})
+	for name, status := range map[string]int{"away": http.StatusServiceUnavailable, "without the route": http.StatusNotFound} {
+		t.Run("a damaged copy, and the server is "+name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+			file := appFor(r.configPath).repoStore().Path(blogSlug)
+			r.file(file, "{")
+			asked := r.answers(blogSlug, strict, status)
+			r.line(blog, "line "+customer)
+			for i := range 2 {
+				r.requests()
+				r.event("PostToolUse", blog, "words "+customer)
+				r.waiting(i + 1)
+				if got := r.requests(); len(got) != 1 || asked() != i+1 {
+					t.Errorf("requests = %q, want that for the settings alone", got)
+				}
+				if raw, _ := os.ReadFile(file); string(raw) != "{" {
+					t.Errorf("the copy = %s, want it as it was", raw)
+				}
+				if lines := r.log(); len(lines) != i+1 || !strings.Contains(lines[i], "the copy of its settings cannot be read; the capture waits") || strings.Contains(lines[i], r.configDir) {
+					t.Errorf("hook.log = %q, want one line for each call", lines)
+				}
+			}
+			r.answers(blogSlug, strict, 0)
+			r.event("PostToolUse", blog, "ls")
+			r.waiting(0)
+			r.sentMasked("once there is an answer", claudeSession, 3, customer)
+			if got := r.lines(); got == "" || strings.Contains(got, customer) {
+				t.Errorf("lines = %s, want them masked", got)
+			}
+		})
+	}
+}
+
+// A file system can be late for the one and answer the next.
+func TestAnExclusionThatCannotBeToldIsNoReasonNotToAsk(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	blog := checkout(t, blogOrigin)
+	r := newClaudeRelay(t, map[string]any{"excludePaths": []string{t.TempDir()}})
+	r.answers(blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), 0)
+	var asked atomic.Int32
+	t.Cleanup(realpath.Replace(func(dir string) (string, error) {
+		if dir == blog && asked.Add(1) == 1 {
+			return "", syscall.EIO
+		}
+		return filepath.EvalSymlinks(dir)
+	}))
+	r.heldBack(1, "whether the machine excludes the folder cannot be told", func() { r.event("PostToolUse", blog, "words "+customer) })
+	time.Sleep(realpath.KeptFor)
+	r.event("PostToolUse", blog, customer)
+	r.waiting(0)
+	r.sentMasked("the next call", claudeSession, 2, customer)
+}
+
+// A git that names no top folder where there is a .git says nothing of the repository: it
+// is not there, or refuses the owner of the folder.
+func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
+	const customer, untold = "CUSTOMER-123", "git does not name the repository of the folder"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	strict := masking(blogSlug, `CUSTOMER-[0-9]+`, nil)
+	broken := fmt.Sprintf(`case "$2" in '%s'*) echo 'fatal: detected dubious ownership' >&2; exit 128;; esac; exec %%s "$@"`, blog)
+	t.Run("the hook's own event", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+		back := gitThat(t, broken)
+		r.line(blog, "line "+customer)
+		r.heldBack(1, untold, func() { r.event("PostToolUse", blog, "words "+customer) })
+		t.Setenv("PATH", t.TempDir())
+		r.heldBack(2, untold, func() { r.event("PostToolUse", filepath.Join(blog, "sub"), "words "+customer) })
+		back()
+		r.event("PostToolUse", blog, "ls")
+		r.waiting(0)
+		r.sentMasked("with git", claudeSession, 3, customer)
+	})
+	t.Run("a waiting event of another repository", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": customer})
+		back := gitThat(t, broken)
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(1)
+		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], untold) || strings.Contains(lines[0], blog) {
+			t.Errorf("hook.log = %q, want one line without the folder", lines)
+		}
+		back()
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(0)
+		r.sentMasked("with git", "sid-b", 1, customer)
+	})
+	t.Run("in no repository", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		gitThat(t, "exit 128")
+		r.event("PostToolUse", t.TempDir(), customer)
+		if events, _ := r.eventsOf(claudeSession); !strings.Contains(events, customer) {
+			t.Errorf("sent = %s, want it by the machine's own configuration", events)
+		}
+	})
+	t.Run("git works, and there is no working tree", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+		r.event("PostToolUse", filepath.Join(blog, ".git"), customer)
+		r.sentMasked("its origin names the project", claudeSession, 1, customer)
+	})
+}
+
+// What this machine wrote down of a checkout tells its project without git.
+func TestAKnownCheckoutNeedsNoGit(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop := checkout(t, shopOrigin)
+	secret := func(slug string) reposettings.Answer {
+		a := masking(slug, `CUSTOMER-[0-9]+`, nil)
+		a.Settings["excludePaths"] = excludingAnswer(slug, "secrets").Settings["excludePaths"]
+		return a
+	}
+	configured := func(t *testing.T, dir, project string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte("remote:\n  project: "+project+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		origin string
+		// prepare has hooks with git in the checkout dir, and returns the folder of the event.
+		prepare func(t *testing.T, r *claudeRelay, dir string) string
+		waits   bool
+	}{
+		"by its excluded folders": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			hookIn(t, r.configPath, dir)
+			return filepath.Join(dir, "sub")
+		}, false},
+		"by its yes": {"", func(t *testing.T, r *claudeRelay, dir string) string {
+			slug := strings.ToLower(filepath.Base(dir))
+			keep(t, appFor(r.configPath), slug, masking(slug, `CUSTOMER-[0-9]+`, nil), time.Now())
+			allow(t, appFor(r.configPath), dir, slug, masking(slug, "x", nil))
+			return dir
+		}, false},
+		"by its yes, with a project of its own": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, dir, "inner")
+			keep(t, appFor(r.configPath), "inner", masking("inner", `CUSTOMER-[0-9]+`, nil), time.Now())
+			allow(t, appFor(r.configPath), dir, "inner", masking("inner", "x", nil))
+			return dir
+		}, false},
+		"by its yes, beside that of its origin": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+			hookIn(t, r.configPath, dir)
+			configured(t, dir, "inner")
+			keep(t, appFor(r.configPath), "inner", masking("inner", `CUSTOMER-[0-9]+`, nil), time.Now())
+			allow(t, appFor(r.configPath), dir, "inner", masking("inner", "x", nil))
+			return dir
+		}, false},
+		"a yes from before it had an origin": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			slug := strings.ToLower(filepath.Base(dir))
+			allow(t, appFor(r.configPath), dir, slug, secret(slug))
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			hookIn(t, r.configPath, dir)
+			return dir
+		}, true},
+		"only a project of a subfolder is known": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			inner := filepath.Join(dir, "in")
+			configured(t, inner, "inner")
+			keep(t, appFor(r.configPath), "inner", secret("inner"), time.Now())
+			allow(t, appFor(r.configPath), dir, "inner", secret("inner"))
+			hookIn(t, r.configPath, inner)
+			return dir
+		}, true},
+		"its project is another one now": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			hookIn(t, r.configPath, dir)
+			configured(t, dir, "inner")
+			return dir
+		}, true},
+		"two projects": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			for _, origin := range []string{shopOrigin, blogOrigin} {
+				if out, err := osexec.Command("git", "-C", dir, "remote", "set-url", "origin", origin).CombinedOutput(); err != nil {
+					t.Fatalf("git: %v: %s", err, out)
+				}
+				slug := map[string]string{shopOrigin: shopSlug, blogOrigin: blogSlug}[origin]
+				keep(t, appFor(r.configPath), slug, secret(slug), time.Now())
+				hookIn(t, r.configPath, dir)
+			}
+			return dir
+		}, true},
+		"another login": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			withConfig(t, r.configPath, map[string]any{"serverToken": "another-login"})
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			hookIn(t, r.configPath, dir)
+			withConfig(t, r.configPath, map[string]any{"serverToken": relayToken})
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			return dir
+		}, true},
+		"damaged decisions": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			hookIn(t, r.configPath, dir)
+			r.file(filepath.Join(r.configDir, "repositories-allowed.json"), "[")
+			return dir
+		}, true},
+	} {
+		for _, own := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "", false: ", as another one"}[own], func(t *testing.T) {
+				r := newClaudeRelay(t, nil)
+				dir := checkout(t, tc.origin)
+				folder := tc.prepare(t, r, dir)
+				if err := os.MkdirAll(folder, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				r.wait("sid-b", folder, map[string]any{"prompt": customer})
+				from := shop
+				if own {
+					from = folder
+				}
+				gitThat(t, fmt.Sprintf(`case "$2" in '%s'*) exit 128;; esac; exec %%s "$@"`, dir))
+				r.event("PostToolUse", from, "ls")
+				if events, _ := r.eventsOf("sid-b"); tc.waits {
+					if events != "" {
+						t.Errorf("sent = %s, want it to wait", events)
+					}
+					if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], "git does not name the repository of the folder") || strings.Contains(lines[0], dir) || strings.Contains(lines[0], r.configDir) {
+						t.Errorf("hook.log = %q, want one line without a folder", lines)
+					}
+					return
+				}
+				r.waiting(0)
+				r.sentMasked("without git", "sid-b", 1, customer)
+				if lines := r.log(); len(lines) != 0 {
+					t.Errorf("hook.log = %q", lines)
+				}
+			})
+		}
+	}
 }

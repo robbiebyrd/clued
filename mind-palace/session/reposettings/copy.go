@@ -157,7 +157,7 @@ func (s Store) Path(slug string) string {
 }
 
 // Read is the copy for slug. One that cannot be read counts as missing, and the next
-// fetch writes it again.
+// fetch in which the server says something of it writes it again.
 func (s Store) Read(slug string) (Copy, bool) {
 	c, err := s.read(slug)
 	return c, err == nil
@@ -240,7 +240,9 @@ func (s Store) lastNumber() (uint64, error) {
 //
 // The server's own word is Fresh, Gone, NotFound and a Same that confirmed the answer:
 // only these give the copy the number n. Any other outcome writes what it changes and
-// leaves the number, so that it does not shut out the answer of an earlier fetch.
+// leaves the number, so that it does not shut out the answer of an earlier fetch. In the
+// place of a copy that cannot be read it writes nothing: one without settings would say
+// that nothing is set there.
 func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
@@ -251,7 +253,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		return stored, false, err
 	}
 	defer release()
-	stored, _ := s.Read(slug)
+	stored, unread := s.read(slug)
 	if id, linked := current(); !linked || id != started {
 		return stored, false, nil
 	}
@@ -259,6 +261,9 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		return stored, false, s.raiseNumber(stored.Fetch)
 	}
 	next, answered := stored.after(o, started, s.client(), s.now())
+	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+		return stored, false, nil
+	}
 	next.Fetch = stored.Fetch
 	if answered {
 		next.Fetch = n

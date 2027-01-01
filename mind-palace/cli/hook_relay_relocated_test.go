@@ -35,7 +35,7 @@ func TestASessionRelocatedIntoAnExcludedFolderIsNotSent(t *testing.T) {
 			r.writes()
 			appendLine(t, r.transcript, relocated(secrets))
 			appendLine(t, r.transcript, `{"type":"user","message":{"role":"user","content":"line b"}}`)
-			r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", "image-1.png"), "x")
+			r.settled("image-1.png", "x")
 			for range 2 {
 				r.event("PostToolUse", shop, "event b")
 				r.nothing()

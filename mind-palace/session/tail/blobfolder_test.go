@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +17,14 @@ import (
 // A copied session has other times: the transcript with the line seems older than the file.
 func TestABlobNamedInAnOlderTranscript(t *testing.T) {
 	for name, tc := range map[string]struct {
-		look time.Duration
-		want string
-	}{"found": {olderLook, "/b"}, "no time to look": {0, ""}} {
+		look, age time.Duration
+		want      []string // the folder by which the file goes, none when it waits
+	}{
+		"found":                        {olderLook, 0, []string{"/b"}},
+		"no time to look":              {0, 0, nil},
+		"no time to look for a while":  {0, 9 * time.Minute, nil},
+		"no time to look for too long": {0, 11 * time.Minute, []string{""}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			defer func(d time.Duration) { olderLook = d }(olderLook)
 			olderLook = tc.look
@@ -40,7 +46,12 @@ func TestABlobNamedInAnOlderTranscript(t *testing.T) {
 			if err := os.Chtimes(sub, old, old); err != nil {
 				t.Fatal(err)
 			}
-			put(filepath.Join(dir, "tool-results", "res.txt"), "x")
+			res := filepath.Join(dir, "tool-results", "res.txt")
+			put(res, "x")
+			written := time.Now().Add(-tc.age)
+			if err := os.Chtimes(res, written, written); err != nil {
+				t.Fatal(err)
+			}
 			st, own, asked := memsession.New(), session.Store(memsession.New()), []string{}
 			folders := &Folders{Sent: 15, Moved: new(bool), Stores: func(_ context.Context, cwd string) (session.Store, error) {
 				if cwd == "/own" {
@@ -56,7 +67,7 @@ func TestABlobNamedInAnOlderTranscript(t *testing.T) {
 			}
 			seen := map[string]FileStamp{"subagents/agent-a1.jsonl": {Size: info.Size(), MTime: info.ModTime().UnixNano(), Offset: info.Size(), Seq: 1}}
 			_, counts, err := MirrorArtifactsWithProgress(t.Context(), own, folders, "a", "s", dir, "", nil, seen, func(string, FileStamp, bool) {})
-			if err != nil || counts.Blobs != 1 || len(asked) == 0 || asked[len(asked)-1] != tc.want {
+			if err != nil || counts.Blobs != len(tc.want) || !slices.Equal(asked[max(0, len(asked)-1):], tc.want) {
 				t.Errorf("%d blobs, %v, folders asked for = %q; want it by %q", counts.Blobs, err, asked, tc.want)
 			}
 		})

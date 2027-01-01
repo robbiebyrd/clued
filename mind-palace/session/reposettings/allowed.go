@@ -22,8 +22,15 @@ var errDamagedDecisions = errors.New("the decisions about checkouts cannot all b
 // repository that dir is in, else dir, absolute and without symlinks. Those stay when
 // the file system does not answer soon; a decision is then not found.
 func Root(ctx context.Context, dir string) string {
+	root, _ := Top(ctx, dir)
+	return root
+}
+
+// Top is Root, and whether git named the top folder: outside a working tree it does not,
+// nor when it fails.
+func Top(ctx context.Context, dir string) (root string, named bool) {
 	if top := gitinfo.Root(ctx, dir); top != "" {
-		dir = top
+		dir, named = top, true
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -31,7 +38,7 @@ func Root(ctx context.Context, dir string) string {
 	if resolved, told := realpath.Of(ctx, dir, false); told {
 		dir = resolved
 	}
-	return dir
+	return dir, named
 }
 
 // Decision is the yes or no to the settings of a project in a checkout whose slug is
@@ -83,6 +90,32 @@ func (s Store) MayBeAllowed(id Identity, root, slug string) bool {
 	return err != nil || slices.ContainsFunc(list, func(d Decision) bool {
 		return d.Allowed && d.Identity == id && d.Root == root && d.Slug == slug
 	})
+}
+
+// KnownAt is the projects that this machine wrote down for the checkout at root and the
+// login id, sorted, each once: decided those with a yes or a no to their settings, and
+// fromOrigin the others of which a folder is excluded there. As only a project that is not
+// from the origin needs a yes, those are. The error says that it cannot be told.
+func (s Store) KnownAt(id Identity, root string) (decided, fromOrigin []string, err error) {
+	list, err := s.decisions()
+	if err != nil {
+		return nil, nil, errDamagedDecisions // without a path
+	}
+	for _, d := range list {
+		if d.Identity == id && d.Root == root {
+			decided = append(decided, d.Slug)
+		}
+	}
+	excluding, err := s.known()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range excluding {
+		if p.Identity == id && p.Root == root && !slices.Contains(decided, p.Slug) {
+			fromOrigin = append(fromOrigin, p.Slug)
+		}
+	}
+	return sortedOnce(decided), sortedOnce(fromOrigin), nil
 }
 
 // decided is Decided, with the error of decisions.

@@ -181,7 +181,7 @@ func callFolder(ev *agenthook.Event) string {
 // repository. Without an identity of the server nothing is set for any.
 func (a *App) storeByFolder(svc *ingest.Service) {
 	if _, linked := reposettings.IdentityOf(a.sessionConfig()); linked {
-		svc.StoreFor, svc.LinksFor = a.storeFor, a.linksFor
+		svc.StoreFor, svc.LinksFor, svc.Over = a.storeFor, a.linksFor, a.nothingMore
 	}
 }
 

@@ -38,7 +38,7 @@ const (
 // when the store has none, and it sets the session's live state, model and
 // memory flag. What a newer event said of the session stays. An event whose
 // session cannot be read or stored now is kept, and so is one for which StoreFor
-// has no store.
+// has no store, and each from when Over has an error.
 //
 // It can return up to a second after ctx has ended.
 func (s *Service) FlushWAL(ctx context.Context) error {
@@ -105,6 +105,11 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 		return err // no insert begins any more
 	}
 	s := r.s
+	if s.Over != nil {
+		if err := s.Over(); err != nil {
+			return r.waits(err)
+		}
+	}
 	called := wal.AsCalled(ev)
 	folder, _ := called.String("cwd")
 	delete(ev, wal.FolderField)
@@ -231,17 +236,22 @@ func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen, 
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err() // the time is over, for the other events too
 		}
-		if !r.untold {
-			r.untold = true
-			s.logger().Error("a waiting event goes on waiting", "err", err)
-		}
-		return nil, nil, fmt.Errorf("no store for the event: %v", err) // not wrapped: a store that is away ends the replay
+		return nil, nil, r.waits(err)
 	}
 	scanner := s.Links
 	if s.LinksFor != nil {
 		scanner = s.LinksFor(ctx, cwd)
 	}
 	return st, scanner, nil
+}
+
+// waits is the error for an event that has no store, and the line in the log for the first.
+func (r *replay) waits(err error) error {
+	if !r.untold {
+		r.untold = true
+		r.s.logger().Error("a waiting event goes on waiting", "err", err)
+	}
+	return fmt.Errorf("no store for the event: %v", err) // not wrapped: a store that is away ends the replay
 }
 
 // sessionFailed is the line in the log for the first event that waits because its

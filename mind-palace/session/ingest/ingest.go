@@ -69,6 +69,11 @@ type Service struct {
 	// stores read and write the same sessions as Store, which is used when nil.
 	StoreFor func(ctx context.Context, cwd string) (session.Store, error)
 
+	// Over, when set, says why nothing more may go out in this call, or nil. FlushWAL asks
+	// it before each event, also one that StoreFor is not asked for: after an error that one
+	// and all others stay in the WAL.
+	Over func() error
+
 	// Session is the session of the hook call that the caller is, "" for none. A waiting
 	// event of it that names no folder goes through Store.
 	Session string

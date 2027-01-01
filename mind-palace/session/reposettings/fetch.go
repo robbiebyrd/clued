@@ -107,7 +107,8 @@ func sendable(revision string) bool {
 // identity c sends its requests as, and current the machine's identity now, as for
 // Commit. It gives the copy it wrote, which is always one of started. It gives false
 // without an error when there was nothing to write: a fetch with a higher number wrote
-// first, or the machine is no longer linked as started. A slug that is no safe file
+// first, the machine is no longer linked as started, or the server gave no answer and the
+// copy cannot be read. A slug that is no safe file
 // name, a lock not taken in time (ErrLocked) and a failed write are errors: ErrAskLater
 // when the last two, or the end of ctx, came before the request, and ErrNotKept after the
 // server's own word. Any other after a request says that the server gave none, and that
