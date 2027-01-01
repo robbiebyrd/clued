@@ -105,6 +105,13 @@ type Config struct {
 	// boolean, or on or off.
 	PeerGuard *bool `json:"peerGuard,omitempty"`
 
+	// CloudContext, when false, keeps the guidance and the notes that Clued
+	// Cloud holds for a repository out of this user's sessions; unset means
+	// on. The repository's settings and the notice of a loosened one do not
+	// depend on it. CLUED_CLOUD_CONTEXT overrides it: a boolean, or on or
+	// off.
+	CloudContext *bool `json:"cloudContext,omitempty"`
+
 	// ModelPrices adds or overrides model prices (US dollars per million
 	// input and output tokens, by model id prefix) for the usage cost
 	// estimates; see DefaultModelPrices.
@@ -258,6 +265,10 @@ func (c Config) PrimesOnStart() bool { return c.PrimeOnStart == nil || *c.PrimeO
 // PeerGuardEnabled reports whether the peer guard may warn.
 func (c Config) PeerGuardEnabled() bool { return c.PeerGuard == nil || *c.PeerGuard }
 
+// CloudContextEnabled reports whether the guidance and the notes of Clued
+// Cloud may enter a session.
+func (c Config) CloudContextEnabled() bool { return c.CloudContext == nil || *c.CloudContext }
+
 // Remote reports whether the plugin runs in remote mode, which is the case
 // exactly when a server URL is configured.
 func (c Config) Remote() bool {
@@ -338,11 +349,16 @@ func expandHome(val string) string {
 	return val
 }
 
-// LoadConfig builds the configuration from defaults, then the JSON file at
-// path, then the CLUED_* environment variables, and expands a leading ~/. It
-// never fails: an absent file means defaults, and an unparsable one means
-// defaults plus a warning on the log.
-func LoadConfig(path string) Config {
+// LoadConfig is LoadConfigWith without a layer.
+func LoadConfig(path string) Config { return LoadConfigWith(path, nil) }
+
+// LoadConfigWith builds the configuration from defaults, then the JSON file at
+// path, then layer (nil for none), then the CLUED_* environment variables, and
+// expands a leading ~/. So what layer sets wins over the file and loses to a
+// variable, and is normalized as the file's values are. It never fails: an
+// absent file means defaults, and an unparsable one means defaults plus a
+// warning on the log.
+func LoadConfigWith(path string, layer func(*Config)) Config {
 	cfg := defaultConfig()
 	if raw, err := os.ReadFile(path); err == nil {
 		fromFile := cfg
@@ -357,6 +373,9 @@ func LoadConfig(path string) Config {
 	}
 	if cfg.EnabledEnrichers == nil {
 		cfg.EnabledEnrichers = []string{}
+	}
+	if layer != nil {
+		layer(&cfg)
 	}
 
 	setFromEnv(&cfg.MongoURL, "CLUED_MONGO_URL")
@@ -417,6 +436,11 @@ func LoadConfig(path string) Config {
 	if v := os.Getenv("CLUED_PEER_GUARD"); v != "" {
 		if b, ok := parseSwitch(v); ok {
 			cfg.PeerGuard = &b
+		}
+	}
+	if v := os.Getenv("CLUED_CLOUD_CONTEXT"); v != "" {
+		if b, ok := parseSwitch(v); ok {
+			cfg.CloudContext = &b
 		}
 	}
 	if v := os.Getenv("CLUED_CAPTURE_CONTENT"); v != "" {

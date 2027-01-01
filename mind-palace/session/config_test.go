@@ -21,6 +21,7 @@ var configEnvKeys = []string{
 	"CLUED_PEER_GUARD", "CLUED_CODEX_CAPTURE", "CLUED_CODEX_SESSIONS_DIR", "CODEX_HOME",
 	"CLUED_PLAN_REVIEW_REVIEWERS", "CLUED_PLAN_REVIEW_MODELS", "CLUED_PLAN_REVIEW_TIMEOUT_SECONDS",
 	"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+	"CLUED_CLOUD_CONTEXT",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -653,6 +654,64 @@ func TestMemoryDefaults(t *testing.T) {
 	t.Setenv("CLUED_MEMORY_BUDGET", "lots")
 	if got := LoadConfig(p).Memory; got.BudgetTokens != 1500 {
 		t.Errorf("a bad budget keeps the default: %+v", got)
+	}
+}
+
+func TestLoadConfigWithPutsTheLayerBetweenFileAndEnvironment(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	p := writeConfig(t, dir, "config.json", `{"serverUrl": "https://clued.example", "codeSync": false}`)
+	on := true
+	syncOn := func(c *Config) { c.CodeSync = &on }
+	if !LoadConfigWith(p, syncOn).CodeSyncEnabled() {
+		t.Error("a layer over codeSync false in the file: not enabled")
+	}
+	t.Setenv("CLUED_CODE_SYNC", "false")
+	if LoadConfigWith(p, syncOn).CodeSyncEnabled() {
+		t.Error("CLUED_CODE_SYNC=false did not win over the layer")
+	}
+
+	// What the layer sets is normalized as the same list in the file is.
+	listed := writeConfig(t, dir, "projects.json", `{"ticketProjects": [" acme ", "", "Web"]}`)
+	fromFile := LoadConfig(listed).TicketProjects
+	fromLayer := LoadConfigWith(p, func(c *Config) { c.TicketProjects = []string{" acme ", "", "Web"} }).TicketProjects
+	if want := []string{"ACME", "WEB"}; !reflect.DeepEqual(fromFile, want) || !reflect.DeepEqual(fromLayer, want) {
+		t.Errorf("ticketProjects: file %v, layer %v; want %v", fromFile, fromLayer, want)
+	}
+}
+
+func TestLoadConfigIsLoadConfigWithNoLayer(t *testing.T) {
+	cleanEnv(t)
+	p := writeConfig(t, t.TempDir(), "config.json", `{"port": 9001, "ticketProjects": ["acme"], "codeSync": true, "cloudContext": false}`)
+	if got, want := LoadConfig(p), LoadConfigWith(p, nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("LoadConfig = %+v\nLoadConfigWith(nil) = %+v", got, want)
+	}
+}
+
+func TestCloudContextIsOnUnlessSwitchedOff(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	if cfg := LoadConfig(writeConfig(t, dir, "none.json", `{}`)); cfg.CloudContext != nil || !cfg.CloudContextEnabled() {
+		t.Errorf("unset cloudContext: %v, enabled %v; want nil and on", cfg.CloudContext, cfg.CloudContextEnabled())
+	}
+	off := writeConfig(t, dir, "off.json", `{"cloudContext": false}`)
+	if LoadConfig(off).CloudContextEnabled() {
+		t.Error("cloudContext false in the file: on")
+	}
+	t.Setenv("CLUED_CLOUD_CONTEXT", "true")
+	if !LoadConfig(off).CloudContextEnabled() {
+		t.Error("CLUED_CLOUD_CONTEXT=true did not override the file")
+	}
+	unset := writeConfig(t, dir, "unset.json", `{}`)
+	for _, v := range []string{"false", "off", "no"} {
+		t.Setenv("CLUED_CLOUD_CONTEXT", v)
+		if LoadConfig(unset).CloudContextEnabled() {
+			t.Errorf("CLUED_CLOUD_CONTEXT=%s over an unset key: on", v)
+		}
+	}
+	t.Setenv("CLUED_CLOUD_CONTEXT", "maybe")
+	if LoadConfig(off).CloudContextEnabled() || !LoadConfig(unset).CloudContextEnabled() {
+		t.Error("an unreadable CLUED_CLOUD_CONTEXT did not leave the file's value")
 	}
 }
 
