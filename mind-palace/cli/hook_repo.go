@@ -4,14 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
@@ -58,7 +68,9 @@ var lookUpRepo = (*App).lookUpRepo
 // beforeListeners builds the configuration for the repository of the event, in place
 // of the machine's that hookRunCmd has loaded (loadMachineConfig), so that no listener reads
 // another one. A problem is a line in hook.log and leaves the machine's configuration, or
-// the one that the copy on disk gives when only the renewal failed.
+// the one that the copy on disk gives when only the renewal failed. Without the
+// repository, and without the excluded folders of the others, the line of the background
+// run says that the capture waits (holdsBack).
 //
 // The work can hang where no context reaches, in a file system that is away or a child
 // of git. It is then abandoned after repoRenewTimeout, as the dispatcher does with a
@@ -88,14 +100,22 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 	case <-limit.C:
 		o.problems = []error{fmt.Errorf("no answer within %v", repoRenewTimeout)}
 	}
+	a.sess.untold = o.state == nil
+	captures := background && !session.NoCapture()
 	for _, problem := range o.problems {
+		if a.sess.untold && captures {
+			problem = fmt.Errorf("%w; the capture waits until a hook can tell the repository", problem)
+		}
 		a.repoProblem(problem)
 	}
 	if o.state != nil {
 		a.sess.repo, a.sess.cfg, a.sess.foldersErr = o.state, &o.state.applied.Config, o.state.foldersErr
 	}
-	if a.sess.foldersErr != nil {
-		a.repoProblem(a.sess.foldersErr)
+	if problem := a.sess.foldersErr; problem != nil {
+		if captures {
+			problem = fmt.Errorf("%w; the capture waits until the file is repaired or removed", problem)
+		}
+		a.repoProblem(problem)
 	}
 }
 
@@ -249,13 +269,15 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace) (written bool, er
 	return written, err
 }
 
+var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
+
 // repoPlace finds the repository that dir is in and the slug of its project. It is an
 // error when git did not answer in time, since the slug would be a guess.
 func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	repo, err := a.loadConfigIn(dir)
 	if err != nil {
 		// Its error can quote the file, which can hold the login of a store.
-		return repoPlace{}, errors.New("the repository's mind-palace configuration does not load")
+		return repoPlace{}, errRepoConfig
 	}
 	p := repoPlace{dir: dir, root: reposettings.Root(ctx, dir), project: clientcfg.ResolveProject(ctx, dir, repo.Remote.Project)}
 	if p.project.OriginErr != nil || ctx.Err() != nil {
@@ -283,3 +305,314 @@ func ownExcludes(ctx context.Context, own session.Config, dirs ...string) bool {
 // repoProblem writes a problem with the settings of a repository to hook.log. err
 // must hold no credential and nothing of an answer.
 func (a *App) repoProblem(err error) { a.hookLogf("repository settings: %v", err) }
+
+// errRepoUntold means that it cannot be told now under whose settings some data goes
+// out, so that it has to wait.
+var errRepoUntold = errors.New("the settings of its repository cannot be told now")
+
+// What the looks at the folders of other data than the hook's own event may take: that
+// at one folder, and all of them in a process. It is the time for git, which the file
+// system gets a part of.
+const (
+	repoFolderTimeout  = 500 * time.Millisecond * timescale.Factor
+	repoFoldersTimeout = time.Second * timescale.Factor
+	// repoFileTimeout is what the file system gets for a folder once that is used up, so
+	// that the data of the hook's own repository still goes out.
+	repoFileTimeout = 100 * time.Millisecond * timescale.Factor
+)
+
+// repoStores is what storeFor knows, for the life of the process.
+type repoStores struct {
+	mu      sync.Mutex
+	folders map[string]repoAnswered
+	repos   []*repoStored // those that were found, the event's own first
+	took    time.Duration // for the looks, of repoFoldersTimeout
+	moved   bool          // the list of the excluded folders is another one than this process has
+}
+
+// repoAnswered is what was found for a folder.
+type repoAnswered struct {
+	repo *repoStored
+	err  error
+}
+
+// repoStored is the store for the data of a repository.
+type repoStored struct {
+	state *repoState // nil for data that names no folder
+	cfg   session.Config
+	store session.Store // over the open one, nil until it is asked for
+	links *links.Scanner
+}
+
+// storeFor is the store for data that came from the folder cwd: that of the hook's own
+// event inside the top folder of its repository, and else the open one with what the
+// settings of the folder's repository say of redaction, content and excluded folders.
+// Without a folder, or of one that is on another machine, those are the machine's own
+// configuration with the folders that Clued Cloud excludes. So it is for a folder in no
+// repository. The error is errRepoUntold, and never one of a context.
+func (a *App) storeFor(ctx context.Context, cwd string) (session.Store, error) {
+	a.sess.repos.mu.Lock()
+	defer a.sess.repos.mu.Unlock()
+	r, err := a.repoStored(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	own, err := a.sessionStore(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the store is not open", errRepoUntold)
+	}
+	if r.state != nil && r.state == a.sess.repo {
+		return own, nil
+	}
+	if r.store == nil {
+		r.store = a.capturing(a.sess.opened, r.cfg)
+	}
+	return r.store, nil
+}
+
+// linksFor is the scanner for the links of an event that storeFor has a store for.
+func (a *App) linksFor(ctx context.Context, cwd string) *links.Scanner {
+	a.sess.repos.mu.Lock()
+	defer a.sess.repos.mu.Unlock()
+	r, err := a.repoStored(ctx, cwd)
+	if err != nil {
+		return nil
+	}
+	return r.links
+}
+
+// repoStored finds the repository of the folder cwd, once in a process also when it
+// cannot be told. The caller holds the lock.
+func (a *App) repoStored(ctx context.Context, cwd string) (*repoStored, error) {
+	known := &a.sess.repos
+	if known.moved {
+		return nil, errFoldersMoved
+	}
+	if a.sess.repo != nil && len(known.repos) == 0 {
+		known.repos = append(known.repos, &repoStored{state: a.sess.repo, cfg: a.sessionConfig(), links: links.ScannerFor(a.sessionConfig())})
+	}
+	if found, ok := known.folders[cwd]; ok {
+		return found.repo, found.err
+	}
+	began := time.Now()
+	r, err := a.findRepoStored(ctx, cwd)
+	known.took += time.Since(began)
+	if err == nil && r.links == nil {
+		r.links = links.ScannerFor(r.cfg)
+	}
+	if err == nil && !containsAll(a.sessionConfig().ExcludePaths, r.cfg.ExcludePaths) {
+		// A session can have been in a folder that nothing in this call knows of. The
+		// next call has the whole list.
+		known.moved, r, err = true, nil, errFoldersMoved
+	}
+	if err != nil && !errors.Is(err, errRepoUntold) {
+		err = fmt.Errorf("%w: %v", errRepoUntold, err)
+	}
+	if known.folders == nil {
+		known.folders = map[string]repoAnswered{}
+	}
+	known.folders[cwd] = repoAnswered{r, err}
+	return r, err
+}
+
+// errFoldersMoved is errRepoUntold for the whole call.
+var errFoldersMoved = fmt.Errorf("%w: the excluded folders changed during the call", errRepoUntold)
+
+func containsAll(list, of []string) bool {
+	return !slices.ContainsFunc(of, func(s string) bool { return !slices.Contains(list, s) })
+}
+
+// findRepoStored is repoStored for a folder that was not asked for yet.
+func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, error) {
+	known := &a.sess.repos
+	id, _ := reposettings.IdentityOf(a.sessionConfig())
+	if now, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked || now != id {
+		return nil, errors.New("the login changed during the call")
+	}
+	dir, here := value.Folder(cwd)
+	switch {
+	case !here:
+		return nil, errors.New("its folder cannot be read")
+	case dir == "" || !filepath.IsAbs(dir) && wholeElsewhere(dir):
+		cfg, err := a.machineConfig()
+		if err != nil {
+			return nil, err
+		}
+		return &repoStored{cfg: cfg}, nil
+	case !filepath.IsAbs(dir):
+		return nil, errors.New("its folder is no whole path")
+	}
+	left := func() time.Duration { return min(repoFolderTimeout, repoFoldersTimeout-known.took) }
+	began := time.Now()
+	f, err := within(ctx, max(left(), repoFileTimeout), func(ctx context.Context) (repoFolder, error) { return a.lookAtFolder(ctx, dir) })
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range known.repos {
+		if r.state.holds(f) {
+			return r, nil
+		}
+	}
+	limit := left() - time.Since(began)
+	if limit <= 0 {
+		return nil, errors.New("the time for other repositories is used up")
+	}
+	type outcome struct {
+		state   *repoState
+		problem error
+	}
+	o, err := within(ctx, limit, func(ctx context.Context) (outcome, error) {
+		place, err := a.repoPlace(ctx, f.dir)
+		if err != nil {
+			return outcome{}, err
+		}
+		state, problem := a.repoAt(ctx, place, id, reposettings.Use{Now: time.Now()})
+		if err := a.unread(state, problem); err != nil {
+			return outcome{}, err
+		}
+		return outcome{state, problem}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if o.problem != nil {
+		a.repoProblem(o.problem)
+	}
+	for _, r := range known.repos {
+		if r.state.root == o.state.root && r.state.project.Slug == o.state.project.Slug {
+			return r, nil
+		}
+	}
+	r := &repoStored{state: o.state, cfg: o.state.applied.Config}
+	known.repos = append(known.repos, r)
+	return r, nil
+}
+
+// unread is why the state of another repository cannot be taken for what is set there:
+// something that is there could not be read. problem is the error of repoAt.
+func (a *App) unread(r *repoState, problem error) error {
+	switch {
+	case r.foldersErr != nil:
+		return r.foldersErr
+	case problem != nil && r.applied.State == reposettings.StateUndecided:
+		return errors.New("the decisions about checkouts cannot be read")
+	case r.has:
+		return nil
+	}
+	if _, err := os.Lstat(a.repoStore().Path(r.project.Slug)); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("the copy of its settings cannot be read")
+	}
+	return nil
+}
+
+// repoFolder is what the file system says of a folder.
+type repoFolder struct {
+	dir string // the folder; of one that is gone from a repository, the one above it that is there
+	top string // the nearest one from it up that has a .git, without symlinks; itself when none has
+	// slug is that of remote.project in the configuration for dir, "" without one.
+	slug string
+}
+
+// lookAtFolder tells the repository of dir without git.
+func (a *App) lookAtFolder(ctx context.Context, dir string) (repoFolder, error) {
+	real, told := realpath.Of(ctx, dir, false)
+	if !told {
+		return repoFolder{}, errors.New("its file system does not answer")
+	}
+	f := repoFolder{dir: dir, top: real}
+	there := ""
+	for at := real; ; at = filepath.Dir(at) {
+		if there == "" {
+			if is, err := exists(at); err != nil {
+				return f, err
+			} else if is {
+				there = at
+			}
+		}
+		if is, err := exists(filepath.Join(at, ".git")); err != nil {
+			return f, err
+		} else if is {
+			f.top = at
+			if there != real {
+				f.dir = there
+			}
+			break
+		}
+		if filepath.Dir(at) == at {
+			break
+		}
+	}
+	cfg, err := a.loadConfigIn(f.dir)
+	if err != nil {
+		return f, errRepoConfig
+	}
+	f.slug = projects.Slug(cfg.Remote.Project)
+	return f, nil
+}
+
+// exists reports whether there is something at path. The error is for a folder that may
+// not be looked into, without its name.
+func exists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return err == nil, nil
+	}
+	return false, errors.New("its folder cannot be looked at")
+}
+
+// holds reports whether f is in the repository of r and has its project.
+func (r *repoState) holds(f repoFolder) bool {
+	if r.root != f.top {
+		return false
+	}
+	switch r.project.Source {
+	case clientcfg.ProjectFromConfig:
+		return f.slug == r.project.Slug
+	case clientcfg.ProjectFromDirectory:
+		// The slug is after the folder itself, so one below it can have another.
+		return f.slug == "" && (r.has || projects.Slug(filepath.Base(f.dir)) == r.project.Slug)
+	}
+	return f.slug == ""
+}
+
+// wholeElsewhere reports whether dir, which is no whole path here, is one on a machine
+// with another system. There is no repository for it here.
+func wholeElsewhere(dir string) bool {
+	return path.IsAbs(dir) || strings.HasPrefix(dir, `\\`) || len(dir) > 2 && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/')
+}
+
+// within is look, left alone after limit: it can hang where no context reaches, and
+// what it finds then goes nowhere, so it must change nothing of the App. The error
+// wraps none of a context.
+func within[T any](ctx context.Context, limit time.Duration, look func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	type answer struct {
+		found T
+		err   error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		var an answer
+		defer func() {
+			if recover() != nil { // its value can hold what was captured
+				an.err = errors.New("panic")
+			}
+			done <- an
+		}()
+		an.found, an.err = look(ctx)
+	}()
+	select {
+	case an := <-done:
+		return an.found, an.err
+	case <-ctx.Done():
+		var none T
+		return none, fmt.Errorf("no answer within %v", limit.Round(time.Millisecond))
+	}
+}
+
+// holdsBack reports whether this call may send nothing of what the sessions hold: it
+// cannot tell the repository of its event, or not in which folders a session must not
+// have been. Nothing that it knows of the excluded sessions may be written down then
+// either, since it goes by a list that can be too short.
+func (a *App) holdsBack() bool { return a.sess.untold || a.sess.foldersErr != nil }

@@ -53,7 +53,12 @@ const (
 // it goes in batches and keeps after each how far it is. What is left is for
 // the next run.
 type Codex struct {
-	Store     session.Store
+	Store session.Store
+	// StoreFor, when set, gives the store for what is sent of a file, and written of its
+	// session, by the folder that the file's first line names: most of the files are not
+	// of the repository that Store is set up for. After an error the file is left for
+	// the next run. The stores have the same sessions as Store, which is used when nil.
+	StoreFor  func(ctx context.Context, cwd string) (session.Store, error)
 	AccountID string
 	Host      *session.HostInfo
 	// Root is the only folder that is read.
@@ -68,8 +73,9 @@ type Codex struct {
 	Waiting *exclusion.Waiting
 	Git     func(ctx context.Context, dir string) (origin, branch string)
 	// Sample takes the newest limits sample of a session's lines that were just
-	// sent. No other run has the session meanwhile. nil is allowed.
-	Sample func(ctx context.Context, in limits.Input, at time.Time)
+	// sent, and the store that they went through. No other run has the session
+	// meanwhile. nil is allowed.
+	Sample func(ctx context.Context, st session.Store, in limits.Input, at time.Time)
 	// Server is the server's address, for the note about one that is too old.
 	Server   string
 	StateDir string
@@ -611,7 +617,7 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 	}
 	r.saveLooked(id, s.capture.Looked)
 	if s.sample != nil && r.Sample != nil {
-		r.Sample(ctx, s.sample.Input, s.sample.at)
+		r.Sample(ctx, s.sample.store, s.sample.Input, s.sample.at)
 	}
 	return f != nil && f.Done
 }
@@ -632,7 +638,8 @@ type codexSession struct {
 
 type codexSample struct {
 	limits.Input
-	at time.Time
+	at    time.Time
+	store session.Store // that of the file
 }
 
 // limit ends the work on the file when the run's time is over.
@@ -661,13 +668,48 @@ func (s *codexSession) End(ctx context.Context, rel string) (int, error) {
 	return f.FirstSeq + f.Lines, nil
 }
 
+// storeOf is the store for what goes out of the file at rel. The error is
+// codex.ErrWait when that cannot be told, which is a note once in a run, and else what
+// is wrong with the file's first line.
+func (r *codexRun) storeOf(ctx context.Context, rel string) (session.Store, error) {
+	if r.StoreFor == nil {
+		return r.Store, nil
+	}
+	m, err := r.Root.Meta(rel)
+	if err != nil {
+		return nil, err
+	}
+	st, err := r.StoreFor(ctx, m.Cwd)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.note("a rollout file of Codex waits: %v", err)
+		}
+		return nil, fmt.Errorf("%w: %v", codex.ErrWait, err)
+	}
+	return st, nil
+}
+
 // pull sends what the file has more than the server, and keeps what is to be
 // known of it at the next look. The size and the time are of before the read,
-// so that what is written during it is a change.
+// so that what is written during it is a change. Of a file that has no store now
+// (storeOf) nothing is kept: the next run finds it as it was.
 func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error) {
 	info, err := os.Lstat(filepath.Join(string(s.run.Root), rel))
 	if err != nil {
 		return nil, err
+	}
+	st, unusable := s.run.storeOf(ctx, rel)
+	if errors.Is(unusable, codex.ErrWait) {
+		return nil, unusable
+	}
+	// It can be the file before another one, which goes on with its own store.
+	defer func(before session.Store) { s.capture.Store = before }(s.capture.Store)
+	s.capture.Store = st
+	send := func(f *codexFile) error {
+		if unusable != nil {
+			return unusable
+		}
+		return s.capture.Pull(ctx, &f.Rollout, s)
 	}
 	f := s.state.Files[rel]
 	if f == nil {
@@ -677,16 +719,16 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	failures := f.Failures
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
 	s.began, s.sending = f.Tried, 0
-	if len(f.Models) > 0 {
+	if len(f.Models) > 0 && unusable == nil {
 		s.setLateModels(ctx, f)
 	}
 	placed, sent := f.Placed(), s.run.rep.Lines+s.run.rep.TooLarge
-	err = s.capture.Pull(ctx, &f.Rollout, s)
+	err = send(f)
 	var stopped *codex.Stopped
 	if errors.As(err, &stopped) && placed {
 		// The state can be wrong. What the server has decides.
 		f.Rollout = *codex.NewRollout(rel)
-		stopped, err = nil, s.capture.Pull(ctx, &f.Rollout, s)
+		stopped, err = nil, send(f)
 	}
 	if errors.Is(err, fs.ErrPermission) && codex.Failure(err) == codex.Unreadable { // a connection can be refused so too
 		stopped = &codex.Stopped{Reason: codex.Unreadable}
@@ -800,7 +842,7 @@ func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Bat
 	s.run.rep.Lines += len(b.Lines)
 	s.run.rep.TooLarge += len(b.TooLarge)
 	if in, at, ok := codex.LimitsSample(r, b.Lines, now); ok {
-		s.sample = &codexSample{in, at}
+		s.sample = &codexSample{in, at, s.capture.Store}
 	}
 	f := s.state.Files[r.Rel]
 	f.Failures, f.Cuts = 0, 0
@@ -824,7 +866,7 @@ func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Bat
 func (s *codexSession) setModels(ctx context.Context, f *codexFile) {
 	for len(f.Models) > 0 {
 		m := f.Models[0]
-		_, err := modeltrack.Observe(ctx, s.run.Store, s.run.AccountID, s.id, m.Model, m.Seq, m.At, modeltrack.SourceTranscript)
+		_, err := modeltrack.Observe(ctx, s.capture.Store, s.run.AccountID, s.id, m.Model, m.Seq, m.At, modeltrack.SourceTranscript)
 		if errors.Is(err, session.ErrNotFound) {
 			f.SessionModel, f.Models = "", nil // the next line that names one tries again
 			return
@@ -842,7 +884,7 @@ func (s *codexSession) setModels(ctx context.Context, f *codexFile) {
 // setLateModels is setModels for models that an earlier run left. One that is
 // older than the model the server has is of no use: a hook event named that one.
 func (s *codexSession) setLateModels(ctx context.Context, f *codexFile) {
-	d, err := s.run.Store.GetSession(ctx, s.run.AccountID, s.id)
+	d, err := s.capture.Store.GetSession(ctx, s.run.AccountID, s.id)
 	if err != nil && !errors.Is(err, session.ErrNotFound) {
 		if ctx.Err() == nil {
 			s.run.note("record the session's model: %v", err)

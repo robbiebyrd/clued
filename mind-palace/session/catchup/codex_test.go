@@ -183,9 +183,66 @@ func newCodexFixture(t *testing.T) *codexFixture {
 	f.c = Codex{
 		Store: f.st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(f.root),
 		Server: "https://clued.test", StateDir: f.stateDir, Budget: 20 * time.Second,
-		Sample: func(_ context.Context, in limits.Input, _ time.Time) { f.samples = append(f.samples, in) },
+		Sample: func(_ context.Context, _ session.Store, in limits.Input, _ time.Time) {
+			f.samples = append(f.samples, in)
+		},
 	}
 	return f
+}
+
+// writesOf is a store that notes each write with the folder that the store is for.
+type writesOf struct {
+	session.Store
+	folder string
+	note   func(folder, write string)
+}
+
+func (w writesOf) UpsertSession(ctx context.Context, in session.Session) error {
+	w.note(w.folder, "record of "+in.SessionID)
+	return w.Store.UpsertSession(ctx, in)
+}
+
+func (w writesOf) SetModel(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
+	w.note(w.folder, "model "+model)
+	return w.Store.SetModel(ctx, account, id, model, at)
+}
+
+func (w writesOf) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	w.note(w.folder, "lines of "+lines[0].SessionID)
+	return w.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func (w writesOf) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	w.note(w.folder, "lines of "+lines[0].SubagentID)
+	return w.Store.UpsertSubagentLines(ctx, lines)
+}
+
+// storesFor gives each folder a store of its own over the server. What it returns gives
+// what was written since the last call, as "<folder> <write>", each once and sorted. A
+// folder in untold has no store.
+func (f *codexFixture) storesFor(untold map[string]error) (written func() []string) {
+	var notes []string
+	note := func(folder, write string) {
+		if text := folder + " " + write; !slices.Contains(notes, text) {
+			notes = append(notes, text)
+		}
+	}
+	f.c.Store = writesOf{f.st, "own", note}
+	f.c.StoreFor = func(_ context.Context, cwd string) (session.Store, error) {
+		if err := untold[cwd]; err != nil {
+			return nil, err
+		}
+		return writesOf{f.st, cwd, note}, nil
+	}
+	f.c.Sample = func(_ context.Context, st session.Store, in limits.Input, _ time.Time) {
+		note(st.(writesOf).folder, "sample of "+in.SessionID)
+	}
+	return func() []string {
+		out := notes
+		notes = nil
+		slices.Sort(out)
+		return out
+	}
 }
 
 // relay is a run for an event that names the paths, as a new process.
@@ -671,7 +728,7 @@ func TestCodexRelaysAtOnceLoseAndDoubleNothing(t *testing.T) {
 	f := newCodexFixture(t)
 	var mu sync.Mutex
 	var sampled []time.Time
-	f.c.Sample = func(_ context.Context, _ limits.Input, at time.Time) {
+	f.c.Sample = func(_ context.Context, _ session.Store, _ limits.Input, at time.Time) {
 		mu.Lock()
 		defer mu.Unlock()
 		sampled = append(sampled, at)
@@ -2181,6 +2238,143 @@ func TestCodexLimitsSample(t *testing.T) {
 	if len(f.samples) != 1 {
 		t.Errorf("samples = %+v, want none of an old line, of no line and of a subagent", f.samples[1:])
 	}
+}
+
+// The lines of a file, and what they say of its session, go the way of the folder that
+// the file began in, whichever repository the hook is in.
+func TestARolloutFileGoesThroughTheStoreOfItsFolder(t *testing.T) {
+	files := func(f *codexFixture) (named string) {
+		named = f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/one", 1)+codexTurn("/two", "gpt-one"))
+		f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, created, "/two", 1))
+		f.write(codexName("10-00-00", codexOther), rollout(codexOther, codexOther, created, "/two", 1)+codexTurn("/two", "gpt-two")+tokenCount(time.Now(), 100))
+		return named
+	}
+	t.Run("each file has the store of its folder", func(t *testing.T) {
+		f := newCodexFixture(t)
+		written := f.storesFor(nil)
+		f.clean(files(f))
+		want := []string{
+			"/one lines of " + codexThread, "/one model gpt-one", "/one record of " + codexThread,
+			"/two lines of " + codexChild, "/two lines of " + codexOther, "/two model gpt-two", "/two record of " + codexThread, "/two record of " + codexOther, "/two sample of " + codexOther,
+		}
+		if got := written(); !slices.Equal(got, want) {
+			t.Errorf("written = %q, want %q", got, want)
+		}
+	})
+	t.Run("the file before it has its own", func(t *testing.T) {
+		f := newCodexFixture(t)
+		written := f.storesFor(nil)
+		first := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/one", 1))
+		f.aged(first, 2*codexFirst) // the sweep does not come to it
+		f.clean(f.write(codexName("10-00-09", codexThread), rollout(codexThread, codexThread, "2026-12-23T10:00:09Z", "/two", 1)))
+		want := []string{"/one lines of " + codexThread, "/one record of " + codexThread, "/two lines of " + codexThread, "/two record of " + codexThread}
+		if got := written(); !slices.Equal(got, want) {
+			t.Errorf("written = %q, want %q", got, want)
+		}
+	})
+	t.Run("a model that an earlier run left", func(t *testing.T) {
+		f := newCodexFixture(t)
+		written := f.storesFor(nil)
+		f.st.model = func(context.Context) error { return errors.New("away") }
+		path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/one", 1)+codexTurn("/one", "gpt-one"))
+		f.relay(path)
+		f.st.model = nil
+		f.forgetTries(codexThread)
+		written()
+		f.clean(path)
+		if got := written(); !slices.Equal(got, []string{"/one model gpt-one"}) {
+			t.Errorf("written = %q, want the model by the store of the folder", got)
+		}
+	})
+	t.Run("without StoreFor", func(t *testing.T) {
+		f := newCodexFixture(t)
+		written := f.storesFor(nil)
+		f.c.StoreFor = nil
+		f.clean(files(f))
+		got := written()
+		if len(got) != 8 || slices.ContainsFunc(got, func(s string) bool { return !strings.HasPrefix(s, "own ") }) {
+			t.Errorf("written = %q, want all of it by Store", got)
+		}
+	})
+}
+
+func TestARolloutFileWhoseStoreIsNotToldWaits(t *testing.T) {
+	notTold := func() map[string]error { return map[string]error{"/two": errors.New("not told")} }
+	t.Run("the others are sent", func(t *testing.T) {
+		f := newCodexFixture(t)
+		untold := notTold()
+		written := f.storesFor(untold)
+		one, two := rollout(codexThread, codexThread, created, "/one", 1), rollout(codexOther, codexOther, created, "/two", 1)
+		path := f.write(codexName("10-00-00", codexThread), one)
+		f.aged(f.write(codexName("10-00-00", codexOther), two), time.Hour)
+		f.aged(f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexChild, created, "/two", 1)), time.Hour)
+		for range 3 {
+			rep := f.relay(path)
+			if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not told") || strings.Contains(rep.Notes[0], "/two") {
+				t.Errorf("notes = %q, want one for the run, without the folder", rep.Notes)
+			}
+		}
+		if got := written(); !slices.Equal(got, []string{"/one lines of " + codexThread, "/one record of " + codexThread}) {
+			t.Errorf("written = %q, want the file of /one", got)
+		}
+		if st := f.loadSession(f.c.run(), codexOther); len(st.Files) != 0 {
+			t.Errorf("the state names the file that waits: %+v", st.Files)
+		}
+		delete(untold, "/two")
+		f.clean(path)
+		f.same(codexThread, "", one)
+		f.same(codexOther, "", two)
+	})
+	t.Run("what is new in a file that was sent", func(t *testing.T) {
+		f := newCodexFixture(t)
+		untold := map[string]error{}
+		f.storesFor(untold)
+		text, more := rollout(codexThread, codexThread, created, "/two", 1), codexLines("more", 1)
+		path := f.write(codexName("10-00-00", codexThread), text)
+		f.clean(path)
+		untold["/two"] = errors.New("not told")
+		appendTo(t, path, more)
+		f.relay(path)
+		f.same(codexThread, "", text)
+		delete(untold, "/two")
+		f.clean() // an event of another session
+		f.same(codexThread, "", text, more)
+	})
+	t.Run("the file before it", func(t *testing.T) {
+		f := newCodexFixture(t)
+		untold := notTold()
+		written := f.storesFor(untold)
+		first := rollout(codexThread, codexThread, created, "/two", 1)
+		second := rollout(codexThread, codexThread, "2026-12-23T10:00:09Z", "/one", 1)
+		f.write(codexName("10-00-00", codexThread), first)
+		path := f.write(codexName("10-00-09", codexThread), second)
+		if rep := f.relay(path); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not told") {
+			t.Errorf("notes = %q, want one", rep.Notes)
+		}
+		if got := written(); len(got) != 0 {
+			t.Errorf("written = %q, want nothing: the second file goes after the first", got)
+		}
+		delete(untold, "/two")
+		f.clean(path)
+		f.same(codexThread, "", first, second)
+	})
+	t.Run("a file that waits for a long try", func(t *testing.T) {
+		f, path, text, more := blocked(t)
+		untold := map[string]error{"/w": errors.New("not told")}
+		f.storesFor(untold)
+		if rep := f.long(20 * time.Second); len(rep.Notes) != 1 || rep.Lines != 0 {
+			t.Errorf("report = %+v, want a note", rep)
+		}
+		if slow := f.folder().Slow; len(slow) != 1 {
+			t.Errorf("slow = %+v, want the file", slow)
+		}
+		delete(untold, "/w") // the long try was not used up
+		if rep := f.long(20 * time.Second); len(rep.Notes) != 0 || rep.Lines == 0 {
+			t.Errorf("report = %+v", rep)
+		}
+		f.clean(path)
+		f.same(codexThread, "", text, more)
+	})
 }
 
 func TestCodexLinesTooLargeAreCounted(t *testing.T) {

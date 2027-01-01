@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
@@ -73,12 +74,8 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	defer cancel()
 	configDir := filepath.Dir(absPath(a.sess.configPath))
 	name, sid := ev.NativeName, ev.Session.ID
-	// The server stores a hook event only under a session id that is a
-	// single path element (it names files on both sides). One that is not
-	// would be refused for good, and buffering it would replay that refusal
-	// on every hook, so it is dropped here with a line in the log.
 	if !session.SafeID(sid) {
-		return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", name, sid)
+		return unsafeSession(ev)
 	}
 	defer a.closeSessionStore()
 	store, err := a.sessionStore(ctx)
@@ -88,6 +85,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 
 	problems := &problems{}
 	svc, excluded := relayService(cfg, configDir, store, problems)
+	a.storeByFolder(svc)
 	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
@@ -141,6 +139,36 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
 	return nil
+}
+
+// holdCapture is captureRemote in a call that holds back (holdsBack): the event goes into
+// the write-ahead log, and nothing else is done. beforeListeners has said why.
+func (a *App) holdCapture(cfg session.Config, ev *agenthook.Event, event session.Doc) error {
+	if !session.SafeID(ev.Session.ID) {
+		return unsafeSession(ev)
+	}
+	svc := &ingest.Service{AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath}
+	if err := svc.Hold(event); err != nil {
+		return fmt.Errorf("%s session=%s: the event is lost, it cannot be put into the write-ahead log: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	return nil
+}
+
+// unsafeSession is the error for an event that is dropped. The server stores a hook
+// event only under a session id that is a single path element (it names files on both
+// sides). One that is not would be refused for good, and buffering it would replay that
+// refusal on every hook.
+func unsafeSession(ev *agenthook.Event) error {
+	return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", ev.NativeName, ev.Session.ID)
+}
+
+// storeByFolder has what svc sends beside the hook's own event, the waiting events and
+// the lines of Codex's files, go out under the settings of its own repository. Without
+// an identity of the server nothing is set for any.
+func (a *App) storeByFolder(svc *ingest.Service) {
+	if _, linked := reposettings.IdentityOf(a.sessionConfig()); linked {
+		svc.StoreFor, svc.LinksFor = a.storeFor, a.linksFor
+	}
 }
 
 // relayService stores events on the clued server, or else in the write-ahead
@@ -265,6 +293,7 @@ func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir 
 		return
 	}
 	svc, _ := relayService(cfg, configDir, store, problems)
+	a.storeByFolder(svc)
 	c := relayCatchup(cfg, configDir, svc, problems)
 	c.Budget = codexLongBudget
 	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))
@@ -273,12 +302,19 @@ func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir 
 // relayCatchup is the catch-up of Codex, without the files and the time.
 func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, problems *problems) catchup.Codex {
 	return catchup.Codex{
-		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
+		Store: svc.Store, StoreFor: svc.StoreFor, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
 		Root:         codex.Root(cfg.CodexSessionsDir),
 		ExcludePaths: cfg.ExcludePaths, Excluded: redact.FolderRule(cfg.ExcludePaths),
 		Waiting: exclusion.NewCodexWaiting(func(visit func(line []byte)) { _ = wal.WaitingEvents(cfg.WalPath, visit) }, redact.FolderRule(cfg.ExcludePaths)),
-		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
-			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
+		Sample: func(ctx context.Context, st session.Store, in limits.Input, at time.Time) {
+			to := svc
+			if st != svc.Store {
+				to = &ingest.Service{
+					Store: st, AccountID: svc.AccountID, Host: svc.Host, Git: svc.Git, Logger: svc.Logger,
+					WALPath: svc.WALPath, Timeout: svc.Timeout, Remote: svc.Remote, MayStore: svc.MayStore,
+				}
+			}
+			if err := relaySample(ctx, to, statusStateDir(cfg), in, at); err != nil {
 				problems.add("limits sample: " + err.Error())
 			}
 		},

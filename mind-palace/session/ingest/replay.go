@@ -11,6 +11,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
@@ -36,7 +37,8 @@ const (
 // account: it gets the account and the host it lacks, its session is stored
 // when the store has none, and it sets the session's live state, model and
 // memory flag. What a newer event said of the session stays. An event whose
-// session cannot be read or stored now is kept.
+// session cannot be read or stored now is kept, and so is one for which StoreFor
+// has no store.
 //
 // It can return up to a second after ctx has ended.
 func (s *Service) FlushWAL(ctx context.Context) error {
@@ -44,7 +46,7 @@ func (s *Service) FlushWAL(ctx context.Context) error {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(afterwards, cancel) })
 	defer stop()
-	r := &replay{s: s, later: later, sessions: map[session.SessionRef]*replayed{}, pending: map[*replayed]bool{}}
+	r := &replay{s: s, later: later, sessions: map[session.SessionRef]*replayed{}, pending: map[*replayed]bool{}, folders: map[session.SessionRef]string{}}
 	err := wal.Flush(ctx, s.WALPath, r.event)
 	for known := range r.pending {
 		r.touch(known)
@@ -58,14 +60,17 @@ type replay struct {
 	// later is the context of an insert and of what follows it.
 	later    context.Context
 	sessions map[session.SessionRef]*replayed
-	pending  map[*replayed]bool // their lastSeen is newer than the stored one
-	noted    bool               // a session that failed for now is in the log
+	pending  map[*replayed]bool            // their lastSeen is newer than the stored one
+	folders  map[session.SessionRef]string // from the sessions' records, for events without one
+	noted    bool                          // a session that failed for now is in the log
+	untold   bool                          // that an event has no store is in the log
 }
 
 // replayed is what a replay knows of a session.
 type replayed struct {
 	ref      session.SessionRef
-	refused  bool // the store can never hold a record of it
+	store    session.Store // that of the last event of it
+	refused  bool          // the store can never hold a record of it
 	lastSeen time.Time
 	touched  time.Time // when the replay last wrote lastSeen
 	// lateModel says that the session has no model, or one that came late, at
@@ -77,7 +82,7 @@ type replayed struct {
 
 // touch writes the last_seen of a session.
 func (r *replay) touch(known *replayed) {
-	r.s.touch(r.later, known.ref.AccountID, known.ref.SessionID, known.lastSeen)
+	r.s.touch(r.later, known.store, known.ref.AccountID, known.ref.SessionID, known.lastSeen)
 	known.touched = time.Now()
 	delete(r.pending, known)
 }
@@ -130,12 +135,13 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	if err != nil {
 		decoded = nil // as Handle has it
 	}
-	known, err := r.session(ctx, account, seen, at)
+	st, scanner, err := r.storeOf(ctx, account, seen)
 	if err != nil {
-		if !r.noted && ctx.Err() == nil {
-			r.noted = true
-			s.logger().Error("the session of a waiting event could not be read or stored; the event waits", "session_id", seen.id, "err", err)
-		}
+		return err
+	}
+	known, err := r.session(ctx, st, account, seen, at)
+	if err != nil {
+		r.sessionFailed(ctx, seen.id, err)
 		return err
 	}
 	r.goesOnTo(known)
@@ -147,14 +153,14 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	ictx, cancel := context.WithTimeout(r.later, s.timeout())
 	defer cancel()
 	if name == session.LimitsEventName && newest && ev["live_state"] == nil {
-		if state := s.liveStateOf(ictx, account, seen.id); state != "" {
+		if state := s.liveStateOf(ictx, st, account, seen.id); state != "" {
 			ev["live_state"] = state
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err // nor after what was written and read since
 	}
-	err = s.Store.InsertHookEvent(ictx, ev)
+	err = st.InsertHookEvent(ictx, ev)
 	if errors.Is(err, session.ErrTooLarge) {
 		s.logDropped(ev)
 		return nil
@@ -172,44 +178,96 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	// in between; a server from before SetModelIfNewest does not.
 	if model := modelOf(decoded, ev); model != "" && (newest || known.lateModel && !at.Before(known.modelAt)) {
 		sctx, cancel := context.WithTimeout(r.later, s.timeout())
-		_, err := modeltrack.ObserveLate(sctx, s.Store, account, seen.id, model, at, modeltrack.SourceLimits)
+		_, err := modeltrack.ObserveLate(sctx, st, account, seen.id, model, at, modeltrack.SourceLimits)
 		cancel()
 		s.modelFailed(r.later, seen.id, err)
 		known.lateModel, known.modelAt = true, at
 	}
 	if w, ok := stateOf(decoded, at); ok {
-		s.observeState(r.later, account, seen.id, w)
+		s.observeState(r.later, st, account, seen.id, w)
 	}
 	if off, _ := ev.String(MemoryOffField); off == "off" {
-		s.markMemoryOff(r.later, account, seen.id)
+		s.markMemoryOff(r.later, st, account, seen.id)
 	}
-	if found := s.linksOf(decoded); len(found) > 0 {
-		s.link(r.later, account, seen.id, found, at)
+	if found := linksOf(scanner, decoded); len(found) > 0 {
+		s.link(r.later, st, account, seen.id, found, at)
 	}
 	return nil
 }
 
-// session is the event's session, which it stores when the store has no
+// storeOf is the store and the scanner for what goes out of an event of the session.
+// A folder that is only in the session's record is read by Store: any of the stores
+// has the same records. After an error the event waits, and the first one that has no
+// store in this replay is a line in the log.
+func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen) (session.Store, *links.Scanner, error) {
+	s := r.s
+	if s.StoreFor == nil {
+		return s.Store, s.Links, nil
+	}
+	cwd := seen.cwd
+	if cwd == "" && trackable(seen.id) {
+		ref := session.SessionRef{AccountID: account, SessionID: seen.id}
+		if cwd = r.folders[ref]; cwd == "" {
+			sctx, cancel := context.WithTimeout(ctx, s.timeout())
+			doc, err := s.Store.GetSession(sctx, account, seen.id)
+			cancel()
+			if err != nil && !errors.Is(err, session.ErrNotFound) {
+				r.sessionFailed(ctx, seen.id, err)
+				return nil, nil, err
+			}
+			cwd, _ = doc.String("cwd")
+			r.folders[ref] = cwd
+		}
+	}
+	st, err := s.StoreFor(ctx, cwd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err() // the time is over, for the other events too
+		}
+		if !r.untold {
+			r.untold = true
+			s.logger().Error("a waiting event goes on waiting", "err", err)
+		}
+		return nil, nil, fmt.Errorf("no store for the event: %v", err) // not wrapped: a store that is away ends the replay
+	}
+	scanner := s.Links
+	if s.LinksFor != nil {
+		scanner = s.LinksFor(ctx, cwd)
+	}
+	return st, scanner, nil
+}
+
+// sessionFailed is the line in the log for the first event that waits because its
+// session failed for now.
+func (r *replay) sessionFailed(ctx context.Context, id string, err error) {
+	if !r.noted && ctx.Err() == nil {
+		r.noted = true
+		r.s.logger().Error("the session of a waiting event could not be read or stored; the event waits", "session_id", id, "err", err)
+	}
+}
+
+// session is the event's session, which it stores in st when the store has no
 // record of it: the event came by hooks/event-relay, or the store was away
 // when Handle saw the session. A stored record is left as it is, since the
 // event can be older. It is nil for an event of no session that is tracked.
 // After an error the next event asks again; only a session that the store can
 // never hold (neverStored) is remembered as such, with one line in the log.
-func (r *replay) session(ctx context.Context, account string, seen sessionSeen, at time.Time) (*replayed, error) {
+func (r *replay) session(ctx context.Context, st session.Store, account string, seen sessionSeen, at time.Time) (*replayed, error) {
 	if !trackable(seen.id) {
 		return nil, nil
 	}
 	ref := session.SessionRef{AccountID: account, SessionID: seen.id}
 	if known := r.sessions[ref]; known != nil {
+		known.store = st
 		return known, nil
 	}
 	s := r.s
 	s.awaitStored(ctx, account, seen.id)
-	known := &replayed{ref: ref, lastSeen: at, lateModel: true}
+	known := &replayed{ref: ref, store: st, lastSeen: at, lateModel: true}
 	_, err := r.stored(ctx, known)
 	if errors.Is(err, session.ErrNotFound) {
 		origin, branch := s.lookupGit(ctx, seen.cwd)
-		if err = s.storeSession(ctx, account, seen, origin, branch, at, true); err == nil {
+		if err = s.storeSession(ctx, st, account, seen, origin, branch, at, true); err == nil {
 			err = r.storedNow(ctx, known)
 		}
 	}
@@ -243,7 +301,7 @@ func (r *replay) storedNow(ctx context.Context, known *replayed) error {
 func (r *replay) stored(ctx context.Context, known *replayed) (session.Doc, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.s.timeout())
 	defer cancel()
-	doc, err := r.s.Store.GetSession(ctx, known.ref.AccountID, known.ref.SessionID)
+	doc, err := known.store.GetSession(ctx, known.ref.AccountID, known.ref.SessionID)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,17 +18,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
+	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
 const (
@@ -1190,5 +1195,631 @@ func TestFoldersThatCannotBeReadAreToldOnce(t *testing.T) {
 			command.sess.configPath = path
 			check("a command", command, "/own")
 		})
+	}
+}
+
+// gitThat puts a stand-in for git on the PATH, until back is called: a shell script of
+// which %s is the real one.
+func gitThat(t *testing.T, script string) (back func()) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	git, err := osexec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, path := t.TempDir(), os.Getenv("PATH")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+strings.ReplaceAll(script, "%s", "'"+git+"'")+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+	return func() { t.Setenv("PATH", path) }
+}
+
+const gitHangs = "exec sleep 15"
+
+// gitHangsIn is a git that answers everywhere but in the folder dir.
+func gitHangsIn(dir string) string {
+	return fmt.Sprintf(`case "$2" in '%s'*) exec sleep 15;; esac; exec %%s "$@"`, dir)
+}
+
+// wait leaves an event of the session id in the write-ahead log, as it came.
+func (r *claudeRelay) wait(id, cwd string, more map[string]any) {
+	r.t.Helper()
+	doc := session.Doc{"session_id": id, "cwd": cwd, "hook_event_name": "UserPromptSubmit", "clued_agent": session.AgentClaudeCode,
+		"created_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}
+	maps.Copy(doc, more)
+	if err := wal.Append(r.wal, doc); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// eventsOf is what the server has of the session id: its events but for the records of
+// its state, and its record, as JSON; "" for none.
+func (r *claudeRelay) eventsOf(id string) (events, record string) {
+	r.t.Helper()
+	full, err := r.backing.FullSession(context.Background(), testAccount, id)
+	if errors.Is(err, session.ErrNotFound) {
+		return "", ""
+	} else if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, ev := range full["hook_events"].([]session.Doc) {
+		if ev["hook_event_name"] != session.StateChangedEventName {
+			raw, _ := json.Marshal(session.JSONTimes(ev))
+			events += string(raw) + "\n"
+		}
+	}
+	maps.DeleteFunc(full, func(key string, _ any) bool { return slices.Contains(session.FullLists, key) })
+	raw, _ := json.Marshal(session.JSONTimes(full))
+	return events, string(raw)
+}
+
+func (r *claudeRelay) log() []string { return fileLines(r.t, filepath.Join(r.configDir, "hook.log")) }
+
+// requests is all the requests since the last call.
+func (r *claudeRelay) requests() []string {
+	r.srv.mu.Lock()
+	defer r.srv.mu.Unlock()
+	out := r.srv.order
+	r.srv.order = nil
+	return out
+}
+
+// masking is an answer for slug with the settings, and one pattern to mask at capture.
+func masking(slug, pattern string, settings map[string]string) reposettings.Answer {
+	a := repoAnswer(slug, settings)
+	a.Settings["redactAtCapture"] = reposettings.Setting{Value: json.RawMessage("true"), From: reposettings.FromProject}
+	a.Settings["redactPatterns"] = reposettings.Setting{Entries: []reposettings.Entry{{Value: pattern, From: reposettings.FromProject}}}
+	return a.WithRevision()
+}
+
+// The hook that sends a waiting event is not in its repository.
+func TestAWaitingEventOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	t.Run("masked and without content", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, map[string]string{"captureContent": "false"}), time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": "the words of a prompt for ACME-9", "permission_mode": customer})
+		r.event("PostToolUse", shop, "echo "+customer)
+		events, record := r.eventsOf("sid-b")
+		if strings.Count(events, "\n") != 1 || strings.Contains(events+record, "words of a prompt") || strings.Contains(events+record, customer) || strings.Contains(record, "ACME-9") {
+			t.Errorf("the waiting event = %s, its session = %s; want it masked and without content", events, record)
+		}
+		if own, _ := r.eventsOf(claudeSession); !strings.Contains(own, "echo "+customer) {
+			t.Errorf("the hook's own event = %s, want it as it is", own)
+		}
+		r.waiting(0)
+		if lines := r.log(); len(lines) != 0 {
+			t.Errorf("hook.log = %q", lines)
+		}
+	})
+	t.Run("without links", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, map[string]string{"captureLinks": "false"}), time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": "see ACME-9"})
+		r.wait("sid-c", shop, map[string]any{"prompt": "see ACME-9"})
+		r.event("PostToolUse", shop, "ls")
+		if _, record := r.eventsOf("sid-b"); record == "" || strings.Contains(record, "ACME-9") {
+			t.Errorf("the session in the repository without links = %s", record)
+		}
+		if _, record := r.eventsOf("sid-c"); !strings.Contains(record, "ACME-9") {
+			t.Errorf("the session in the hook's repository = %s, want its link", record)
+		}
+	})
+	t.Run("the repository of a folder that is gone", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+		r.wait("sid-b", filepath.Join(blog, "was", "here"), map[string]any{"prompt": customer})
+		r.wait("sid-c", filepath.Join(t.TempDir(), "gone"), map[string]any{"prompt": customer})
+		r.event("PostToolUse", shop, "ls")
+		if events, _ := r.eventsOf("sid-b"); events == "" || strings.Contains(events, customer) {
+			t.Errorf("of a folder of the checkout = %s, want it masked", events)
+		}
+		if events, _ := r.eventsOf("sid-c"); !strings.Contains(events, customer) {
+			t.Errorf("of a folder in no repository = %s, want the machine's own configuration", events)
+		}
+	})
+	t.Run("git does not answer there", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": customer})
+		r.wait("sid-c", shop, map[string]any{"prompt": "later"})
+		r.wait("sid-d", blog, map[string]any{"prompt": customer})
+		before := fileLines(t, r.wal)
+		back := gitThat(t, gitHangsIn(blog))
+		r.event("PostToolUse", shop, "ls")
+		if got := fileLines(t, r.wal); !slices.Equal(got, []string{before[0], before[2]}) {
+			t.Errorf("events.wal = %q, want the two of the other repository as they were", got)
+		}
+		if events, _ := r.eventsOf("sid-c"); events == "" {
+			t.Error("the event of the hook's repository was not sent")
+		}
+		if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+			t.Errorf("hook.log = %q, want one line without the folder", lines)
+		}
+		back()
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(0)
+		if events, _ := r.eventsOf("sid-d"); events == "" || strings.Contains(events, customer) {
+			t.Errorf("sent later = %s, want it masked", events)
+		}
+	})
+}
+
+// A hook of Codex sends what is new of every session, in any repository.
+func TestARolloutFileOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	in := func(id, dir string) string { return strings.ReplaceAll(rolloutMeta(id), "/work", dir) }
+	c := newCodexRelay(t, nil)
+	keep(t, appFor(c.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+	own := c.write(codexFile, in(codexSession, shop)+codexSays(customer))
+	c.write("rollout-2026-12-22T10-00-00-"+codexSubagent+".jsonl", in(codexSubagent, blog)+codexSays(customer)+codexTokens(time.Now(), 100))
+	event := strings.Replace(codexEvent(codexSession, own), "/work", shop, 1)
+	back := gitThat(t, gitHangsIn(blog))
+	c.hook(event)
+	if got := c.stored(codexSubagent, ""); got != "" {
+		t.Errorf("sent while git does not answer: %q", got)
+	}
+	if lines := fileLines(t, c.logPath); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+		t.Errorf("hook.log = %q, want one line without the folder", lines)
+	}
+	back()
+	c.hook(event)
+	if got := c.stored(codexSubagent, ""); strings.Count(got, "\n") != 3 || strings.Contains(got, customer) {
+		t.Errorf("of the other repository = %q, want three lines, masked", got)
+	}
+	if got := c.stored(codexSession, ""); !strings.Contains(got, customer) {
+		t.Errorf("of the hook's own = %q, want it as it is", got)
+	}
+	if got := c.samples(codexSubagent); len(got) != 1 {
+		t.Errorf("limits samples = %v, want one", got)
+	}
+}
+
+func TestAWaitingEventOfAnExcludedSessionIsNotSent(t *testing.T) {
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := filepath.Join(blog, "secrets")
+	for name, tc := range map[string]struct {
+		folders []string
+		kept    bool // a hook in blog has run since the copy came
+	}{
+		"the excluded folder first":        {[]string{secrets, shop}, true},
+		"the excluded folder last":         {[]string{shop, secrets}, true},
+		"the folders are kept in the call": {[]string{secrets, shop}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+			if tc.kept {
+				hookIn(t, r.configPath, blog)
+			}
+			for _, dir := range tc.folders {
+				r.wait("sid-x", dir, map[string]any{"prompt": "words"})
+			}
+			for range 2 {
+				r.event("PostToolUse", shop, "ls")
+				if events, record := r.eventsOf("sid-x"); events != "" || record != "" {
+					t.Errorf("sent = %s, %s; want nothing of the session", events, record)
+				}
+			}
+			r.waiting(0)
+		})
+	}
+}
+
+// kept is what the hooks keep of the sessions, by file.
+func (r *claudeRelay) kept() map[string]string {
+	r.t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(r.configDir, func(path string, d fs.DirEntry, err error) error {
+		name := filepath.Base(path)
+		if err != nil || d.IsDir() || name == "hook.log" || strings.HasPrefix(name, "events.wal") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		files[path] = string(raw)
+		return err
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return files
+}
+
+// countMemoryRuns counts the memory runs that are started.
+func countMemoryRuns(t *testing.T) *int {
+	t.Helper()
+	n, prev := 0, startMemoryRun
+	startMemoryRun = func([]string) error { n++; return nil }
+	t.Cleanup(func() { startMemoryRun = prev })
+	return &n
+}
+
+// heldBack checks that the hook run of an event sent nothing and changed nothing of what
+// the hooks keep, that n events wait and that one line says why.
+func (r *claudeRelay) heldBack(n int, why string, run func()) {
+	r.t.Helper()
+	r.requests()
+	before, lines := r.kept(), len(r.log())
+	run()
+	if got := r.requests(); len(got) != 0 {
+		r.t.Errorf("requests = %q, want none", got)
+	}
+	if got := r.kept(); !maps.Equal(got, before) {
+		r.t.Errorf("the state changed: %v, was %v", got, before)
+	}
+	r.waiting(n)
+	got := r.log()[lines:]
+	if len(got) != 1 || !strings.Contains(got[0], why) || !strings.Contains(got[0], "the capture waits") || strings.Contains(got[0], r.configDir) || strings.Contains(got[0], "words") {
+		r.t.Errorf("hook.log = %q, want one line: %s", got, why)
+	}
+}
+
+func TestACallThatCannotTellItsRepositoryHoldsItsCaptureBack(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	runs := countMemoryRuns(t)
+	// With excludePaths the hooks keep more of a session, and a session start cleans it.
+	r := newClaudeRelay(t, map[string]any{"excludePaths": []string{"/own"}, "codeSync": true})
+	keep(t, appFor(r.configPath), shopSlug, masking(shopSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+	r.step(shop, "a")
+	r.want("a | a")
+
+	back := gitThat(t, gitHangs)
+	r.line(shop, "line b CUSTOMER-123")
+	r.heldBack(1, "git did not answer in time", func() { r.event("PostToolUse", shop, "event b CUSTOMER-123 words") })
+	r.heldBack(2, "git did not answer in time", func() { r.event("SessionEnd", shop, "") })
+	r.heldBack(3, "git did not answer in time", func() { r.event("SessionStart", shop, "") })
+	if *runs != 0 {
+		t.Errorf("%d memory runs were started", *runs)
+	}
+	var waits session.Doc
+	if err := json.Unmarshal([]byte(fileLines(t, r.wal)[0]), &waits); err != nil || waits["account_id"] == "" || waits["host"] == nil || waits["created_at"] == nil || waits["clued_agent"] != session.AgentClaudeCode {
+		t.Errorf("the event in the log = %v, %v; want it with its stamps", waits, err)
+	}
+
+	back()
+	r.event("PostToolUse", shop, "event c")
+	r.waiting(0)
+	if got := r.sent(); strings.Contains(got, "CUSTOMER-123") || !strings.HasPrefix(got, "a b ") || !strings.Contains(got, " words c | a b ") {
+		t.Errorf("the server has %q, want what waited, masked", got)
+	}
+}
+
+func TestACallOfCodexThatCannotTellItsRepositoryHoldsItsCaptureBack(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	c := newCodexRelay(t, nil)
+	path := c.write(codexFile, strings.ReplaceAll(rolloutMeta(codexSession), "/work", shop)+codexSays("hello"))
+	event := strings.Replace(codexEvent(codexSession, path), "/work", shop, 1)
+	back := gitThat(t, gitHangs)
+	c.hook(event)
+	if got := c.requests; len(got) != 0 {
+		t.Errorf("requests = %q, want none", got)
+	}
+	if _, err := os.Stat(filepath.Join(c.configDir, catchupDirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there is a state of the rollout files: %v", err)
+	}
+	if got := fileLines(t, filepath.Join(c.configDir, "events.wal")); len(got) != 1 {
+		t.Errorf("events.wal = %q, want the event", got)
+	}
+	back()
+	c.hook(event)
+	if got := c.stored(codexSession, ""); strings.Count(got, "\n") != 2 {
+		t.Errorf("stored = %q, want the lines", got)
+	}
+	if got := fileLines(t, filepath.Join(c.configDir, "events.wal")); len(got) != 0 {
+		t.Errorf("events.wal = %q, want it empty", got)
+	}
+}
+
+// The reasons for which a call cannot tell its repository, and what is no such reason.
+func TestWhenTheRepositoryOfACallIsUntold(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, broken := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	if err := os.WriteFile(filepath.Join(broken, "mind-palace.config.yaml"), []byte("remote: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		dir    string
+		untold bool
+	}{
+		"git does not answer":                {ended, shop, true},
+		"its configuration does not load":    {t.Context(), broken, true},
+		"no copy yet":                        {t.Context(), shop, false},
+		"a folder that is gone":              {t.Context(), filepath.Join(t.TempDir(), "gone"), false},
+		"a folder in no repository":          {t.Context(), t.TempDir(), false},
+		"a checkout that nobody allowed":     {t.Context(), checkout(t, ""), false},
+		"a folder that the machine excludes": {t.Context(), filepath.Join(shop, "own"), false},
+	} {
+		app := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{filepath.Join(shop, "own")}}))
+		app.beforeListeners(tc.ctx, repoEvent(agenthook.KindToolPost, tc.dir), true)
+		if app.sess.untold != tc.untold || app.holdsBack() != tc.untold {
+			t.Errorf("%s: untold %v, holds back %v, want %v", name, app.sess.untold, app.holdsBack(), tc.untold)
+		}
+		waits := strings.Contains(strings.Join(repoLog(t, app), "\n"), "the capture waits")
+		if waits != tc.untold {
+			t.Errorf("%s: hook.log = %q", name, repoLog(t, app))
+		}
+	}
+}
+
+func TestTheSynchronousListenersStillRun(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	first := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{"/own"}}))
+	path := first.sess.configPath
+	keep(t, first, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	keep(t, first, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
+	hookIn(t, path, blog)
+	gitThat(t, gitHangs)
+	payload, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "cwd": shop, "session_id": "sid-1", "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "echo x > docs/plans/0009-abc-impl-new.md"},
+	})
+	if r := hookRun(t, string(payload), "--config", path); r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
+		t.Errorf("got %+v, want the write guard's denial", r)
+	}
+	if lines := repoLog(t, first); len(lines) != 1 || strings.Contains(lines[0], "the capture waits") {
+		t.Errorf("hook.log = %q, want one line, and nothing of a capture, which this run has none of", lines)
+	}
+	app := hookIn(t, path, shop)
+	if !app.sess.untold || app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() {
+		t.Errorf("untold = %v, repo = %+v, want the machine's own configuration", app.sess.untold, app.sess.repo)
+	}
+	wantExcluded(t, app, "/own", folderIn(t, blog, "secrets"))
+}
+
+func TestLocalModeHoldsNothingBack(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	gitThat(t, gitHangs)
+	runs := countMemoryRuns(t)
+	configPath, _ := relayConfig(t, "", "")
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "SessionEnd", "cwd": shop, "session_id": "sid-1"})
+	runRelay(t, configPath, string(payload))
+	waits := fileLines(t, filepath.Join(filepath.Dir(configPath), "events.wal")) // no daemon runs
+	if len(waits) != 1 || strings.Contains(waits[0], "account_id") || *runs != 1 {
+		t.Errorf("events.wal = %q, %d memory runs; want the event as it came, and the run", waits, *runs)
+	}
+	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")); len(lines) != 0 {
+		t.Errorf("hook.log = %q", lines)
+	}
+	app := appFor(configPath)
+	app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, shop), true)
+	if app.sess.untold || app.holdsBack() {
+		t.Error("local mode holds something back")
+	}
+}
+
+// gitCalls is a git that writes a line for each call, and how many there were since the
+// last time.
+func gitCalls(t *testing.T) func() int {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "calls")
+	gitThat(t, fmt.Sprintf(`echo "$*" >> '%s'; exec %%s "$@"`, file))
+	return func() int {
+		n := len(fileLines(t, file))
+		_ = os.Remove(file)
+		return n
+	}
+}
+
+func TestTheStoreOfARepositoryIsBuiltOnce(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	opened, prev := 0, openSessionStore
+	openSessionStore = func(ctx context.Context, cfg session.Config) (session.Store, error) { opened++; return prev(ctx, cfg) }
+	t.Cleanup(func() { openSessionStore = prev })
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	nested := filepath.Join(shop, "nested")
+	for _, dir := range []string{nested, filepath.Join(shop, "sub", "folder"), filepath.Join(blog, "sub")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := osexec.Command("git", "-C", nested, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	override := filepath.Join(shop, "override")
+	if err := os.Mkdir(override, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(override, "mind-palace.config.yaml"), []byte("remote: {project: other}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(shop, link); err != nil {
+		t.Skip(err)
+	}
+	app := hookIn(t, repoApp(t, srv.linked(nil)).sess.configPath, filepath.Join(shop, "sub"))
+	calls := gitCalls(t)
+	storeOf := func(dir string) session.Store {
+		t.Helper()
+		st, err := app.storeFor(t.Context(), dir)
+		if err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		return st
+	}
+	own, err := app.sessionStore(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{shop, filepath.Join(shop, "sub", "folder"), filepath.Join(shop, "gone"), link} {
+		if storeOf(dir) != own {
+			t.Errorf("%s: not the hook's own store", dir)
+		}
+	}
+	if n := calls(); n != 0 {
+		t.Errorf("%d calls of git for the hook's own repository", n)
+	}
+	of := storeOf(blog)
+	if of == own || storeOf(filepath.Join(blog, "sub")) != of || storeOf(blog) != of {
+		t.Error("the other repository has not one store of its own")
+	}
+	if n := calls(); n != 2 { // its top folder, and its origin
+		t.Errorf("%d calls of git for the other repository, want 2", n)
+	}
+	for _, dir := range []string{nested, override, ""} {
+		if st := storeOf(dir); st == own || st == of {
+			t.Errorf("%q: has the store of another repository", dir)
+		}
+	}
+	if opened != 1 {
+		t.Errorf("the store was opened %d times", opened)
+	}
+	app.closeSessionStore()
+	if again := storeOf(blog); again == of || opened != 2 {
+		t.Error("the store of a repository outlives the one it is built over")
+	}
+}
+
+// Folders of which git says nothing take a second in all, once.
+func TestTheTimeForOtherFoldersIsBounded(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	srv := newSettingsServer(t)
+	shop := checkout(t, shopOrigin)
+	var others []string
+	for range 5 {
+		others = append(others, checkout(t, blogOrigin))
+	}
+	app := hookIn(t, repoApp(t, srv.linked(nil)).sess.configPath, shop)
+	// A child that keeps the output open holds up what waits for git.
+	back := gitThat(t, "sleep 15 &\nexec %s \"$@\"")
+	began := time.Now()
+	for range 2 {
+		for _, dir := range others {
+			if _, err := app.storeFor(t.Context(), dir); !errors.Is(err, errRepoUntold) || strings.Contains(err.Error(), dir) ||
+				errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v, want errRepoUntold alone, without the folder", err)
+			}
+		}
+	}
+	if took, limit := time.Since(began), repoFoldersTimeout+repoFoldersTimeout/2; took > limit {
+		t.Errorf("took %v, want %v at most", took, limit)
+	}
+	back()
+	if st, err := app.storeFor(t.Context(), filepath.Join(shop, "sub")); err != nil || st == nil {
+		t.Errorf("the hook's own repository after that: %v", err)
+	}
+}
+
+func TestFoldersThatAreNotKnownHoldTheCaptureBack(t *testing.T) {
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := filepath.Join(blog, "secrets")
+	runs := countMemoryRuns(t)
+	r := newClaudeRelay(t, map[string]any{"excludePaths": []string{"/own"}})
+	keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+	hookIn(t, r.configPath, blog)
+	r.step(shop, "a")
+	r.want("a | a")
+	r.wait("sid-x", secrets, map[string]any{"prompt": "words"})
+	r.wait("sid-y", shop, map[string]any{"prompt": "words"})
+	file := filepath.Join(r.configDir, "repositories-folders.json")
+	whole, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.line(shop, "line b")
+	r.heldBack(3, "other repositories are not known", func() { r.event("PostToolUse", shop, "event b") })
+	r.heldBack(4, "repositories-folders.json", func() { r.event("SessionEnd", shop, "") })
+	r.heldBack(5, "repaired or removed", func() { r.event("SessionStart", shop, "") })
+	if *runs != 0 {
+		t.Errorf("%d memory runs were started", *runs)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "cwd": shop, "session_id": claudeSession, "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "echo x > docs/plans/0009-abc-impl-new.md"},
+	})
+	if r := hookRun(t, string(payload), "--config", r.configPath); !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
+		t.Errorf("got %+v, want the write guard's denial", r)
+	}
+	if err := os.WriteFile(file, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.event("PostToolUse", shop, "event c")
+	r.waiting(0)
+	r.want("a b c | a b")
+	if events, record := r.eventsOf("sid-x"); events != "" || record != "" {
+		t.Errorf("sent = %s, %s; want nothing of the session in the excluded folder", events, record)
+	}
+	if events, _ := r.eventsOf("sid-y"); events == "" {
+		t.Error("what waited in no excluded folder was not sent")
+	}
+}
+
+// What cannot be read could ask for more care than the machine's own configuration, so
+// the data waits. What is not there asks for nothing.
+func TestDataWaitsWhenTheSettingsOfItsRepositoryCannotBeRead(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	srv := newSettingsServer(t)
+	shop, blog, broken, undecided := checkout(t, shopOrigin), checkout(t, blogOrigin), checkout(t, blogOrigin), checkout(t, "")
+	if err := os.WriteFile(filepath.Join(broken, "mind-palace.config.yaml"), []byte("remote: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := hookIn(t, repoApp(t, srv.linked(nil)).sess.configPath, shop)
+	path := app.sess.configPath
+	slug := strings.ToLower(filepath.Base(undecided))
+	keep(t, app, slug, repoAnswer(slug, nil), time.Now())
+	store := app.repoStore()
+	write := func(t *testing.T, file, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(file) })
+	}
+	for name, tc := range map[string]struct {
+		dir    string
+		spoil  func(t *testing.T)
+		untold bool
+	}{
+		"no copy":                         {blog, nil, false},
+		"a damaged copy":                  {blog, func(t *testing.T) { write(t, store.Path(blogSlug), "{") }, true},
+		"a checkout without a yes":        {undecided, nil, false},
+		"damaged decisions":               {undecided, func(t *testing.T) { write(t, filepath.Join(store.Dir, "repositories-allowed.json"), "[") }, true},
+		"damaged folders":                 {blog, func(t *testing.T) { write(t, filepath.Join(store.Dir, "repositories-folders.json"), "[") }, true},
+		"damaged folders, and no folder":  {"", func(t *testing.T) { write(t, filepath.Join(store.Dir, "repositories-folders.json"), "[") }, true},
+		"a configuration that is no YAML": {broken, nil, true},
+		"no folder":                       {"", nil, false},
+		"a folder of another system":      {`C:\work`, nil, false},
+		"a part of a path":                {"work", nil, true},
+		"an address that says nothing":    {"file:work", nil, true},
+		"a file system that is away": {filepath.Join(blog, "away"), func(t *testing.T) {
+			t.Cleanup(realpath.Replace(func(dir string) (string, error) { return "", syscall.EIO }))
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := hookIn(t, path, shop)
+			if tc.spoil != nil {
+				tc.spoil(t)
+			}
+			st, err := app.storeFor(t.Context(), tc.dir)
+			if untold := errors.Is(err, errRepoUntold); untold != tc.untold || (st == nil) != tc.untold || err != nil && !untold {
+				t.Errorf("storeFor = %v, %v; want it untold: %v", st, err, tc.untold)
+			}
+			if err != nil && tc.dir != "" && strings.Contains(err.Error(), tc.dir) {
+				t.Errorf("the error names the folder: %v", err)
+			}
+		})
+	}
+	app = hookIn(t, path, shop)
+	byPath, err := app.storeFor(t.Context(), blog)
+	byAddress, err2 := app.storeFor(t.Context(), "file://"+filepath.ToSlash(blog))
+	if err != nil || err2 != nil || byPath != byAddress {
+		t.Errorf("a folder and its address have two stores: %v, %v", err, err2)
 	}
 }

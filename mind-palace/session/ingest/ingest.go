@@ -60,6 +60,17 @@ type Service struct {
 	// event names, which are then kept on its session.
 	Links *links.Scanner
 
+	// StoreFor, when set, gives the store for what FlushWAL stores of an event that
+	// came from the folder cwd, and of its session: a waiting event can be of another
+	// repository than the one Store is set up for. An event that names no folder goes
+	// by the one in its session's record, and by "" when there is none. After an error
+	// the event stays in the WAL as it is, and the replay goes on with the next. The
+	// stores read and write the same sessions as Store, which is used when nil.
+	StoreFor func(ctx context.Context, cwd string) (session.Store, error)
+
+	// LinksFor is Links for an event that goes through a store of StoreFor.
+	LinksFor func(ctx context.Context, cwd string) *links.Scanner
+
 	// Detach, when set, runs the session bookkeeping that need not finish
 	// before the event is stored (the first-sight upsert, a late git fill and
 	// the last-seen touch) off the calling goroutine, with a context of the
@@ -144,13 +155,13 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		tr.FirstSeen = s.track(ctx, sessionOf(event), came)
 		s.run(ctx, func(ctx context.Context) {
 			s.AwaitStored(ctx, sessionID)
-			s.touch(ctx, s.AccountID, sessionID, came)
+			s.touch(ctx, s.Store, s.AccountID, sessionID, came)
 		})
 	}
 	ictx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if name, _ := ev.String("hook_event_name"); name == session.LimitsEventName && sessionID != "" {
-		if state := s.liveStateOf(ictx, s.AccountID, sessionID); state != "" {
+		if state := s.liveStateOf(ictx, s.Store, s.AccountID, sessionID); state != "" {
 			ev["live_state"] = state
 		}
 	}
@@ -163,10 +174,10 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 			s.queueState(ctx, sessionID, w)
 		}
 		if off, _ := event.String(MemoryOffField); off == "off" && sessionID != "" {
-			s.run(ctx, func(ctx context.Context) { s.markMemoryOff(ctx, s.AccountID, sessionID) })
+			s.run(ctx, func(ctx context.Context) { s.markMemoryOff(ctx, s.Store, s.AccountID, sessionID) })
 		}
-		if found := s.linksOf(tr.Event); len(found) > 0 && sessionID != "" {
-			s.run(ctx, func(ctx context.Context) { s.link(ctx, s.AccountID, sessionID, found, came) })
+		if found := linksOf(s.Links, tr.Event); len(found) > 0 && sessionID != "" {
+			s.run(ctx, func(ctx context.Context) { s.link(ctx, s.Store, s.AccountID, sessionID, found, came) })
 		}
 		return tr, nil
 	}
@@ -193,12 +204,23 @@ func (s *Service) stamped(event session.Doc, at time.Time) session.Doc {
 
 // buffer puts a stamped event that is not stored because of err into the WAL.
 func (s *Service) buffer(ev session.Doc, err error) error {
-	ev["created_at"] = ev["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
-	if werr := s.AppendWAL(ev); werr != nil {
+	if werr := s.append(ev); werr != nil {
 		s.logger().Error("WAL append failed", "err", werr)
 		return fmt.Errorf("hook event not stored: %w; WAL append failed: %w", err, werr)
 	}
 	return fmt.Errorf("%w: %w", ErrBuffered, err)
+}
+
+// append puts a stamped event into the WAL, which holds its time as text.
+func (s *Service) append(ev session.Doc) error {
+	ev["created_at"] = ev["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
+	return s.AppendWAL(ev)
+}
+
+// Hold puts an event into the WAL with the stamps that Handle gives one that came now,
+// and stores nothing: FlushWAL takes it once it may go out.
+func (s *Service) Hold(event session.Doc) error {
+	return s.append(s.stamped(event, time.Now()))
 }
 
 // modelOf is the model an event names, "" when it names none.
@@ -312,21 +334,21 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 		state.gitOriginFound = true
 		s.mu.Unlock()
 	}
-	err := s.storeSession(ctx, s.AccountID, seen, origin, branch, at, false)
+	err := s.storeSession(ctx, s.Store, s.AccountID, seen, origin, branch, at, false)
 	if err != nil && ctx.Err() == nil {
 		s.logger().Error("upsert session failed", "session_id", seen.id, "err", err)
 	}
 }
 
-// storeSession upserts the record of the account's session seen at the time at. With
+// storeSession upserts into st the record of the account's session seen at the time at. With
 // ifMissing a record that is there stays as it is, but that a local store gives
 // it the present account.
-func (s *Service) storeSession(ctx context.Context, account string, seen sessionSeen, origin, branch string, at time.Time, ifMissing bool) error {
+func (s *Service) storeSession(ctx context.Context, st session.Store, account string, seen sessionSeen, origin, branch string, at time.Time, ifMissing bool) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	rec := s.record(account, seen, at)
 	rec.GitOrigin, rec.GitBranch, rec.IfMissing = origin, branch, ifMissing
-	return s.Store.UpsertSession(ctx, rec)
+	return st.UpsertSession(ctx, rec)
 }
 
 // record is what an event that came at the time at makes the record of its
@@ -379,34 +401,34 @@ const MemoryOffField = "clued_memory"
 // session's first-sight upsert. A session the store does not have (that
 // upsert failed and logged it) is not logged again: the mark is dropped, and
 // the service does not retry the upsert.
-func (s *Service) markMemoryOff(ctx context.Context, account, sessionID string) {
+func (s *Service) markMemoryOff(ctx context.Context, st session.Store, account, sessionID string) {
 	s.awaitStored(ctx, account, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	if err := s.Store.SetSessionMeta(sctx, account, sessionID, session.Doc{"memory": "off"}); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
+	if err := st.SetSessionMeta(sctx, account, sessionID, session.Doc{"memory": "off"}); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
 		s.logger().Error("record memory off failed", "session_id", sessionID, "err", err)
 	}
 }
 
 // linksOf are the artifacts the event names, none without a scanner.
-func (s *Service) linksOf(decoded *agenthook.Event) []links.Link {
-	if s.Links == nil {
+func linksOf(scanner *links.Scanner, decoded *agenthook.Event) []links.Link {
+	if scanner == nil {
 		return nil
 	}
-	return s.Links.Event(decoded)
+	return scanner.Event(decoded)
 }
 
 // link keeps on the session what an event of the time at names, after the
 // session's first-sight upsert. A session the store does not have is handled
 // as markMemoryOff does; a server from before the links keeps none, and one from
 // before the stories and plans keeps the others.
-func (s *Service) link(ctx context.Context, account, sessionID string, found []links.Link, at time.Time) {
+func (s *Service) link(ctx context.Context, st session.Store, account, sessionID string, found []links.Link, at time.Time) {
 	s.awaitStored(ctx, account, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	err := s.Store.SetSessionMeta(sctx, account, sessionID, links.Fields(found, at))
+	err := st.SetSessionMeta(sctx, account, sessionID, links.Fields(found, at))
 	if rest, had := links.WithoutDocuments(found); had && len(rest) > 0 && errors.Is(err, session.ErrLinksUnsupported) {
-		err = s.Store.SetSessionMeta(sctx, account, sessionID, links.Fields(rest, at))
+		err = st.SetSessionMeta(sctx, account, sessionID, links.Fields(rest, at))
 	}
 	if err != nil && !errors.Is(err, session.ErrNotFound) && !errors.Is(err, session.ErrLinksUnsupported) && ctx.Err() == nil {
 		s.logger().Error("record session links failed", "session_id", sessionID, "err", err)
@@ -450,7 +472,7 @@ func (s *Service) queueState(ctx context.Context, sessionID string, w stateWrite
 	}
 	s.mu.Unlock()
 	if st == nil {
-		s.run(ctx, func(ctx context.Context) { s.observeState(ctx, s.AccountID, sessionID, w) })
+		s.run(ctx, func(ctx context.Context) { s.observeState(ctx, s.Store, s.AccountID, sessionID, w) })
 		return
 	}
 	s.run(ctx, func(ctx context.Context) { s.writeNextState(ctx, sessionID, st) })
@@ -474,7 +496,7 @@ func (s *Service) writeNextState(ctx context.Context, sessionID string, st *sess
 	w := st.pending[0]
 	st.pending = st.pending[1:]
 	s.mu.Unlock()
-	s.observeState(ctx, s.AccountID, sessionID, w)
+	s.observeState(ctx, s.Store, s.AccountID, sessionID, w)
 }
 
 // observeState records the live state an event puts the session in. A
@@ -482,10 +504,10 @@ func (s *Service) writeNextState(ctx context.Context, sessionID string, st *sess
 // logged it) is not logged again: the change is dropped, and the service
 // does not retry the upsert. The state remembered for the session's samples
 // is the newest written.
-func (s *Service) observeState(ctx context.Context, account, sessionID string, w stateWrite) {
+func (s *Service) observeState(ctx context.Context, st session.Store, account, sessionID string, w stateWrite) {
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	_, err := livestate.Observe(sctx, s.Store, account, sessionID, w.state, w.reason, w.at)
+	_, err := livestate.Observe(sctx, st, account, sessionID, w.state, w.reason, w.at)
 	if err != nil {
 		if !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
 			s.logger().Error("record session state failed", "session_id", sessionID, "err", err)
@@ -496,8 +518,8 @@ func (s *Service) observeState(ctx context.Context, account, sessionID string, w
 		return
 	}
 	s.mu.Lock()
-	if st := s.seen[sessionID]; st != nil && !w.at.Before(st.liveStateAt) {
-		st.liveState, st.liveStateAt = w.state, w.at
+	if known := s.seen[sessionID]; known != nil && !w.at.Before(known.liveStateAt) {
+		known.liveState, known.liveStateAt = w.state, w.at
 	}
 	s.mu.Unlock()
 }
@@ -527,19 +549,19 @@ func (s *Service) awaitStored(ctx context.Context, account, sessionID string) {
 
 // liveStateOf is the session's live state as last recorded by this service,
 // else as stored (a short-lived relay has no memory of it); "" when unknown.
-func (s *Service) liveStateOf(ctx context.Context, account, sessionID string) string {
+func (s *Service) liveStateOf(ctx context.Context, st session.Store, account, sessionID string) string {
 	s.mu.Lock()
-	st := s.seen[sessionID]
-	known := st != nil && account == s.AccountID && st.liveState != ""
+	seen := s.seen[sessionID]
+	known := seen != nil && account == s.AccountID && seen.liveState != ""
 	var state string
 	if known {
-		state = st.liveState
+		state = seen.liveState
 	}
 	s.mu.Unlock()
 	if known {
 		return state
 	}
-	doc, err := s.Store.GetSession(ctx, account, sessionID)
+	doc, err := st.GetSession(ctx, account, sessionID)
 	if err != nil {
 		return ""
 	}
@@ -547,10 +569,10 @@ func (s *Service) liveStateOf(ctx context.Context, account, sessionID string) st
 	return state
 }
 
-func (s *Service) touch(ctx context.Context, account, sessionID string, at time.Time) {
+func (s *Service) touch(ctx context.Context, st session.Store, account, sessionID string, at time.Time) {
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	if err := s.Store.TouchSession(sctx, account, sessionID, at); err != nil && ctx.Err() == nil {
+	if err := st.TouchSession(sctx, account, sessionID, at); err != nil && ctx.Err() == nil {
 		s.logger().Error("touch session failed", "session_id", sessionID, "err", err)
 	}
 }

@@ -96,12 +96,19 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// opened is store without what capturing wraps around it.
+	opened session.Store
 	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
 	// cfg is the machine's (loadMachineConfig).
 	repo *repoState
 	// foldersErr is reposettings.ErrFoldersUnknown when cfg lacks the folders that Clued
 	// Cloud excludes in other repositories, because their file cannot be read.
 	foldersErr error
+	// untold says that the step before the listeners could not tell the repository of a
+	// hook's event, on a linked machine (beforeListeners).
+	untold bool
+	// repos is the stores for data of other repositories than the event's (storeFor).
+	repos repoStores
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -131,14 +138,20 @@ func (a *App) sessionConfig() session.Config {
 // machine's own, on a linked machine with the folders that Clued Cloud excludes in any
 // of its checkouts. Without these foldersErr is set, which the caller tells.
 func (a *App) loadMachineConfig() {
+	cfg, err := a.machineConfig()
+	a.sess.cfg, a.sess.foldersErr = &cfg, err
+}
+
+// machineConfig is the configuration of loadMachineConfig. The error is foldersErr.
+func (a *App) machineConfig() (session.Config, error) {
 	cfg := a.ownSessionConfig()
-	a.sess.foldersErr = nil
-	if id, linked := reposettings.IdentityOf(cfg); linked {
-		var folders []string
-		folders, a.sess.foldersErr = a.repoStore().Folders(id)
-		cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, folders)
+	id, linked := reposettings.IdentityOf(cfg)
+	if !linked {
+		return cfg, nil
 	}
-	a.sess.cfg = &cfg
+	folders, err := a.repoStore().Folders(id)
+	cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, folders)
+	return cfg, err
 }
 
 // ownSessionConfig is the machine's own configuration as it is now, without anything
@@ -156,9 +169,14 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 			return nil, err
 		}
 		a.sess.cleanOrigins = originCleaner(store)
-		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson(), redact.LocalFolders())
+		a.sess.opened, a.sess.store = store, a.capturing(store, a.sessionConfig())
 	}
 	return a.sess.store, nil
+}
+
+// capturing wraps a store that this machine writes to, as cfg says.
+func (a *App) capturing(store session.Store, cfg session.Config) session.Store {
+	return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson(), redact.LocalFolders())
 }
 
 // originCleaner is the job of a start that takes the logins out of the
@@ -273,7 +291,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson(), redact.LocalFolders()), nil
+		return a.capturing(store, cfg), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
@@ -311,7 +329,14 @@ func (a *App) repairPluginRoot(repo *mcprepo.Resolver) {
 func (a *App) closeSessionStore() {
 	if a.sess.store != nil {
 		_ = a.sess.store.Close(context.Background())
-		a.sess.store = nil
+		a.sess.store, a.sess.opened = nil, nil
+		a.sess.repos.mu.Lock()
+		defer a.sess.repos.mu.Unlock()
+		for _, r := range a.sess.repos.folders {
+			if r.repo != nil {
+				r.repo.store = nil // it is over the one that is closed
+			}
+		}
 	}
 }
 

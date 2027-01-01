@@ -472,9 +472,30 @@ listeners run with the configuration of step 1, and what the steps still find
 is not used. git and the server have the first 1.8 s of it, so that the copy on
 disk is still used when the server does not answer. In local mode the steps do
 nothing. Any other problem (the 2 s were over, git did not answer in time, the repository's `mind-palace.config.yaml` does not load, the
-copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings: <problem>`,
-and a repository that could not be found gets the configuration of step 1. A
+copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings: <problem>`. A
 panic there is logged without its value, and the listeners run.
+
+**A call that cannot tell its repository** is one in which these steps ended without the
+repository of the event: git did not answer in time, the repository's
+`mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, or the
+event names no folder and there is no working directory. A folder in no repository, one
+that is gone, a repository without a copy or without the yes it needs, and a server that
+does not answer are no such case. In such a call, and in one in which
+`repositories-folders.json` cannot be read (section 8, "Excluded folders"):
+
+- the synchronous listeners (the guards, `status-review` and `prime`) run, without the
+  repository with the configuration of step 1;
+- `capture` holds back, as when the server is away: it puts the event, with its
+  account, host and time, into the write-ahead log, and does nothing else. No session
+  record, transcript line, rollout file, waiting event or trace is sent, no code is
+  synced and no memory run starts;
+- `context-warm`, `old-markers` and `codex-long-try` do nothing, so that the run sends
+  nothing to the server and leaves what is kept of excluded sessions as it is;
+- the one line of the problem ends, in the background run, in `; the capture waits until a hook can
+  tell the repository`, or `; the capture waits until the file is repaired or removed`.
+
+The next call that can tell its repository sends its event and the new lines of its
+session, and then what waits (section 4.2.1). In local mode nothing is held back.
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -924,6 +945,8 @@ after the post, for `session.end` it starts `scripts/clued session memory run
 `--checkpoint`, detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
+unless the call cannot tell its repository (above: then the event only goes into the
+write-ahead log),
 then, when the event carries `session_id` and `transcript_path`, runs the
 catch-up (section 4.4; for an event of Codex with `codexCapture` on, with or
 without a path, the one of section 4.4.2), then flushes the WAL, then (a `session.end` event,
@@ -995,7 +1018,8 @@ running`, touching neither the socket nor the WAL.
 
 **Listener `context-warm`** (remote mode only; it returns at once in local
 mode). For the events of section 4.8 it warms the context cache with 2 s at
-most; its problems are lines of `hook.log` like the capture's.
+most; its problems are lines of `hook.log` like the capture's. It does nothing in a call
+that holds its capture back (above), as the two listeners below.
 
 **Listener `old-markers`** (remote mode only; it returns at once in local
 mode, where the daemon does the same). It removes the markers of excluded
@@ -1401,6 +1425,21 @@ append is an error and a replay does nothing.
   replay goes on to an event of another session, for one session at most once a second, and at
   the end: a process that is killed loses that of the last session, and what is newer than a
   second of those whose events alternated with it.
+- **Whose settings a replayed event gets** (remote mode): those of the repository that the
+  event's `cwd` is in (section 2.6, step 4), not those of the hook that replays it. They say what is masked, whether content and links are kept and which folders are excluded,
+  for the event and for all that it writes of its session. An event without a `cwd` goes by the
+  one in its session's record; without either, in a folder of no repository and in one that is
+  gone, the machine's own configuration applies, with the folders that Clued Cloud excludes.
+  A folder that is gone from a checkout which is still there is in that checkout.
+  Inside the top folder of the hook's own repository git is not asked, unless the folder has
+  a repository or a `remote.project` of its own. For the others git has 500 ms for
+  a folder and a second in all in one call, and an answer is kept for the call, also that there
+  was none. The event stays in the log as it is, and the replay goes on with
+  the next one, when that time is over, git or the file system of the folder does not answer, the repository's
+  `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
+  excluded folders cannot be read. When another folder turns out to be excluded than this call knew of,
+  all that was not stored by then waits for the next call. This is one error line for each
+  replay, without the folder.
 - **Excluded folders**: with `excludePaths`, a waiting event is stored only once it is
   told that its session was in no such folder, by the rules of sections 4.3 and 4.3.1. One of
   an excluded session is removed without being stored, and one of which it cannot be told
@@ -2139,6 +2178,13 @@ run has the time to look at, it sends of those it has seen, and the next one goe
 with the others (`next` in the state). A path that leaves the folder,
 that is no regular file or whose name is no rollout's is not read, and noted once in
 `hook.log`.
+
+**Whose settings.** What is sent of a file, and written of its session, goes by the
+repository of the folder that the file's first line names (`cwd`), as a waiting event goes
+by that of its own (section 4.2.1, "Whose settings a replayed event gets"). When that cannot be told, nothing is
+sent or kept of the file, nor of a later file of the same thread, and the next run finds
+it as it was; it is one note for each run, without the folder. A file that waits for a long try
+keeps its turn.
 
 **Events of excluded sessions.** With `excludePaths` set, a hook event is sent only
 once it is told that its session was in no such folder (section 4.3.1): by the state,
@@ -5208,7 +5254,9 @@ in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
 - When it is there and cannot be read, or any part of it is damaged, the excluded folders of other
   repositories are not known. Each process then goes on with the machine's own list, a hook
   also with the folders of its own checkout, and writes one line to `hook.log` that names the
-  file. Nothing writes over it, so this lasts until the file can be read again or is removed.
+  file. A hook sends nothing of any session then, because it could be one that was in such a
+  folder: its event goes into the write-ahead log, and what waits there and in the files of
+  the sessions stays (section 2.6, "A call that cannot tell its repository"). Nothing writes over it, so this lasts until the file can be read again or is removed.
   Without the file there are no such folders.
 - In local mode nothing reads it.
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
@@ -105,6 +106,9 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 	if !ready {
 		r.notSlow(rel) // it went away, or the hooks find out what is wrong
 		return r.rep
+	}
+	if _, err := r.storeOf(ctx, rel); errors.Is(err, codex.ErrWait) {
+		return r.rep // before the try counts as one
 	}
 	lock := r.lockPath(id)
 	raw, err := json.Marshal(codexLongTry{Lock: filepath.Base(lock), Until: time.Now().Add(codexLongWait + r.Budget + codexAfterLong).UTC()})
