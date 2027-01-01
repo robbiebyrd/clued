@@ -82,8 +82,7 @@ the write guard runs.`,
 			// The config is loaded, and built for the event's repository
 			// (beforeListeners), before any listener runs: a listener that
 			// outlives its deadline must not race the next one on it.
-			cfg := a.machineConfig()
-			a.sess.cfg = &cfg
+			a.loadMachineConfig()
 			logPath := a.hookLogPath()
 			log := hookLog{path: logPath}
 			if len(args) > 0 {

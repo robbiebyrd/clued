@@ -35,6 +35,8 @@ type repoState struct {
 	copy      reposettings.Copy
 	has       bool // there is a copy
 	applied   reposettings.Applied
+	// foldersErr is that of sessionState, for the configuration of applied.
+	foldersErr error
 }
 
 // repoPlace is the repository that the folder dir is in.
@@ -54,7 +56,7 @@ type repoOutcome struct {
 var lookUpRepo = (*App).lookUpRepo
 
 // beforeListeners builds the configuration for the repository of the event, in place
-// of the machine's that hookRunCmd has loaded (machineConfig), so that no listener reads
+// of the machine's that hookRunCmd has loaded (loadMachineConfig), so that no listener reads
 // another one. A problem is a line in hook.log and leaves the machine's configuration, or
 // the one that the copy on disk gives when only the renewal failed.
 //
@@ -90,7 +92,10 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 		a.repoProblem(problem)
 	}
 	if o.state != nil {
-		a.sess.repo, a.sess.cfg = o.state, &o.state.applied.Config
+		a.sess.repo, a.sess.cfg, a.sess.foldersErr = o.state, &o.state.applied.Config, o.state.foldersErr
+	}
+	if a.sess.foldersErr != nil {
+		a.repoProblem(a.sess.foldersErr)
 	}
 }
 
@@ -153,16 +158,19 @@ func (a *App) repoFor(ctx context.Context, dir string, use reposettings.Use) *re
 		return nil
 	}
 	r, err := a.repoAt(ctx, place, id, use)
-	if err != nil {
-		a.repoProblem(err)
+	for _, problem := range []error{err, r.foldersErr} {
+		if problem != nil {
+			a.repoProblem(problem)
+		}
 	}
 	return r
 }
 
 // repoAt is repoFor for the repository at place, on a machine linked as id. The folders
 // that the copy excludes are kept for every other process, and theirs are in this
-// configuration. The error is of that alone: there is a state all the same, with the
-// folders of this checkout and those that were kept before.
+// configuration. The error is of the keeping alone: there is a state all the same, with
+// the folders of this checkout and those that were kept before, or with foldersErr when
+// these cannot be read.
 func (a *App) repoAt(ctx context.Context, place repoPlace, id reposettings.Identity, use reposettings.Use) (*repoState, error) {
 	r := &repoState{dir: place.dir, root: place.root, project: place.project, id: id}
 	store := a.repoStore()
@@ -175,9 +183,9 @@ func (a *App) repoAt(ctx context.Context, place repoPlace, id reposettings.Ident
 	}
 	r.applied = reposettings.Effective(a.sess.configPath, r.copy, r.has, id, use)
 	folders := r.applied.Excluded()
-	// What could not be read, a copy or a yes, frees no folder.
+	// What could not be read, a copy or a yes, retires no folder.
 	if err == nil && r.has && r.copy.Told(id) {
-		err = store.KeepFolders(ctx, id, r.root, folders, func() (reposettings.Identity, bool) {
+		err = store.KeepFolders(ctx, id, r.root, r.project.Slug, folders, func() (reposettings.Identity, bool) {
 			// Asked under the lock of the copies. When another process has renewed this
 			// one since, its folders are the present ones, and that process keeps them.
 			if now, _ := store.Read(r.project.Slug); now.Fetch != r.copy.Fetch {
@@ -189,7 +197,11 @@ func (a *App) repoAt(ctx context.Context, place repoPlace, id reposettings.Ident
 			err = nil
 		}
 	}
-	r.applied.Config.ExcludePaths = reposettings.JoinFolders(r.applied.Own.ExcludePaths, append(store.Folders(id), folders...))
+	kept, foldersErr := store.Folders(id)
+	if r.foldersErr = foldersErr; foldersErr != nil && errors.Is(err, reposettings.ErrFoldersUnknown) {
+		err = nil // the same problem
+	}
+	r.applied.Config.ExcludePaths = reposettings.JoinFolders(r.applied.Own.ExcludePaths, append(kept, folders...))
 	return r, err
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -135,8 +136,7 @@ func repoApp(t *testing.T, keys map[string]any) *App {
 func appFor(path string) *App {
 	app := New()
 	app.sess.configPath = path
-	cfg := app.machineConfig()
-	app.sess.cfg = &cfg
+	app.loadMachineConfig()
 	return app
 }
 
@@ -784,7 +784,18 @@ func TestTheFoldersHoldWhenTheRepositoryCannotBeTold(t *testing.T) {
 	<-left
 }
 
-func TestAnAnswerWithoutTheFolderFreesIt(t *testing.T) {
+// retired is the folders that app's machine keeps although no answer excludes them.
+func retired(t *testing.T, app *App) []reposettings.RetiredFolder {
+	t.Helper()
+	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+	list, err := app.repoStore().Retired(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func TestAnAnswerWithoutTheFolderKeepsItUntilItIsFreed(t *testing.T) {
 	srv := newSettingsServer(t)
 	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
 	secrets := folderIn(t, blog, "secrets")
@@ -810,15 +821,26 @@ func TestAnAnswerWithoutTheFolderFreesIt(t *testing.T) {
 			hookIn(t, path, blog)
 			wantExcluded(t, hookIn(t, path, shop), secrets)
 			lose(t, app)
+			wantExcluded(t, hookIn(t, path, blog), secrets)
+			wantExcluded(t, hookIn(t, path, shop), secrets)
+			shown := retired(t, app)
+			if len(shown) != 1 || shown[0].Folder != secrets || shown[0].Slug != blogSlug {
+				t.Fatalf("Retired = %+v, want %q", shown, secrets)
+			}
+			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+			current := func() (reposettings.Identity, bool) { return id, true }
+			if err := app.repoStore().FreeFolders(t.Context(), id, shown, current); err != nil {
+				t.Fatal(err)
+			}
 			wantExcluded(t, hookIn(t, path, blog))
 			wantExcluded(t, hookIn(t, path, shop))
 		})
 	}
 }
 
-// Of a checkout without an origin the folders count while there is a yes to it. A yes
-// that cannot be read is no reason to free them.
-func TestACheckoutThatIsNotAllowedHasNoFolders(t *testing.T) {
+// Of a checkout without an origin the folders count once there is a yes to it. A later no
+// retires them, and a yes that cannot be read does not.
+func TestACheckoutThatIsNotAllowedRetiresItsFolders(t *testing.T) {
 	srv := newSettingsServer(t)
 	dir := checkout(t, "")
 	secrets, slug := folderIn(t, dir, "secrets"), strings.ToLower(filepath.Base(dir))
@@ -846,8 +868,14 @@ func TestACheckoutThatIsNotAllowedHasNoFolders(t *testing.T) {
 	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "decisions") {
 		t.Errorf("hook.log = %q, want one line", lines)
 	}
+	if got := retired(t, app); len(got) != 0 {
+		t.Errorf("a yes that cannot be read retired %+v", got)
+	}
 	decide(false)
-	wantExcluded(t, hookIn(t, path, dir))
+	wantExcluded(t, hookIn(t, path, dir), secrets)
+	if got := retired(t, app); len(got) != 1 {
+		t.Errorf("Retired = %+v, want the folder", got)
+	}
 }
 
 // A damaged copy must not free a folder, nor the one that is written in its place while
@@ -876,6 +904,9 @@ func TestADamagedCopyFreesNoFolder(t *testing.T) {
 		}
 		wantExcluded(t, background, secrets)
 		wantExcluded(t, hookIn(t, path, shop), secrets)
+		if got := retired(t, app); len(got) != 0 {
+			t.Errorf("%s: retired %+v", name, got)
+		}
 	}
 }
 
@@ -933,7 +964,9 @@ func TestACloudExcludedFolderIsStillAskedFor(t *testing.T) {
 	if asked := srv.asked(); !slices.Equal(asked, []string{reposettings.Path(blogSlug)}) {
 		t.Errorf("requests = %q, want one for the repository", asked)
 	}
-	wantExcluded(t, start) // the new answer excludes nothing
+	if got := retired(t, app); len(got) != 1 { // by the new answer, which excludes nothing
+		t.Errorf("Retired = %+v, want the folder", got)
+	}
 }
 
 // In one session of Claude Code: what is sent while its events are in another repository
@@ -1034,5 +1067,128 @@ func TestAHookWithAnOlderCopyKeepsNoFolders(t *testing.T) {
 	wantExcluded(t, hookIn(t, path, t.TempDir()))
 	if lines := repoLog(t, app); len(lines) != 0 {
 		t.Errorf("hook.log = %q", lines)
+	}
+}
+
+// Two projects of one checkout: an event in a subfolder has the slug of that folder when
+// there is no origin, and that of the configuration which the subfolder has.
+func TestAnotherProjectOfACheckoutFreesNoFolder(t *testing.T) {
+	srv := newSettingsServer(t)
+	for name, tc := range map[string]struct{ origin, yaml, innerSlug string }{
+		"without an origin":               {"", "", "inner"},
+		"a configuration in the checkout": {shopOrigin, "remote:\n  project: other\n", "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := checkout(t, tc.origin)
+			slug := shopSlug
+			if tc.origin == "" {
+				slug = strings.ToLower(filepath.Base(dir))
+			}
+			inner := filepath.Join(dir, "inner")
+			if err := os.Mkdir(inner, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.yaml != "" {
+				if err := os.WriteFile(filepath.Join(inner, "mind-palace.config.yaml"), []byte(tc.yaml), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app := repoApp(t, srv.linked(nil))
+			path := app.sess.configPath
+			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
+			allow := func(slug string, answer reposettings.Answer) {
+				t.Helper()
+				keep(t, app, slug, answer, time.Now())
+				err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+					Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: true, At: time.Now(),
+				}, func() (reposettings.Identity, bool) { return id, true })
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			allow(slug, excludingAnswer(slug, "secrets"))
+			allow(tc.innerSlug, excludingAnswer(tc.innerSlug, "drafts"))
+			secrets, drafts := folderIn(t, dir, "secrets"), folderIn(t, dir, "drafts")
+			wantExcluded(t, hookIn(t, path, dir), secrets)
+			in := hookIn(t, path, inner)
+			if r := in.sess.repo; r == nil || r.project.Slug != tc.innerSlug || r.root != reposettings.Root(t.Context(), dir) {
+				t.Fatalf("repo = %+v, want %q in the same checkout", r, tc.innerSlug)
+			}
+			wantExcluded(t, in, drafts, secrets)
+			wantExcluded(t, hookIn(t, path, dir), drafts, secrets)
+			if got := retired(t, app); len(got) != 0 {
+				t.Errorf("one project retired the folder of the other: %+v", got)
+			}
+		})
+	}
+}
+
+// A folder that the machine's own list and the answer exclude stays when the machine's
+// entry goes, in every repository.
+func TestAFolderOfBothListsOutlivesTheMachinesEntry(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := folderIn(t, blog, "secrets")
+	app := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{secrets}}))
+	path := app.sess.configPath
+	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+	wantExcluded(t, hookIn(t, path, blog), secrets)
+	withConfig(t, path, map[string]any{"excludePaths": []string{}})
+	wantExcluded(t, hookIn(t, path, shop), secrets)
+}
+
+// A process that does not know the folders of other repositories says so once, goes on
+// with what it knows, and can tell.
+func TestFoldersThatCannotBeReadAreToldOnce(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	for name, spoil := range map[string]func(file string) error{
+		"damaged":        func(file string) error { return os.WriteFile(file, []byte("["), 0o600) },
+		"cannot be read": func(file string) error { return errors.Join(os.Remove(file), os.Mkdir(file, 0o700)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := repoApp(t, srv.linked(map[string]any{"excludePaths": []string{"/own"}}))
+			path := app.sess.configPath
+			keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+			hookIn(t, path, blog)
+			if app.sess.foldersErr != nil {
+				t.Errorf("foldersErr = %v before", app.sess.foldersErr)
+			}
+			if err := spoil(filepath.Join(filepath.Dir(path), "repositories-folders.json")); err != nil {
+				t.Fatal(err)
+			}
+			check := func(where string, app *App, want ...string) {
+				t.Helper()
+				wantExcluded(t, app, want...)
+				if !errors.Is(app.sess.foldersErr, reposettings.ErrFoldersUnknown) {
+					t.Errorf("%s: foldersErr = %v, want ErrFoldersUnknown", where, app.sess.foldersErr)
+				}
+				lines := repoLog(t, app)
+				if len(lines) != 1 || !strings.Contains(lines[0], "repositories-folders.json") || !strings.Contains(lines[0], "other repositories are not known") || strings.Contains(lines[0], filepath.Dir(path)) {
+					t.Errorf("%s: hook.log = %q, want one line of the file", where, lines)
+				}
+				if err := os.Remove(app.hookLogPath()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("its own repository", hookIn(t, path, blog), "/own", folderIn(t, blog, "secrets"))
+			check("another one", hookIn(t, path, shop), "/own")
+			ended, cancel := context.WithCancel(t.Context())
+			cancel()
+			noGit := appFor(path)
+			noGit.beforeListeners(ended, repoEvent(agenthook.KindToolPre, shop), false)
+			if noGit.sess.foldersErr == nil {
+				t.Error("git does not answer: foldersErr is not set")
+			}
+			if lines := repoLog(t, noGit); len(lines) != 2 {
+				t.Errorf("git does not answer: hook.log = %q, want a line of each problem", lines)
+			}
+			if err := os.Remove(app.hookLogPath()); err != nil {
+				t.Fatal(err)
+			}
+			command := New()
+			command.sess.configPath = path
+			check("a command", command, "/own")
+		})
 	}
 }

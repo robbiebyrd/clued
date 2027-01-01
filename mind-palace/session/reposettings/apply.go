@@ -58,6 +58,8 @@ type Applied struct {
 	Notes, Guidance []Text         // empty unless the state is fresh
 	Answer          Answer         // the copy's, whatever of it applies; empty when none or of another identity
 	State           string
+
+	excluded []string // the folders of excludePaths that the answer names (Excluded)
 }
 
 // setting is what Accept took of one key, with its value as Change has it. Of a joined
@@ -98,6 +100,9 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 	full := session.LoadConfigWith(configPath, layer(settings))
 	var applied []setting
 	for _, s := range settings {
+		if s.key.Name == "excludePaths" {
+			a.excluded, _ = s.value.([]string)
+		}
 		change := Change{
 			Key: s.key.Name, Value: valueOf(full, s.key.Name), Own: valueOf(own, s.key.Name), From: s.from, Skipped: s.skipped,
 		}

@@ -97,8 +97,11 @@ type sessionState struct {
 	cfg        *session.Config
 	store      session.Store
 	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
-	// cfg is the machine's (machineConfig).
+	// cfg is the machine's (loadMachineConfig).
 	repo *repoState
+	// foldersErr is reposettings.ErrFoldersUnknown when cfg lacks the folders that Clued
+	// Cloud excludes in other repositories, because their file cannot be read.
+	foldersErr error
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -117,21 +120,25 @@ type sessionState struct {
 // of the event's repository (beforeListeners).
 func (a *App) sessionConfig() session.Config {
 	if a.sess.cfg == nil {
-		cfg := a.machineConfig()
-		a.sess.cfg = &cfg
+		if a.loadMachineConfig(); a.sess.foldersErr != nil {
+			a.repoProblem(a.sess.foldersErr)
+		}
 	}
 	return *a.sess.cfg
 }
 
-// machineConfig is the configuration of a process that has no repository: the machine's
-// own, on a linked machine with the folders that Clued Cloud excludes in any of its
-// checkouts.
-func (a *App) machineConfig() session.Config {
+// loadMachineConfig sets the configuration of a process that has no repository: the
+// machine's own, on a linked machine with the folders that Clued Cloud excludes in any
+// of its checkouts. Without these foldersErr is set, which the caller tells.
+func (a *App) loadMachineConfig() {
 	cfg := a.ownSessionConfig()
+	a.sess.foldersErr = nil
 	if id, linked := reposettings.IdentityOf(cfg); linked {
-		cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, a.repoStore().Folders(id))
+		var folders []string
+		folders, a.sess.foldersErr = a.repoStore().Folders(id)
+		cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, folders)
 	}
-	return cfg
+	a.sess.cfg = &cfg
 }
 
 // ownSessionConfig is the machine's own configuration as it is now, without anything

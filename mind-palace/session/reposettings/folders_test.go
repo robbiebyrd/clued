@@ -19,34 +19,48 @@ func foldersFile(s reposettings.Store) string {
 	return filepath.Join(s.Dir, "repositories-folders.json")
 }
 
+// keepFolders keeps folders for the project slug in the checkout root.
 func keepFolders(t *testing.T, s reposettings.Store, id reposettings.Identity, root string, folders ...string) {
 	t.Helper()
-	if err := s.KeepFolders(t.Context(), id, root, folders, linkedTo(&id)); err != nil {
+	keepFoldersOf(t, s, id, root, slug, folders...)
+}
+
+func keepFoldersOf(t *testing.T, s reposettings.Store, id reposettings.Identity, root, project string, folders ...string) {
+	t.Helper()
+	if err := s.KeepFolders(t.Context(), id, root, project, folders, linkedTo(&id)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func wantFolders(t *testing.T, s reposettings.Store, id reposettings.Identity, want ...string) {
 	t.Helper()
-	if got := s.Folders(id); !slices.Equal(got, want) {
-		t.Errorf("Folders = %q, want %q", got, want)
+	if got, err := s.Folders(id); !slices.Equal(got, want) || err != nil {
+		t.Errorf("Folders = %q, %v; want %q", got, err, want)
+	}
+}
+
+func wantRetired(t *testing.T, s reposettings.Store, id reposettings.Identity, want ...reposettings.RetiredFolder) {
+	t.Helper()
+	if got, err := s.Retired(id); !slices.Equal(got, want) || err != nil {
+		t.Errorf("Retired = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func freeFolders(t *testing.T, s reposettings.Store, id reposettings.Identity, shown ...reposettings.RetiredFolder) {
+	t.Helper()
+	if err := s.FreeFolders(t.Context(), id, shown, linkedTo(&id)); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestFoldersOfEveryCheckout(t *testing.T) {
 	s, _ := clock(t)
 	wantFolders(t, s, dana)
-	shop, blog := t.TempDir(), t.TempDir()
-	keepFolders(t, s, dana, shop, "/src/shop/secrets", "/srv/policy", "/src/shop/secrets")
-	keepFolders(t, s, dana, blog, "/srv/policy", "/src/blog/drafts")
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/secrets", "/srv/policy", "/src/shop/secrets")
+	keepFolders(t, s, dana, "/src/blog", "/srv/policy", "/src/blog/drafts")
 	// A later process reads them from the file.
 	wantFolders(t, reposettings.Store{Dir: s.Dir}, dana, "/src/blog/drafts", "/src/shop/secrets", "/srv/policy")
-
-	// Those of one checkout are replaced, and none removes it.
-	keepFolders(t, s, dana, shop, "/src/shop/keys")
-	wantFolders(t, s, dana, "/src/blog/drafts", "/src/shop/keys", "/srv/policy")
-	keepFolders(t, s, dana, shop)
-	wantFolders(t, s, dana, "/src/blog/drafts", "/srv/policy")
+	wantRetired(t, s, dana)
 	if runtime.GOOS != "windows" {
 		if info, err := os.Stat(foldersFile(s)); err != nil || info.Mode().Perm() != 0o600 {
 			t.Errorf("the file: %v, %v; want mode 600", info, err)
@@ -54,14 +68,29 @@ func TestFoldersOfEveryCheckout(t *testing.T) {
 	}
 }
 
-func TestKeepFoldersWritesOnlyAChange(t *testing.T) {
+// A checkout can answer for more than one project, and none speaks for another.
+func TestEachProjectOfACheckoutHasItsOwnFolders(t *testing.T) {
 	s, _ := clock(t)
-	root := t.TempDir()
+	const root = "/src/shop"
+	keepFoldersOf(t, s, dana, root, "shop", root+"/secrets")
+	keepFoldersOf(t, s, dana, root, "inner", root+"/drafts")
+	wantFolders(t, s, dana, root+"/drafts", root+"/secrets")
+	wantRetired(t, s, dana)
+	keepFoldersOf(t, s, dana, root, "inner")
+	wantFolders(t, s, dana, root+"/drafts", root+"/secrets")
+	wantRetired(t, s, dana, reposettings.RetiredFolder{Root: root, Slug: "inner", Folder: root + "/drafts", Since: start})
+}
+
+func TestKeepFoldersWritesOnlyAChange(t *testing.T) {
+	s, now := clock(t)
+	const root = "/src/shop"
 	keepFolders(t, s, dana, root)
 	if names := files(t, s.Dir); len(names) != 0 {
 		t.Errorf("no folders wrote %q", names)
 	}
+	keepFolders(t, s, dana, root, "/a", "/b", "/old")
 	keepFolders(t, s, dana, root, "/a", "/b")
+	*now = now.Add(time.Hour)
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(foldersFile(s), old, old); err != nil {
 		t.Fatal(err)
@@ -81,14 +110,14 @@ func TestKeepFoldersWritesOnlyAChange(t *testing.T) {
 	}
 	keepFolders(t, s, dana, root, "/b", "/a", "/b")
 	s.LockWait = 50 * time.Millisecond
-	if err := s.KeepFolders(t.Context(), dana, root, []string{"/c"}, linkedTo(&dana)); !errors.Is(err, reposettings.ErrLocked) {
+	if err := s.KeepFolders(t.Context(), dana, root, slug, []string{"/c"}, linkedTo(&dana)); !errors.Is(err, reposettings.ErrLocked) {
 		t.Errorf("a change without the lock = %v, want ErrLocked", err)
 	}
 	release()
 	if written() {
 		t.Error("the same folders, or a change without the lock, were written")
 	}
-	wantFolders(t, s, dana, "/a", "/b")
+	wantFolders(t, s, dana, "/a", "/b", "/old")
 	keepFolders(t, s, dana, root, "/c")
 	if !written() {
 		t.Error("a change was not written")
@@ -97,66 +126,102 @@ func TestKeepFoldersWritesOnlyAChange(t *testing.T) {
 
 func TestFoldersOfAnotherLoginCountForNothing(t *testing.T) {
 	s, _ := clock(t)
-	shop, blog := t.TempDir(), t.TempDir()
-	keepFolders(t, s, dana, shop, "/src/shop/secrets")
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/secrets")
 	wantFolders(t, s, erin)
 	wantFolders(t, s, reposettings.Identity{Server: "https://other.example", Credential: dana.Credential})
 	// The next change drops them.
-	keepFolders(t, s, erin, blog, "/src/blog/drafts")
+	keepFolders(t, s, erin, "/src/blog", "/src/blog/drafts")
 	wantFolders(t, s, erin, "/src/blog/drafts")
 	wantFolders(t, s, dana)
 }
 
-func TestACheckoutThatIsGoneIsDropped(t *testing.T) {
+func TestACheckoutThatIsGoneKeepsItsFolders(t *testing.T) {
 	s, _ := clock(t)
-	gone, there, changed := t.TempDir(), t.TempDir(), t.TempDir()
+	gone := t.TempDir()
 	keepFolders(t, s, dana, gone, "/gone")
-	keepFolders(t, s, dana, there, "/there")
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
-	keepFolders(t, s, dana, changed, "/changed")
-	wantFolders(t, s, dana, "/changed", "/there")
+	keepFolders(t, s, dana, t.TempDir(), "/changed")
+	wantFolders(t, s, dana, "/changed", "/gone")
+	wantRetired(t, s, dana)
 }
 
-// A checkout of which the file system does not say that it is gone stays.
-func TestACheckoutThatCannotBeLookedAtStays(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("the mode of a folder does not stop a look")
+func TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed(t *testing.T) {
+	s, now := clock(t)
+	retired := func(root, folder string, since time.Time) reposettings.RetiredFolder {
+		return reposettings.RetiredFolder{Root: root, Slug: slug, Folder: folder, Since: since}
 	}
-	s, _ := clock(t)
-	parent := t.TempDir()
-	root := filepath.Join(parent, "shop")
-	if err := os.Mkdir(root, 0o700); err != nil {
+	keepFolders(t, s, dana, "/src/shop", "/b", "/a", "/stays")
+	keepFolders(t, s, dana, "/src/blog", "/c")
+	*now = start.Add(time.Hour)
+	keepFolders(t, s, dana, "/src/shop", "/stays")
+	*now = start.Add(2 * time.Hour)
+	keepFolders(t, s, dana, "/src/blog")
+	// A later answer does not change since when.
+	keepFolders(t, s, dana, "/src/shop", "/stays", "/new")
+	all := []string{"/a", "/b", "/c", "/new", "/stays"}
+	wantFolders(t, s, dana, all...)
+	c := retired("/src/blog", "/c", start.Add(2*time.Hour))
+	a, b := retired("/src/shop", "/a", start.Add(time.Hour)), retired("/src/shop", "/b", start.Add(time.Hour))
+	wantRetired(t, s, dana, c, a, b)
+	wantRetired(t, s, erin)
+
+	// One that is excluded again is active, and is not freed by what was shown before.
+	keepFolders(t, s, dana, "/src/shop", "/stays", "/new", "/a")
+	wantFolders(t, s, dana, all...)
+	wantRetired(t, s, dana, c, b)
+	freeFolders(t, s, dana, a, b)
+	wantFolders(t, s, dana, "/a", "/c", "/new", "/stays")
+	wantRetired(t, s, dana, c)
+
+	// Nor is one that was retired once more since.
+	*now = start.Add(3 * time.Hour)
+	keepFolders(t, s, dana, "/src/shop", "/stays", "/new")
+	freeFolders(t, s, dana, a)
+	again := retired("/src/shop", "/a", start.Add(3*time.Hour))
+	wantRetired(t, s, dana, c, again)
+	freeFolders(t, s, dana, again, c)
+	wantFolders(t, s, dana, "/new", "/stays")
+	wantRetired(t, s, dana)
+
+	// Nothing is left of a checkout that has none.
+	keepFolders(t, s, dana, "/src/shop")
+	last, err := s.Retired(dana)
+	if err != nil {
 		t.Fatal(err)
 	}
-	keepFolders(t, s, dana, root, "/hidden")
-	if err := os.Chmod(parent, 0); err != nil {
-		t.Fatal(err)
+	freeFolders(t, s, dana, last...)
+	wantFolders(t, s, dana)
+	if data, err := os.ReadFile(foldersFile(s)); string(data) != "[]" || err != nil {
+		t.Errorf("the file holds %q, %v", data, err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-	keepFolders(t, s, dana, t.TempDir(), "/other")
-	wantFolders(t, s, dana, "/hidden", "/other")
 }
 
-func TestKeepFoldersRefusesAnotherLogin(t *testing.T) {
+func TestAnotherLoginKeepsAndFreesNothing(t *testing.T) {
 	for name, current := range map[string]*reposettings.Identity{"a logout": nil, "another login": &erin} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := clock(t)
-			err := s.KeepFolders(t.Context(), dana, t.TempDir(), []string{"/a"}, linkedTo(current))
-			if !errors.Is(err, reposettings.ErrNotLinked) {
+			keepFolders(t, s, dana, "/src/shop", "/a")
+			keepFolders(t, s, dana, "/src/shop")
+			shown, err := s.Retired(dana)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/b"}, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
 				t.Errorf("KeepFolders = %v, want ErrNotLinked", err)
 			}
-			if _, err := os.Stat(foldersFile(s)); !os.IsNotExist(err) {
-				t.Errorf("the folders are there (%v)", err)
+			if err := s.FreeFolders(t.Context(), dana, shown, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
+				t.Errorf("FreeFolders = %v, want ErrNotLinked", err)
 			}
+			wantFolders(t, s, dana, "/a")
 		})
 	}
 }
 
 func TestLogoutRemovesTheFolders(t *testing.T) {
 	s, _ := clock(t)
-	keepFolders(t, s, dana, t.TempDir(), "/a")
+	keepFolders(t, s, dana, "/src/shop", "/a")
 	for range 2 { // the second finds nothing to remove
 		if err := s.Logout(t.Context()); err != nil {
 			t.Fatal(err)
@@ -168,49 +233,60 @@ func TestLogoutRemovesTheFolders(t *testing.T) {
 	wantFolders(t, s, dana)
 }
 
-// What the file still says of other checkouts must not be lost to a write.
-func TestFoldersThatCannotBeReadAreNotReplaced(t *testing.T) {
+// wantUnknown checks that nobody takes the file for an empty one, nor writes over it.
+func wantUnknown(t *testing.T, s reposettings.Store) {
+	t.Helper()
+	got, err := s.Folders(dana)
+	errs := map[string]error{"Folders": err}
+	_, errs["Retired"] = s.Retired(dana)
+	errs["KeepFolders"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/a"}, linkedTo(&dana))
+	errs["KeepFolders of none"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, nil, linkedTo(&dana))
+	errs["FreeFolders"] = s.FreeFolders(t.Context(), dana, []reposettings.RetiredFolder{{Root: "/src/shop", Slug: slug, Folder: "/a"}}, linkedTo(&dana))
+	for name, err := range errs {
+		if !errors.Is(err, reposettings.ErrFoldersUnknown) {
+			t.Errorf("%s = %v, want ErrFoldersUnknown", name, err)
+		} else if text := err.Error(); !strings.Contains(text, "repositories-folders.json") || strings.Contains(text, s.Dir) {
+			t.Errorf("%s = %q, want the base name of the file alone", name, text)
+		}
+	}
+	if got != nil {
+		t.Errorf("Folders = %q beside the error", got)
+	}
+}
+
+func TestAFileOfFoldersThatCannotBeReadIsAnError(t *testing.T) {
 	s, _ := clock(t)
 	if err := os.Mkdir(foldersFile(s), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wantFolders(t, s, dana)
-	for _, folders := range [][]string{nil, {"/a"}} {
-		if err := s.KeepFolders(t.Context(), dana, t.TempDir(), folders, linkedTo(&dana)); err == nil {
-			t.Errorf("KeepFolders(%q) is no error", folders)
-		}
-	}
+	wantUnknown(t, s)
 }
 
-// A damaged file is told once, and what can be read of it stays.
-func TestADamagedFileOfFoldersIsWrittenAnew(t *testing.T) {
-	good, root := t.TempDir(), t.TempDir()
+func TestADamagedFileOfFoldersIsAnError(t *testing.T) {
 	s, _ := clock(t)
-	keepFolders(t, s, dana, good, "/good")
+	keepFolders(t, s, dana, "/src/blog", "/good")
 	entry, err := os.ReadFile(foldersFile(s))
 	if err != nil {
 		t.Fatal(err)
 	}
 	list := strings.TrimSuffix(string(entry), "]")
-	for name, tc := range map[string]struct {
-		content string
-		want    []string
-	}{
-		"no JSON":          {list, nil},
-		"no list":          {`{"folders": []}`, nil},
-		"a damaged entry":  {list + `, {"root": 3}]`, []string{"/good"}},
-		"one without root": {list + `, {"folders": ["/x"]}]`, []string{"/good"}},
+	for name, content := range map[string]string{
+		"nothing":               "",
+		"no JSON":               list,
+		"no list":               `{"folders": []}`,
+		"null":                  "null",
+		"an entry of no kind":   list + `, 7]`,
+		"an entry without root": list + `, {"identity": {"server": "s", "credential": "c"}, "slug": "x", "folders": ["/x"]}]`,
+		"one without folders":   list + `, {"identity": {"server": "s", "credential": "c"}, "slug": "x", "root": "/x"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := os.WriteFile(foldersFile(s), []byte(tc.content), 0o600); err != nil {
+			if err := os.WriteFile(foldersFile(s), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			wantFolders(t, s, dana, tc.want...)
-			if err := s.KeepFolders(t.Context(), dana, root, nil, linkedTo(&dana)); err == nil {
-				t.Error("the damage is not told")
+			wantUnknown(t, s)
+			if data, err := os.ReadFile(foldersFile(s)); string(data) != content || err != nil {
+				t.Errorf("the file holds %q, %v; want it as it was", data, err)
 			}
-			wantFolders(t, s, dana, tc.want...)
-			keepFolders(t, s, dana, root)
 		})
 	}
 }
@@ -219,10 +295,14 @@ func TestADamagedFileOfFoldersIsWrittenAnew(t *testing.T) {
 func TestARelativeStoreHasNoFolders(t *testing.T) {
 	t.Chdir(t.TempDir())
 	s := reposettings.Store{Dir: "."}
-	if err := s.KeepFolders(t.Context(), dana, t.TempDir(), []string{"/a"}, linkedTo(&dana)); err == nil {
-		t.Error("KeepFolders is no error")
+	if err := os.WriteFile("repositories-folders.json", []byte("["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/a"}, linkedTo(&dana)); err == nil || errors.Is(err, reposettings.ErrFoldersUnknown) {
+		t.Errorf("KeepFolders = %v, want the error of a relative folder", err)
 	}
 	wantFolders(t, s, dana)
+	wantRetired(t, s, dana)
 }
 
 func TestJoinFoldersIsOneListForEveryProcess(t *testing.T) {
@@ -245,18 +325,16 @@ func TestJoinFoldersIsOneListForEveryProcess(t *testing.T) {
 	}
 }
 
-func TestExcludedIsWhatTheCopyAdds(t *testing.T) {
+func TestExcludedIsWhatTheCopyExcludes(t *testing.T) {
 	use := inSession()
 	use.Root = t.TempDir()
 	secrets, docs := filepath.Join(use.Root, "secrets"), filepath.Join(use.Root, "docs")
-	path := machine(t, `"excludePaths": ["/home/u/own", "`+filepath.ToSlash(docs)+`"]`)
-	if runtime.GOOS == "windows" {
-		docs = filepath.ToSlash(docs)
-	}
+	// The machine's own list holds one of them.
+	path := machine(t, `"excludePaths": ["/home/u/own", `+quoted(t, docs)+`]`)
 	c := holding(map[string]reposettings.Setting{"excludePaths": entries("secrets", "docs"), "peerGuard": value("false")})
 	a := reposettings.Effective(path, c, true, dana, use)
-	if got := a.Excluded(); runtime.GOOS != "windows" && !slices.Equal(got, []string{secrets}) {
-		t.Errorf("Excluded = %q, want %q without the machine's own %q", got, secrets, docs)
+	if got := a.Excluded(); !slices.Equal(got, []string{secrets, docs}) {
+		t.Errorf("Excluded = %q, want %q", got, []string{secrets, docs})
 	}
 	expired := use
 	expired.Now = start.Add(reposettings.Lifetime + time.Hour)

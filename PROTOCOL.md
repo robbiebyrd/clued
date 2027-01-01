@@ -5173,34 +5173,43 @@ never the credential itself.
 **Excluded folders.** A folder that Clued Cloud excludes in one repository is
 excluded in every process of the machine, as an entry of its own `excludePaths` is:
 a session that was in it stores nothing, whichever repository its later events are
-in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders for each
-checkout:
+in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
 
 ```json
-[{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "folders": ["/src/shop/fixtures/customers"]}]
+[{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "slug": "github.com__acme__shop",
+  "folders": ["/src/shop/fixtures/customers"], "retired": [{"folder": "/src/shop/old", "since": "<RFC3339>"}]}]
 ```
 
-- `folders` is what the copy adds to the machine's own `excludePaths` in the checkout
-  whose top folder is `root`: a workspace's or project's entry below `root`, a
-  policy's as it is written. It holds no note, no guidance and no other setting.
-- A hook writes it, under the lock of the copies, when the copy for the repository of
-  its event gives other folders than the file has. A copy that the server cleared, one
-  that excludes nothing and a checkout without the yes it needs give none, and the
-  checkout goes from the file. A copy or a yes that cannot be read changes nothing, nor
-  does a copy about which the server has said nothing yet. A write also drops the
-  checkouts of another server or login, which count for nothing, and those whose
-  `root` is not there any more.
+- There is one entry for each server and login, checkout (`root`, its top folder) and
+  project (`slug`). A checkout can answer for more than one project, as with a
+  `remote.project` of its own in a subfolder; none changes the entry of another.
+- `folders` is every folder that the copy excludes there, also one that the machine's own
+  `excludePaths` has: a workspace's or project's entry below `root`, a policy's as it is
+  written. Left out when there is none. The file holds no note, no guidance and no other
+  setting.
+- `retired` is the folders that it excluded before and does not now, with the time; left
+  out when there is none. They are excluded all the same: a session that was in one would
+  else be sent, with its lines from there, and nobody was told. One that is excluded again
+  goes back to `folders`. Nothing frees a retired folder in this release.
+- A hook writes the file, under the lock of the copies, when the copy for the repository of
+  its event gives other folders than the entry has. A copy that the server cleared, one
+  that excludes nothing and a checkout without the yes it needs give none, which retires
+  those of the entry. A copy or a yes that cannot be read changes nothing, nor
+  does a copy about which the server has said nothing yet. A checkout that is not there any
+  more keeps its entries. Those of another server or login count for nothing, and a write drops them.
 - In remote mode every hook, command and MCP server reads it with the config file, a hook
   again after it found its repository; one that goes on running keeps what it read, as it
   does with the config file. `excludePaths` is then the machine's own entries in their order,
-  followed by the folders of all checkouts, sorted, without those that the machine's
+  followed by the folders of all entries, retired or not, sorted, without those that the machine's
   entries hold. The list, and the hash of it that the capture keeps with what it knows of a
-  session (section 4.4), is therefore the same in every repository. A change of the
-  file is a change of `excludePaths`.
+  session (section 4.4), is therefore the same in every repository. A change of this list
+  is a change of `excludePaths`.
 - When it cannot be written, the hook still excludes the folders of its own checkout.
-- One that cannot be read at all gives no folders and is not replaced. Of a damaged one the
-  entries that can be read count; the next hook with a copy writes it anew, with a line in
-  `hook.log`, and each checkout that was lost counts again after the next hook there.
+- When it is there and cannot be read, or any part of it is damaged, the excluded folders of other
+  repositories are not known. Each process then goes on with the machine's own list, a hook
+  also with the folders of its own checkout, and writes one line to `hook.log` that names the
+  file. Nothing writes over it, so this lasts until the file can be read again or is removed.
+  Without the file there are no such folders.
 - In local mode nothing reads it.
 
 ## 9. The command line
