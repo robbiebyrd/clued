@@ -3,11 +3,12 @@ id: 0393-cfu
 title: A hook call builds its configuration for the repository of its event
 purpose: Every hook call runs on the settings of the repository its event is in, renewed at a session start before any listener reads them.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 effort: L
 created: "2027-01-01T04:50:48.324Z"
-updated: "2027-01-01T04:50:48.324Z"
+updated: "2027-01-01T19:29:44.551Z"
+started: "2027-01-01T19:29:44.112Z"
 tags:
   - config
   - cloud
@@ -39,7 +40,7 @@ links:
     - ["0072-bp4", "included", ["3.2"]]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
