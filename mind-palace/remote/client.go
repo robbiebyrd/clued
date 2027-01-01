@@ -44,6 +44,10 @@ var (
 	ErrUnauthorized = errors.New("remote: unauthorized")
 	// ErrForbidden is HTTP 403: the token may not use this project.
 	ErrForbidden = errors.New("remote: forbidden")
+	// ErrForeign is a 401 or 403 that did not come as the server's error (no
+	// kind): a proxy's or a gateway's page. Such an error still wraps
+	// ErrUnauthorized or ErrForbidden.
+	ErrForeign = errors.New("remote: the answer is not the server's own")
 	// ErrTooLarge is HTTP 413: the request body exceeds the server's limit, or
 	// the server could not store something in it. The error also holds an
 	// *Error, whose Problems name what that was.
@@ -250,7 +254,8 @@ type envelopeError struct {
 //
 // Errors: 401 wraps ErrUnauthorized, 403 ErrForbidden, 413 ErrTooLarge and a
 // *Error, an envelope error of kind not_found ErrNotFound, any other failure is a
-// *Error, and a transport failure wraps the *url.Error so errors.As works.
+// *Error, and a transport failure wraps the *url.Error so errors.As works. A 401 or
+// 403 that is not the server's own also matches ErrForeign.
 //
 // A client built with an environment key and no token gets its bearer from
 // the server's token exchange (see exchange.go) and, when a request made
@@ -451,9 +456,9 @@ func (c *Client) send(ctx context.Context, method, path string, header http.Head
 
 	switch resp.Status {
 	case http.StatusUnauthorized:
-		return wrap(ErrUnauthorized, method, path, message)
+		return refusal(wrap(ErrUnauthorized, method, path, message), resp.Kind == "")
 	case http.StatusForbidden:
-		return wrap(ErrForbidden, method, path, message)
+		return refusal(wrap(ErrForbidden, method, path, message), resp.Kind == "")
 	case http.StatusRequestEntityTooLarge:
 		kind := resp.Kind
 		if !hasEnvelope {
@@ -502,6 +507,22 @@ type tooLargeError struct {
 }
 
 func (e *tooLargeError) Unwrap() []error { return []error{e.error, e.detail} }
+
+// foreignError is a 401 or 403 that is not the server's own: err, which also matches
+// ErrForeign.
+type foreignError struct{ err error }
+
+func (e foreignError) Error() string        { return e.err.Error() }
+func (e foreignError) Unwrap() error        { return e.err }
+func (e foreignError) Is(target error) bool { return target == ErrForeign }
+
+// refusal is err, the error of a 401 or 403, marked when the answer is foreign.
+func refusal(err error, foreign bool) error {
+	if foreign {
+		return foreignError{err}
+	}
+	return err
+}
 
 func wrap(sentinel error, method, path, message string) error {
 	if message == "" {

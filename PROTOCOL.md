@@ -5099,7 +5099,8 @@ since a proxy's page can have the same status:
   `ErrForbidden`, 413 `ErrTooLarge` together with the `*Error` (its
   `Problems` name the lines of section 7.3), kind `not_found`/`NotFound`
   `ErrNotFound`, any other failure an `*Error{Status, Kind, Message,
-  Problems}`. The session adapter maps these to `session.ErrNotFound` and
+  Problems}`. A 401 or 403 without an error that has a `kind`, a proxy's page,
+  also matches `ErrForeign`. The session adapter maps these to `session.ErrNotFound` and
   `session.ErrTooLarge` or, when lines are named, `session.LinesTooLarge`;
   the store adapter to `store.ErrNotFound`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,

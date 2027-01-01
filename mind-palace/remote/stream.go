@@ -18,7 +18,8 @@ const maxStreamErrorBody = 64 << 10
 // ctx alone ends it. An exchanged token is renewed once after a 401, as for
 // DoHeader. A status other than 200 is an error: 401 wraps ErrUnauthorized,
 // 403 ErrForbidden, any other an *Error with the envelope's kind and
-// message.
+// message. As for Do, a 401 or 403 that is not the server's own also matches
+// ErrForeign.
 func (c *Client) Stream(ctx context.Context, path string, header http.Header) (*http.Response, error) {
 	token, err := c.bearer(ctx)
 	if err != nil {
@@ -43,15 +44,16 @@ func (c *Client) Stream(ctx context.Context, path string, header http.Header) (*
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxStreamErrorBody))
 	var env envelope
 	msg := strings.TrimSpace(string(raw))
-	kind := "http"
+	kind, foreign := "http", true
 	if json.Unmarshal(raw, &env) == nil && env.Error != nil {
 		msg, kind = env.Error.Message, env.Error.Kind
+		foreign = kind == ""
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return nil, wrap(ErrUnauthorized, http.MethodGet, path, msg)
+		return nil, refusal(wrap(ErrUnauthorized, http.MethodGet, path, msg), foreign)
 	case http.StatusForbidden:
-		return nil, wrap(ErrForbidden, http.MethodGet, path, msg)
+		return nil, refusal(wrap(ErrForbidden, http.MethodGet, path, msg), foreign)
 	}
 	if msg == "" {
 		msg = http.StatusText(resp.StatusCode)
