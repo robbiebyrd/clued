@@ -5011,6 +5011,68 @@ Plans and stories in local mode come from
 | `POST /publish` | on the daemon's socket, or on TCP from loopback clients on Windows only (elsewhere TCP answers `403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `socketPath` from the clued config (`--session-config`), connects to `/ws` over the socket (each dial checks that it is a socket of the user's, not a symlink; `ws://127.0.0.1:<port>/ws` on Windows only), so the stream token never goes to the TCP port (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
+### 7.16 Repository settings: `GET /api/v1/projects/{project}/client-settings` (Clued Cloud)
+
+What Clued Cloud sets for one repository: configuration values, notes and
+guidance, resolved for the token's account. `{project}` is the slug (section
+7.2). The path, the answer's type, the allow-list and the check of a value are
+in `mind-palace/session/reposettings`, which the client and Clued Cloud both
+import. `mind-palace server run` does not serve the route and answers 404
+`not_found` "no route for GET <path>". No version of clued asks for it yet.
+
+The answer is the `result` of the envelope of section 1.1:
+
+```json
+{
+  "project": "github.com__acme__shop",
+  "workspace": "Acme",
+  "workspace_id": "w1a2b3",
+  "revision": "9f2c…",
+  "settings": {
+    "redactAtCapture": {"value": true, "from": "policy"},
+    "codeSync": {"value": true, "from": "project"},
+    "excludePaths": {"entries": [{"value": "fixtures/customers", "from": "workspace"}]}
+  },
+  "notes": [
+    {"from": "workspace", "name": "Acme", "text": "…", "updated_at": "<RFC3339>"},
+    {"from": "project", "name": "github.com/acme/shop", "text": "…", "updated_at": "<RFC3339>"}
+  ],
+  "guidance": [
+    {"from": "workspace", "name": "Acme", "text": "…", "updated_at": "<RFC3339>", "updated_by": "Dana"}
+  ]
+}
+```
+
+| Field | Value |
+|---|---|
+| `workspace`, `workspace_id` | the workspace the project is bound to; absent for a personal project |
+| `revision` | a hash of everything else in the answer; never empty |
+| `settings` | always an object, `{}` when nothing is set, by the name of a configuration key (section 11.1). A key has `value` and `from`; a joined list (`redactPatterns`, `excludePaths`, `codeSyncExclude`) has `entries`, each with its own `value` and `from` |
+| `notes`, `guidance` | lists of texts, the workspace's first; `[]` without any |
+| `from` | the source: `project`, `workspace`, or `policy` for what an enforced policy of the user sets |
+
+The keys that can be set are `redactAtCapture`, `redactPatterns`,
+`excludePaths`, `captureContent`, `captureLinks`, `codeSync`,
+`codeSyncMaxFileBytes`, `codeSyncExclude`, `ticketProjects`, `primeOnStart`,
+`primeTemplate`, `peerGuard` and `memory.budgetTokens`. A client leaves out any
+other key, and a value of the wrong type or from an unknown source, and takes
+the rest. Of a joined list it keeps each entry that is valid alone. An
+`excludePaths` entry of a workspace or a project is a folder of the repository,
+relative to its top folder and written with slashes; one of a policy is an
+absolute path or begins with `~`.
+
+A request can carry `If-None-Match: "<revision>"`, the revision in double
+quotes. While the answer still has that revision, the server answers 304
+without a body. What a client does with each status:
+
+| Status | The client |
+|---|---|
+| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` or no `settings` object, or is over 1 MiB counts as a failure |
+| 304 | keeps the answer it has, as confirmed now. It sends a revision only when it got that answer from the same server with the same credential |
+| 401, 403 | drops the answer it has; also when the exchange of an environment key (section 7.11) is refused so |
+| 404 | drops the answer it has and asks again after an hour |
+| any other, or no answer in time | keeps the answer it has, as not confirmed |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
