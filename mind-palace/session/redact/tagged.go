@@ -38,9 +38,7 @@ func maskTagged(rules []Rule, s string, cuts []edit, at role) (masked string, do
 	}
 	// A mark can complete a credential around it, so the rules read a result that
 	// is new to them again: one with other marks than theirs, or with a closing tag
-	// that is text. What they find in a mark alone is nothing of s, and a pattern
-	// that matches nothing at all would do so between all letters of a mark.
-	rules = slices.DeleteFunc(slices.Clone(rules), func(rule Rule) bool { return rule.Re != nil && rule.Re.MatchString("") })
+	// that is text. What they find in a mark alone is nothing of s.
 	for range 2 {
 		if more = unseen(rules, masked, at, true, marksOf(done)); len(more) == 0 {
 			break

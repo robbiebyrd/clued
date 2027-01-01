@@ -72,6 +72,53 @@ func TestAnswerHasTheNamesOfTheRoute(t *testing.T) {
 	}
 }
 
+func TestAnAnswerDecodesPastAMalformedSetting(t *testing.T) {
+	// What a newer Clued Cloud might send under keys that this client knows or not.
+	const newer = `{"project":"p","settings":{
+		"newKey":{"entries":[{"value":5,"from":"workspace"}]},
+		"other":"text",
+		"aList":[1],
+		"nothing":null,
+		"oddFrom":{"value":true,"from":5},
+		"codeSyncExclude":{"entries":"all"},
+		"redactPatterns":{"entries":[{"value":"a+","from":"workspace"},{"value":7,"from":"project"},"x"]},
+		"excludePaths":{"entries":[null,{"value":"a"},{"from":"project"},{"value":"docs","from":"project","note":"new"}]},
+		"peerGuard":{"value":true,"from":"workspace"}
+	},"revision":"9f2c"}`
+	var answer reposettings.Answer
+	if err := json.Unmarshal([]byte(newer), &answer); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]reposettings.Setting{
+		"newKey":          {},
+		"other":           {},
+		"aList":           {},
+		"nothing":         {},
+		"oddFrom":         {},
+		"codeSyncExclude": {},
+		"redactPatterns":  {Entries: []reposettings.Entry{{Value: "a+", From: reposettings.FromWorkspace}}},
+		"excludePaths":    {Entries: []reposettings.Entry{{Value: "docs", From: reposettings.FromProject}}},
+		"peerGuard":       {Value: json.RawMessage(`true`), From: reposettings.FromWorkspace},
+	}
+	if !reflect.DeepEqual(answer.Settings, want) {
+		t.Errorf("settings = %+v\nwant %+v", answer.Settings, want)
+	}
+	if answer.Project != "p" || answer.Revision != "9f2c" {
+		t.Errorf("around the settings: %+v", answer)
+	}
+	for _, key := range []string{"newKey", "other"} {
+		if got, ok := reposettings.Accept(key, answer.Settings[key]); ok {
+			t.Errorf("Accept(%q) = %+v, true", key, got)
+		}
+	}
+
+	for _, broken := range []string{`{"settings":"x"}`, `{"settings":[]}`} {
+		if err := json.Unmarshal([]byte(broken), &answer); err == nil {
+			t.Errorf("%s decoded", broken)
+		}
+	}
+}
+
 func TestRevisionFollowsEveryFieldButItself(t *testing.T) {
 	revision := full().WithRevision().Revision
 	data, err := json.Marshal(full())

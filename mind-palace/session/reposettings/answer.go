@@ -49,6 +49,37 @@ type Entry struct {
 	From  string `json:"from"`
 }
 
+// UnmarshalJSON reads as much of a setting as it can and never fails, so that
+// what a newer Clued Cloud sends under one key leaves the rest of the answer
+// readable. What is no object, or has a from that is no text, is the empty
+// Setting; an entry without a value and a from that are texts is left out.
+func (s *Setting) UnmarshalJSON(data []byte) error {
+	*s = Setting{}
+	var setting struct {
+		Value   json.RawMessage `json:"value"`
+		From    string          `json:"from"`
+		Entries json.RawMessage `json:"entries"`
+	}
+	if json.Unmarshal(data, &setting) != nil {
+		return nil
+	}
+	s.Value, s.From = setting.Value, setting.From
+	var entries []json.RawMessage
+	if json.Unmarshal(setting.Entries, &entries) != nil {
+		return nil // no list, or no entries at all
+	}
+	for _, data := range entries {
+		var entry struct {
+			Value *string `json:"value"`
+			From  *string `json:"from"`
+		}
+		if json.Unmarshal(data, &entry) == nil && entry.Value != nil && entry.From != nil {
+			s.Entries = append(s.Entries, Entry{Value: *entry.Value, From: *entry.From})
+		}
+	}
+	return nil
+}
+
 // Text is the notes or the guidance of a workspace or a project.
 type Text struct {
 	From      string    `json:"from"`

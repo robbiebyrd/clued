@@ -25,6 +25,9 @@ const (
 // maxTemplateChars is the longest name of a context template that can be set.
 const maxTemplateChars = 64
 
+// driveRE is a path that begins with a drive letter of Windows.
+var driveRE = regexp.MustCompile(`^[A-Za-z]:`)
+
 // Direction is the way in which a value of a key is looser than another one: it
 // lets more be captured or sent.
 type Direction int
@@ -122,8 +125,9 @@ func Check(name string, s Setting) error {
 
 // Accept is what a client takes of one setting of an answer. Of a joined list it
 // keeps the entries that are valid alone, without a limit on their number or
-// their length: each scope kept its limits on input. It is false when no entry is
-// left. Every other key is taken unchanged when Check passes.
+// their length: each scope kept its limits on input. A value beside them is
+// ignored. It is false when no entry is left. Every other key is taken unchanged
+// when Check passes.
 func Accept(name string, s Setting) (Setting, bool) {
 	// A key outside the list is not joined, and Check refuses it.
 	if key, _ := Lookup(name); !key.Joined {
@@ -138,10 +142,10 @@ func Accept(name string, s Setting) (Setting, bool) {
 			kept = append(kept, e)
 		}
 	}
-	if len(s.Value) > 0 || len(kept) == 0 {
+	if len(kept) == 0 {
 		return Setting{}, false
 	}
-	s.Entries = kept
+	s.Value, s.Entries = nil, kept
 	return s, true
 }
 
@@ -243,18 +247,41 @@ func checkInput(name string, e Entry) error {
 	if utf8.RuneCountInString(e.Value) > MaxPatternChars {
 		return fmt.Errorf("more than %d characters; write a shorter one", MaxPatternChars)
 	}
-	// A scope's paths are relative, with slashes and without **, which the
-	// matchers do not know. A policy's excludePaths keep the meaning they had.
-	relative := name == "codeSyncExclude" || name == "excludePaths" && e.From != FromPolicy
+	// No more is asked of a pattern, and of a policy's path, which keeps the
+	// meaning it had.
+	if name == "redactPatterns" || name == "excludePaths" && e.From == FromPolicy {
+		return checkEntry(name, e)
+	}
+	// Every other path is below the repository's top folder, written with slashes
+	// and without **, which the matchers do not know.
+	trimmed := strings.TrimSpace(e.Value)
+	// Ahead of the backslashes: with slashes, C:\x would still be no such path.
+	if driveRE.MatchString(strings.TrimLeft(trimmed, "/")) {
+		return errors.New("write a path relative to the repository's top folder, not one with a drive letter")
+	}
 	// Ahead of the glob's syntax, which a backslash at the end would fail.
-	if relative && strings.Contains(e.Value, `\`) {
+	if strings.Contains(trimmed, `\`) {
 		return errors.New("write folders with a slash, not with a backslash")
 	}
 	if err := checkEntry(name, e); err != nil {
 		return err
 	}
-	if relative && strings.Contains(e.Value, "**") {
+	if strings.Contains(trimmed, "**") {
 		return errors.New("** is not understood; write the folder alone, as a match on a folder covers everything below it")
+	}
+	if name == "codeSyncExclude" {
+		return checkExclude(trimmed)
+	}
+	return nil
+}
+
+// checkExclude refuses a codeSyncExclude glob that can match no file.
+// codefilter.NewExcludes takes a slash off each end, so that /build/*.js is from
+// the top folder, and matches the glob against paths below that folder.
+func checkExclude(glob string) error {
+	rest := path.Clean(strings.Trim(glob, "/")) // "." when nothing is left
+	if rest == "." || strings.HasPrefix(rest, "~") || climbs(glob) {
+		return errors.New("write a file or a folder below the repository's top folder, without ~ or ..")
 	}
 	return nil
 }
@@ -270,25 +297,23 @@ func checkEntry(name string, e Entry) error {
 	if trimmed == "" {
 		return errors.New("blank; remove it or write what to match")
 	}
-	var err error
 	switch name {
 	case "redactPatterns":
-		re, err := regexp.Compile(e.Value)
-		if err != nil {
-			return err
-		}
-		if re.MatchString("") {
-			return errors.New("the pattern matches nothing at all and would mask between every character; " +
-				"write what it has to find, as a+ rather than a*")
-		}
+		_, err := regexp.Compile(e.Value)
+		return err
 	case "excludePaths":
 		if e.From != FromPolicy && (strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~") || climbs(trimmed)) {
 			return errors.New("write a path below the repository's top folder, without a leading / or ~ and without ..")
 		}
-		err = checkPathGlob(trimmed)
-	case "codeSyncExclude":
-		_, err = path.Match(trimmed, "")
+		return globError(checkPathGlob(trimmed))
+	default: // codeSyncExclude
+		_, err := path.Match(trimmed, "")
+		return globError(err)
 	}
+}
+
+// globError is err, what is wrong with a glob, with what to look at.
+func globError(err error) error {
 	if err != nil {
 		return fmt.Errorf("%w; check its brackets and backslashes", err)
 	}

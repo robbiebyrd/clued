@@ -75,6 +75,8 @@ func TestCheckRefuses(t *testing.T) {
 	listFromMachine.From = "machine"
 	backslashes := entries(`fixtures\customers`)
 	backslashes.Entries[0].From = reposettings.FromProject
+	driveLetter := entries("C:/Users/u/shop/fixtures")
+	driveLetter.Entries[0].From = reposettings.FromProject
 
 	for _, c := range []struct {
 		name, key string
@@ -121,11 +123,15 @@ func TestCheckRefuses(t *testing.T) {
 		{"a path that is half a glob", "excludePaths", entries("fixtures/x*[")},
 		{"a glob of code sync that is no glob", "codeSyncExclude", entries("[")},
 		{"two stars in a glob of code sync", "codeSyncExclude", entries("a/**/b")},
-		{"a pattern that matches empty text by repeating", "redactPatterns", entries("a*")},
-		{"a pattern that matches empty text by being optional", "redactPatterns", entries("x?")},
-		{"a pattern of two empty alternatives", "redactPatterns", entries("|")},
 		{"a path with a backslash", "excludePaths", backslashes},
 		{"a glob of code sync with a backslash", "codeSyncExclude", entries(`web\dist`)},
+		{"a path with a drive letter", "excludePaths", driveLetter},
+		{"a glob of code sync with a drive letter", "codeSyncExclude", entries("C:/Users/u/shop/fixtures")},
+		{"a glob of code sync that is only a slash", "codeSyncExclude", entries("/")},
+		{"a glob of code sync that is the top folder", "codeSyncExclude", entries(".")},
+		{"a glob of code sync that is the top folder with a slash", "codeSyncExclude", entries("./")},
+		{"a glob of code sync in the home folder", "codeSyncExclude", entries("~/shop/web")},
+		{"a glob of code sync that climbs", "codeSyncExclude", entries("../x")},
 		{"a joined list without entries", "excludePaths", reposettings.Setting{}},
 		{"a joined list with a value", "excludePaths", withValue},
 		{"a switch with entries", "codeSync", withEntries},
@@ -148,10 +154,13 @@ func TestCheckRefuses(t *testing.T) {
 	for _, c := range []struct{ key, entry, says string }{
 		{"excludePaths", "a/**", "covers everything below it"},
 		{"codeSyncExclude", "a/**", "covers everything below it"},
-		{"redactPatterns", "a*", "matches nothing at all and would mask between every character"},
 		{"excludePaths", `a\b`, "with a slash"},
 		{"excludePaths", `a\`, "with a slash"},
 		{"codeSyncExclude", `a\b`, "with a slash"},
+		{"excludePaths", "C:/x", "relative to the repository's top folder"},
+		// Said at once: with slashes it would still be no path of the repository.
+		{"excludePaths", `C:\x`, "relative to the repository's top folder"},
+		{"codeSyncExclude", "/c:/x", "relative to the repository's top folder"},
 	} {
 		err := reposettings.Check(c.key, entries(c.entry))
 		if err == nil || !strings.Contains(err.Error(), c.says) {
@@ -175,7 +184,7 @@ func TestCheckAccepts(t *testing.T) {
 		"captureLinks":         value(`false`),
 		"codeSync":             value(`true`),
 		"codeSyncMaxFileBytes": value(`2048`),
-		"codeSyncExclude":      entries("*.gen.go", "web/dist", strings.Repeat("é", 200)),
+		"codeSyncExclude":      entries("*.gen.go", "web/dist", "/build/*.js", strings.Repeat("é", 200)),
 		"ticketProjects":       value(quoted(t, slices.Repeat([]string{"ACME"}, 50))),
 		"primeOnStart":         value(`false`),
 		"primeTemplate":        value(quoted(t, strings.Repeat("é", 64))),
@@ -221,8 +230,11 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	}
 	joined = append(joined, "policy "+strings.Repeat("a", 201))
 
-	withValue := listed("project docs")
-	withValue.Value = json.RawMessage(`["docs"]`)
+	// A value beside the entries costs none of them.
+	withNull := listed("project docs", "workspace fixtures")
+	withNull.Value = json.RawMessage(`null`)
+	withList := listed("project docs")
+	withList.Value = json.RawMessage(`["other"]`)
 
 	for _, c := range []struct {
 		name, key string
@@ -232,11 +244,13 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	}{
 		{"26 patterns of three sources", "redactPatterns", listed(joined...), listed(joined...), true},
 		{"bad and blank patterns", "redactPatterns", listed("project a+", "project (", "workspace   "), listed("project a+"), true},
-		{"patterns that match empty text", "redactPatterns", listed("project a*", "project a+", "workspace x?", "policy |"), listed("project a+"), true},
+		// The redactor does not mask what is of no length, so they only protect.
+		{"patterns that match empty text", "redactPatterns", listed("project a*", `workspace \b\d*\b`), listed("project a*", `workspace \b\d*\b`), true},
 		{"backslashes, which only Check refuses", "excludePaths", listed(`project fixtures\customers`), listed(`project fixtures\customers`), true},
 		{"nothing valid", "redactPatterns", listed("project (", "workspace ", "machine a+"), reposettings.Setting{}, false},
 		{"no entries", "excludePaths", reposettings.Setting{}, reposettings.Setting{}, false},
-		{"a joined list with a value", "excludePaths", withValue, reposettings.Setting{}, false},
+		{"a joined list with null as its value", "excludePaths", withNull, listed("project docs", "workspace fixtures"), true},
+		{"a joined list with a value", "excludePaths", withList, listed("project docs"), true},
 		{
 			"paths outside the repository", "excludePaths",
 			listed("workspace a/../b", "workspace /abs", "project ~/x", "workspace   /abs", "project a/.. ", `workspace a\..\b`,

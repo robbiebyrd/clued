@@ -320,6 +320,36 @@ func TestUserPatternsKeepTheirMeaning(t *testing.T) {
 	}
 }
 
+// A user's pattern can match no text at all, as a* does between two letters. Such
+// a match is not masked, and a rule with no other has not fired.
+func TestAMatchOfNoLengthIsNotMasked(t *testing.T) {
+	for _, c := range []struct {
+		pattern, in, want string
+		fired             []string
+	}{
+		{`a*`, "banana", "b[REDACTED:pattern-1]n[REDACTED:pattern-1]n[REDACTED:pattern-1]", []string{"pattern-1"}},
+		{`\b\d*\b`, "run 42 tests", "run [REDACTED:pattern-1] tests", []string{"pattern-1"}},
+		{`x?`, "run the tests", "run the tests", nil},
+	} {
+		r, errs := New([]string{c.pattern})
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if got, fired := r.String(c.in); got != c.want || !slices.Equal(fired, c.fired) {
+			t.Errorf("%s on %q: %q, %q; want %q, %q", c.pattern, c.in, got, fired, c.want, c.fired)
+		}
+	}
+	// A text with a tag is read again once it is masked. Such a pattern masks
+	// there what it would if it could not match nothing.
+	mark := `id=\[REDACTED:pattern-2\]\d+`
+	for _, pattern := range []string{mark, `(?:` + mark + `)?`} {
+		r, _ := New([]string{pattern, `secret`})
+		if got, _ := r.String("id=sec<private></private>ret42"); got != "[REDACTED:pattern-1]" {
+			t.Errorf("%s: %q", pattern, got)
+		}
+	}
+}
+
 func TestPathsExcludeADirectoryAndBelow(t *testing.T) {
 	p, errs := NewPaths([]string{"/work/secret-*", "/clients/acme", "[", " "})
 	if len(errs) != 1 {
