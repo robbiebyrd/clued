@@ -103,8 +103,8 @@ func Plain(name, from string, v any) (Setting, error) {
 // Accept instead.
 //
 // An excludePaths entry of a workspace or a project is a path relative to the
-// repository's top folder, written with slashes. One of a policy is an absolute
-// path or begins with ~.
+// repository's top folder; one of a policy is an absolute path or begins with ~.
+// A scope writes the folders of both path lists with slashes.
 func Check(name string, s Setting) error {
 	key, ok := Lookup(name)
 	if !ok {
@@ -243,13 +243,17 @@ func checkInput(name string, e Entry) error {
 	if utf8.RuneCountInString(e.Value) > MaxPatternChars {
 		return fmt.Errorf("more than %d characters; write a shorter one", MaxPatternChars)
 	}
+	// A scope's paths are relative, with slashes and without **, which the
+	// matchers do not know. A policy's excludePaths keep the meaning they had.
+	relative := name == "codeSyncExclude" || name == "excludePaths" && e.From != FromPolicy
+	// Ahead of the glob's syntax, which a backslash at the end would fail.
+	if relative && strings.Contains(e.Value, `\`) {
+		return errors.New("write folders with a slash, not with a backslash")
+	}
 	if err := checkEntry(name, e); err != nil {
 		return err
 	}
-	// The matchers of the path lists do not know **. A policy's excludePaths
-	// keep the meaning they had.
-	noStars := name == "codeSyncExclude" || name == "excludePaths" && e.From != FromPolicy
-	if noStars && strings.Contains(e.Value, "**") {
+	if relative && strings.Contains(e.Value, "**") {
 		return errors.New("** is not understood; write the folder alone, as a match on a folder covers everything below it")
 	}
 	return nil
@@ -269,8 +273,14 @@ func checkEntry(name string, e Entry) error {
 	var err error
 	switch name {
 	case "redactPatterns":
-		_, err = regexp.Compile(e.Value)
-		return err
+		re, err := regexp.Compile(e.Value)
+		if err != nil {
+			return err
+		}
+		if re.MatchString("") {
+			return errors.New("the pattern matches nothing at all and would mask between every character; " +
+				"write what it has to find, as a+ rather than a*")
+		}
 	case "excludePaths":
 		if e.From != FromPolicy && (strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~") || climbs(trimmed)) {
 			return errors.New("write a path below the repository's top folder, without a leading / or ~ and without ..")

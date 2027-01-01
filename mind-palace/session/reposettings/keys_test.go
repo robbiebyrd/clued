@@ -73,6 +73,8 @@ func TestCheckRefuses(t *testing.T) {
 	fromMachine.Entries[0].From = "machine"
 	listFromMachine := entries("secret")
 	listFromMachine.From = "machine"
+	backslashes := entries(`fixtures\customers`)
+	backslashes.Entries[0].From = reposettings.FromProject
 
 	for _, c := range []struct {
 		name, key string
@@ -119,6 +121,11 @@ func TestCheckRefuses(t *testing.T) {
 		{"a path that is half a glob", "excludePaths", entries("fixtures/x*[")},
 		{"a glob of code sync that is no glob", "codeSyncExclude", entries("[")},
 		{"two stars in a glob of code sync", "codeSyncExclude", entries("a/**/b")},
+		{"a pattern that matches empty text by repeating", "redactPatterns", entries("a*")},
+		{"a pattern that matches empty text by being optional", "redactPatterns", entries("x?")},
+		{"a pattern of two empty alternatives", "redactPatterns", entries("|")},
+		{"a path with a backslash", "excludePaths", backslashes},
+		{"a glob of code sync with a backslash", "codeSyncExclude", entries(`web\dist`)},
 		{"a joined list without entries", "excludePaths", reposettings.Setting{}},
 		{"a joined list with a value", "excludePaths", withValue},
 		{"a switch with entries", "codeSync", withEntries},
@@ -137,20 +144,28 @@ func TestCheckRefuses(t *testing.T) {
 			}
 		})
 	}
-	// What to write instead of ** is not obvious, so the error says it.
-	for _, key := range []string{"excludePaths", "codeSyncExclude"} {
-		err := reposettings.Check(key, entries("a/**"))
-		if err == nil || !strings.Contains(err.Error(), "covers everything below it") {
-			t.Errorf("Check(%q) of a/** = %v", key, err)
+	// Where it is not obvious what to write instead, the error says it.
+	for _, c := range []struct{ key, entry, says string }{
+		{"excludePaths", "a/**", "covers everything below it"},
+		{"codeSyncExclude", "a/**", "covers everything below it"},
+		{"redactPatterns", "a*", "matches nothing at all and would mask between every character"},
+		{"excludePaths", `a\b`, "with a slash"},
+		{"excludePaths", `a\`, "with a slash"},
+		{"codeSyncExclude", `a\b`, "with a slash"},
+	} {
+		err := reposettings.Check(c.key, entries(c.entry))
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("Check(%q) of %s = %v, want it to say %q", c.key, c.entry, err, c.says)
 		}
 	}
 }
 
 func TestCheckAccepts(t *testing.T) {
-	// 50 paths: a folder of the repository from the project and, last, an
-	// absolute path of a policy.
+	// 50 paths: a folder of the repository from the project and, last, two
+	// absolute paths of a policy, one as Windows writes it.
 	excluded := entries(slices.Repeat([]string{"fixtures/customers"}, 50)...)
 	excluded.Entries[0].From = reposettings.FromProject
+	excluded.Entries[48] = reposettings.Entry{Value: `C:\Users\u\secret`, From: reposettings.FromPolicy}
 	excluded.Entries[49] = reposettings.Entry{Value: "/home/u/secret", From: reposettings.FromPolicy}
 	good := map[string]reposettings.Setting{
 		"redactAtCapture":      value(`false`),
@@ -217,6 +232,8 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	}{
 		{"26 patterns of three sources", "redactPatterns", listed(joined...), listed(joined...), true},
 		{"bad and blank patterns", "redactPatterns", listed("project a+", "project (", "workspace   "), listed("project a+"), true},
+		{"patterns that match empty text", "redactPatterns", listed("project a*", "project a+", "workspace x?", "policy |"), listed("project a+"), true},
+		{"backslashes, which only Check refuses", "excludePaths", listed(`project fixtures\customers`), listed(`project fixtures\customers`), true},
 		{"nothing valid", "redactPatterns", listed("project (", "workspace ", "machine a+"), reposettings.Setting{}, false},
 		{"no entries", "excludePaths", reposettings.Setting{}, reposettings.Setting{}, false},
 		{"a joined list with a value", "excludePaths", withValue, reposettings.Setting{}, false},
