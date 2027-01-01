@@ -393,6 +393,41 @@ func TestTooLargeCarriesTheDetail(t *testing.T) {
 	}
 }
 
+// A 401 or 403 in the place of the server's answer says so, and reads and matches as
+// any other.
+func TestARefusalThatIsNotTheServersIsForeign(t *testing.T) {
+	for status, sentinel := range map[int]error{401: ErrUnauthorized, 403: ErrForbidden} {
+		for _, tc := range []struct {
+			name, body, msg string
+			foreign         bool
+		}{
+			{"envelope", `{"ok": false, "error": {"kind": "refused", "message": "no"}}`, ": no", false},
+			{"page", `<html>Blocked</html>`, ": <html>Blocked</html>", true},
+			{"JSON of a gateway", `{"message": "Forbidden"}`, "", true},
+			{"empty", ``, "", true},
+		} {
+			srv, _ := envelopeServer(t, status, tc.body)
+			c := client(t, srv, session.Config{})
+			_, streamed := c.Stream(t.Context(), "/api/v1/x", nil)
+			for call, err := range map[string]error{"Do": c.Do(t.Context(), http.MethodGet, "/api/v1/x", nil, nil), "Stream": streamed} {
+				if !errors.Is(err, sentinel) {
+					t.Fatalf("%s, %d, %s: %v, want %v", call, status, tc.name, err, sentinel)
+				}
+				if got := errors.Is(err, ErrForeign); got != tc.foreign {
+					t.Errorf("%s, %d, %s: ErrForeign = %v, want %v", call, status, tc.name, got, tc.foreign)
+				}
+				want := sentinel.Error() + ": GET /api/v1/x" + tc.msg
+				if call == "Stream" && tc.msg == "" && tc.body != "" {
+					want += ": " + tc.body // Stream gives a body without an error as it is
+				}
+				if err.Error() != want {
+					t.Errorf("%s, %d, %s: %q, want %q", call, status, tc.name, err, want)
+				}
+			}
+		}
+	}
+}
+
 func TestIsNotFoundOnOtherErrors(t *testing.T) {
 	if IsNotFound(nil) {
 		t.Fatal("IsNotFound(nil)")

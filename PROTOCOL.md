@@ -3940,7 +3940,9 @@ token the same way: the response ends, and the reconnect answers 401 or
   logged. The enrichment loop runs on the server, and so does the
   `agent_event` fill job (`agentstore.Filler` over the session store: one
   pass at start, then every 10 minutes; section 9, `session migrate`).
-- Unknown routes answer 404 with the envelope (`no route for GET /x`).
+- Unknown routes answer 404 with the envelope (`no route for GET /x`), except
+  below `/api/v1/projects/` outside a project's `code/`, where the answer is the
+  plain text `404 page not found`.
 
 ### 7.9 Device login and the account routes
 
@@ -5011,6 +5013,79 @@ Plans and stories in local mode come from
 | `POST /publish` | on the daemon's socket, or on TCP from loopback clients on Windows only (elsewhere TCP answers `403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `socketPath` from the clued config (`--session-config`), connects to `/ws` over the socket (each dial checks that it is a socket of the user's, not a symlink; `ws://127.0.0.1:<port>/ws` on Windows only), so the stream token never goes to the TCP port (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
+### 7.16 Repository settings: `GET /api/v1/projects/{project}/client-settings` (Clued Cloud)
+
+What Clued Cloud sets for one repository: configuration values, notes and
+guidance, resolved for the token's account. `{project}` is the slug (section
+7.2). The path, the answer's type, the allow-list and the check of a value are
+in `mind-palace/session/reposettings`, one definition for the client and Clued
+Cloud. No released version of Clued Cloud serves the route yet, and no version
+of clued asks for it yet. `mind-palace server run` does not serve it. A server
+that does not know the route answers 404, as the table of statuses below says.
+
+The answer is the `result` of the envelope of section 1.1:
+
+```json
+{
+  "project": "github.com__acme__shop",
+  "workspace": "Acme",
+  "workspace_id": "w1a2b3",
+  "revision": "9f2c…",
+  "settings": {
+    "redactAtCapture": {"value": true, "from": "policy"},
+    "codeSync": {"value": true, "from": "project"},
+    "excludePaths": {"entries": [{"value": "fixtures/customers", "from": "workspace"}]}
+  },
+  "notes": [
+    {"from": "workspace", "name": "Acme", "text": "…", "updated_at": "<RFC3339>"},
+    {"from": "project", "name": "github.com/acme/shop", "text": "…", "updated_at": "<RFC3339>"}
+  ],
+  "guidance": [
+    {"from": "workspace", "name": "Acme", "text": "…", "updated_at": "<RFC3339>", "updated_by": "Dana"}
+  ]
+}
+```
+
+| Field | Value |
+|---|---|
+| `workspace`, `workspace_id` | the workspace the project is bound to; absent for a personal project |
+| `revision` | a hash of everything else in the answer; 1 to 128 visible ASCII characters without a double quote |
+| `settings` | always an object, `{}` when nothing is set, by the name of a configuration key (section 11.1). A key has `value` and `from`; a joined list (`redactPatterns`, `excludePaths`, `codeSyncExclude`) has `entries`, each with its own `value` and `from` |
+| `notes`, `guidance` | lists of texts, the workspace's first; `[]` without any |
+| `from` | the source: `project`, `workspace`, or `policy` for what an enforced policy of the user sets |
+
+The keys that can be set are `redactAtCapture`, `redactPatterns`,
+`excludePaths`, `captureContent`, `captureLinks`, `codeSync`,
+`codeSyncMaxFileBytes`, `codeSyncExclude`, `ticketProjects`, `primeOnStart`,
+`primeTemplate`, `peerGuard` and `memory.budgetTokens`. A client leaves out any
+other key, and a value of the wrong type or from an unknown source, and takes
+the rest. Of a joined list it keeps each entry that is valid alone. An
+`excludePaths` entry of a workspace or a project is a folder of the repository,
+relative to its top folder and written with slashes; one of a policy is an
+absolute path or begins with `~`.
+
+A request can carry `If-None-Match: "<revision>"`, the revision in double
+quotes. While the answer still has that revision, the server answers 304
+without a body. A client sends the revision it holds only when the same version
+of the client and the same login stored it.
+
+What a client does with each status is below. It clears the answer it holds only
+on an answer in the server's envelope (section 1.1, with an `error` that has a
+`kind`), a 401 or 403 of the exchange of an environment key (section 7.11)
+included, since a proxy's page can have the same status. What it holds of another server
+or login it never uses, and drops at the first fetch as the new one, whatever
+that fetch brings; the rows below are about an answer of the same server and
+login:
+
+| Status | The client |
+|---|---|
+| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` as above or no `settings` object, or is over 1 MiB counts as a failure |
+| 304 | keeps the answer it has, as confirmed now when its revision is still the one the request sent |
+| 401, 403 with the envelope, also of the exchange of an environment key | drops the answer it has |
+| 404 with the envelope | drops the answer it has and asks again after an hour |
+| 404 without the envelope: a server that does not know the route (`mind-palace server run` answers the plain text `404 page not found`), or something in between | keeps the answer it has, as not confirmed: nothing changes but the time of the check. Without one it asks again after an hour |
+| any other, a 401 or 403 without the envelope, any other failure of the exchange of an environment key, or no answer in time | keeps the answer it has, as not confirmed |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
@@ -5027,7 +5102,8 @@ Plans and stories in local mode come from
   `ErrForbidden`, 413 `ErrTooLarge` together with the `*Error` (its
   `Problems` name the lines of section 7.3), kind `not_found`/`NotFound`
   `ErrNotFound`, any other failure an `*Error{Status, Kind, Message,
-  Problems}`. The session adapter maps these to `session.ErrNotFound` and
+  Problems}`. A 401 or 403 without an error that has a `kind`, a proxy's page,
+  also matches `ErrForeign`. The session adapter maps these to `session.ErrNotFound` and
   `session.ErrTooLarge` or, when lines are named, `session.LinesTooLarge`;
   the store adapter to `store.ErrNotFound`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,

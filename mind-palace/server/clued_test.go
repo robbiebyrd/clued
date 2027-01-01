@@ -201,6 +201,32 @@ func TestNamespaceCtxReceivesRequestContextAndFailsRequests(t *testing.T) {
 	}
 }
 
+// A clued client tells by the envelope whether a 404 is this server's word on a project
+// (PROTOCOL.md, sections 7.8 and 7.16).
+func TestAnUnknownProjectRouteIsAPlain404(t *testing.T) {
+	_, ts, _ := newNamespacedClued(t, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/projects/github.com__acme__shop/client-settings", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tokenStar)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNotFound || json.Valid(body) || !strings.HasPrefix(string(body), "404 page not found") {
+		t.Errorf("below projects/: %d %q; want the plain 404", resp.StatusCode, body)
+	}
+
+	status, env := call(t, ts, "GET", "/api/v1/nope", "", tokenStar, "")
+	wantEnvelopeError(t, "any other route", status, env, http.StatusNotFound, "not_found")
+}
+
 func TestWhoamiSuggestsTheAssignee(t *testing.T) {
 	c := NewClued(CluedOptions{
 		Tokens:   stubTokens{tokenAB: {Name: "ab", AccountID: "acct-ab", Projects: []string{"a"}}},

@@ -13,6 +13,11 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
+// nothing is how an answer that holds nothing is read back.
+var nothing = reposettings.Answer{
+	Settings: map[string]reposettings.Setting{}, Notes: []reposettings.Text{}, Guidance: []reposettings.Text{},
+}
+
 // full is an answer with something in every field but Revision.
 func full() reposettings.Answer {
 	when := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -68,7 +73,7 @@ func TestAnswerHasTheNamesOfTheRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const empty = `{"project":"p","revision":"","settings":null,"notes":null,"guidance":null}`
+	const empty = `{"project":"p","revision":"","settings":{},"notes":[],"guidance":[]}`
 	if string(personal) != empty {
 		t.Errorf("a personal project with nothing set: %s, want %s", personal, empty)
 	}
@@ -216,6 +221,38 @@ func TestAnAnswerNeedsItsSettings(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, sent) {
 			t.Errorf("decoded again = %+v\nwant %+v", got, sent)
+		}
+	}
+}
+
+// A client's copy holds an answer also when it was cleared, and has to read it again.
+func TestEveryAnswerEncodesToWhatDecodes(t *testing.T) {
+	bare := full()
+	bare.Notes, bare.Guidance = nil, nil
+	for name, tc := range map[string]struct{ answer, want reposettings.Answer }{
+		"the zero Answer": {reposettings.Answer{}, nothing},
+		"without texts": {bare, reposettings.Answer{
+			Project: bare.Project, Workspace: bare.Workspace, WorkspaceID: bare.WorkspaceID,
+			Settings: bare.Settings, Notes: []reposettings.Text{}, Guidance: []reposettings.Text{},
+		}},
+		"with a revision": {full().WithRevision(), full().WithRevision()},
+	} {
+		// Encoded by itself, through a pointer and as the field of a struct.
+		for _, v := range []any{tc.answer, &tc.answer, struct{ A reposettings.Answer }{tc.answer}} {
+			encoded, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got reposettings.Answer
+			var into any = &got
+			if _, field := v.(struct{ A reposettings.Answer }); field {
+				into = &struct{ A *reposettings.Answer }{&got}
+			}
+			if err := json.Unmarshal(encoded, into); err != nil {
+				t.Errorf("%s: %s does not decode: %v", name, encoded, err)
+			} else if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s: decoded %+v\nwant %+v", name, got, tc.want)
+			}
 		}
 	}
 }
