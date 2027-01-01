@@ -174,6 +174,52 @@ func TestAnAnswerDecodesPastAMalformedText(t *testing.T) {
 	}
 }
 
+// An answer replaces a client's copy, so a broken body must not read as one that
+// sets nothing.
+func TestAnAnswerNeedsItsSettings(t *testing.T) {
+	for _, broken := range []string{
+		`{"project":"p","revision":"r","settings":null,"notes":[],"guidance":[]}`,
+		`{"project":"p","revision":"r","notes":[],"guidance":[]}`,
+		`{"project":"p","revision":"r","settings":[],"notes":[],"guidance":[]}`,
+		`{"project":"p","revision":"r","settings":"x","notes":[],"guidance":[]}`,
+		`{"project":"p","revision":"r","settings":5,"notes":[],"guidance":[]}`,
+		`{}`, `null`, " null \n", "\r\n\tnull", ` [] `, ` "x" `, ` 5 `, ``,
+	} {
+		copied := full()
+		if err := json.Unmarshal([]byte(broken), &copied); err == nil {
+			t.Errorf("json.Unmarshal of %q = nil", broken)
+		}
+		if err := copied.UnmarshalJSON([]byte(broken)); err == nil {
+			t.Errorf("UnmarshalJSON of %q = nil", broken)
+		}
+		if !reflect.DeepEqual(copied, full()) {
+			t.Errorf("%q changed the answer it was read into: %+v", broken, copied)
+		}
+	}
+
+	var empty reposettings.Answer
+	if err := json.Unmarshal([]byte(" {\"project\":\"p\",\"settings\":{}}\n"), &empty); err != nil {
+		t.Errorf("an answer that sets nothing: %v", err)
+	}
+	if empty.Project != "p" || len(empty.Settings) != 0 {
+		t.Errorf("an answer that sets nothing = %+v", empty)
+	}
+
+	for _, sent := range []reposettings.Answer{reposettings.Answer{Project: "p"}.WithRevision(), full().WithRevision()} {
+		encoded, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got reposettings.Answer
+		if err := json.Unmarshal(encoded, &got); err != nil {
+			t.Errorf("%s does not decode again: %v", encoded, err)
+		}
+		if !reflect.DeepEqual(got, sent) {
+			t.Errorf("decoded again = %+v\nwant %+v", got, sent)
+		}
+	}
+}
+
 func TestOneAnswerHasOneRevision(t *testing.T) {
 	none := reposettings.Answer{Project: "p"}.WithRevision()
 	empty := reposettings.Answer{

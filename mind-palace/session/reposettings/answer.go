@@ -5,6 +5,7 @@
 package reposettings
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -38,10 +39,12 @@ type Answer struct {
 
 // UnmarshalJSON reads an answer past a note or a guidance text that does not
 // decode, which is left out, so that one malformed text does not cost the
-// settings that protect. An answer or a settings that is no object is an error.
+// settings that protect. An answer that is no object, or has no settings that are
+// one, is an error and leaves a as it is: read as an answer that sets nothing, it
+// would take the lists that protect out of a client's copy.
 func (a *Answer) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
-		return errors.New("the answer is null, not an object")
+	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		return errors.New("the answer is not an object")
 	}
 	type plain Answer // without this method
 	var answer struct {
@@ -51,6 +54,9 @@ func (a *Answer) UnmarshalJSON(data []byte) error {
 	}
 	if err := json.Unmarshal(data, &answer); err != nil {
 		return err
+	}
+	if answer.Settings == nil { // null, or no such key; {} is an empty map
+		return errors.New("the answer has no settings")
 	}
 	*a = Answer(answer.plain)
 	a.Notes, a.Guidance = decodeTexts(answer.Notes), decodeTexts(answer.Guidance)
