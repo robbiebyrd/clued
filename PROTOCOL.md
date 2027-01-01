@@ -415,7 +415,8 @@ is the one hook command of the binary. It reads the whole hook payload from
 stdin (at most 16 MiB, the daemon's body limit; more is a problem, not a
 payload), decodes it with the adapter of `--agent` (`agenthook/claudecode`,
 `agenthook/codex`) into a neutral event (`session.start`, `tool.pre`,
-`agent.stop`, …, with a tool kind and file operations for a tool call), runs
+`agent.stop`, …, with a tool kind and file operations for a tool call), builds
+the configuration for the repository of the event, runs
 the listeners that select it and prints the agent's encoded reply, never the
 envelope. No decision means no output. It **always exits 0** and prints
 nothing else to stdout: every problem (an unknown agent, an unreadable
@@ -437,12 +438,39 @@ answers first) and timeout:
 | `peer-guard` | sync | `tool.pre` (`file.write`, `file.edit`) | 20 | 1 s |
 | `stop-guard` | sync | `agent.stop` | 10 | 2 s |
 | `status-review` | sync | `session.start`, `prompt.submitted` | 10 | 3 s |
-| `prime` | sync | `session.start` | 20 | 6 s |
+| `prime` | sync | `session.start` | 20 | 4 s |
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
 | `old-markers` | background | `session.start` | 15 | 10 s |
 | `codex-long-try` | background | every event of Codex | 20 | 80 s |
+
+Each call works in this order, with and without `--background`:
+
+1. It loads the machine's own configuration (section 11.1) and decodes the
+   payload.
+2. In remote mode it finds the repository of the event's `cwd` (of the
+   process's working directory when there is none): its top folder and the slug
+   of its project (section 7.2).
+3. It renews the copy of what Clued Cloud sets for that repository, when one is
+   due: at a `session.start` without `--background`, and with `--background`
+   when the copy is missing or stale. Section 8 says when that is, and when
+   nothing is asked.
+4. It builds the configuration: the defaults, the config file, the copy, the
+   environment variables, later over earlier. Of a repository without a git
+   origin (a slug from `remote.project` or from the folder's name) nothing of
+   the copy applies without a yes to it for that checkout. A value that would let
+   more be captured or sent than the machine's own is held back. More than 24
+   hours after the server's last answer only the values that tighten and the
+   joined lists apply.
+5. It runs the listeners. None of them reads the configuration before that.
+
+Steps 2 to 4 have 2 s in all. In local mode they do nothing. When the server does
+not answer in time, the copy on disk is used. Any other problem (git did not
+answer in time, the repository's `mind-palace.config.yaml` does not load, the
+copy cannot be written) is one `hook.log` line `repository settings: <problem>`,
+and a repository that could not be found gets the machine's own configuration. A
+panic there is logged without its value, and the listeners run.
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -452,7 +480,8 @@ strictest decision wins, contexts join with a blank line, cut to the agent's
 limit of 10,000 characters, with a marker when cut) and lowered to what the
 agent honours on that event. For Codex, whose hooks all run synchronously
 under a fixed 10 s entry timeout, the synchronous timeouts of one event add
-up to at most 10 s (checked by a test), and a run whose event has background
+up to at most 10 s, at a `session.start` with the 2 s before the listeners: 9 s
+(checked by a test), and a run whose event has background
 listeners starts `hook run --agent codex --background` detached with the same
 payload (and `--config` when given). With `--background` only the background
 listeners run, in priority order, and nothing is printed (Claude Code's
@@ -468,7 +497,8 @@ review, prime and relay) are gone, with their flags
 of the 29 events in order, the plugin's bash hooks (`check-setup` and
 `session-start` on `SessionStart`), then one synchronous `hook run` entry when
 a synchronous listener selects the event (matcher: the union of the listeners'
-tool names, none when one takes any tool; `timeout`: their timeouts summed,
+tool names, none when one takes any tool; `timeout`: their timeouts summed, on
+`SessionStart` with the 2 s before the listeners,
 rounded up, plus 20 s for the shim's cold-start download), then the asynchronous `hooks/event-relay` (not on
 `SessionStart`). Two-space JSON, trailing newline. `go generate ./cli`
 rewrites the checked-in file and a test fails when it is stale.
@@ -836,9 +866,9 @@ is false or `CLUED_PRIME_ON_START` parses as false, or on any failure.
 Otherwise it collects the prime report of section 7 for `cwd` within 3 s
 (each store lookup gets a third of it; a local MongoDB whose every host
 refuses the connection is given up on at once and reads as the timeout it
-would have been, `store unavailable (timeout)`; with an environment key and
-no cached token, section 7.11, the 3 s start once the key is exchanged, or
-after 2 s of waiting for it), with no snapshot, cuts it to what is
+would have been, `store unavailable (timeout)`; an environment key, section
+7.11, is exchanged for a token before the listeners run, in the 2 s of the
+renewal, unless nothing is asked for the folder, section 8), with no snapshot, cuts it to what is
 left of the agent's 10,000-character context limit (the longest section
 bodies are halved at a line break and end in `… (trimmed)` until it fits)
 and adds it as context (for the source
@@ -5019,9 +5049,10 @@ What Clued Cloud sets for one repository: configuration values, notes and
 guidance, resolved for the token's account. `{project}` is the slug (section
 7.2). The path, the answer's type, the allow-list and the check of a value are
 in `mind-palace/session/reposettings`, one definition for the client and Clued
-Cloud. No released version of Clued Cloud serves the route yet, and no version
-of clued asks for it yet. `mind-palace server run` does not serve it. A server
+Cloud. No released version of Clued Cloud serves the route yet.
+`mind-palace server run` does not serve it. A server
 that does not know the route answers 404, as the table of statuses below says.
+Section 8 says when a client asks.
 
 The answer is the `result` of the envelope of section 1.1:
 
@@ -5102,14 +5133,37 @@ login:
   `ErrForbidden`, 413 `ErrTooLarge` together with the `*Error` (its
   `Problems` name the lines of section 7.3), kind `not_found`/`NotFound`
   `ErrNotFound`, any other failure an `*Error{Status, Kind, Message,
-  Problems}`. A 401 or 403 without an error that has a `kind`, a proxy's page,
-  also matches `ErrForeign`. The session adapter maps these to `session.ErrNotFound` and
+  Problems}`. The session adapter maps these to `session.ErrNotFound` and
   `session.ErrTooLarge` or, when lines are named, `session.LinesTooLarge`;
-  the store adapter to `store.ErrNotFound`.
+  the store adapter to `store.ErrNotFound`. A 401 or 403 without an error that
+  has a `kind`, a proxy's page, also matches `ErrForeign`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,
   `caFile` and `insecure` (and `key` with `tokenCache` for an environment
   key, section 7.11); `clientcfg.Open` appends it as a secondary store
   in remote mode so no write misses the server.
+
+**When the client asks for the settings of a repository** (section 7.16). The
+hooks do (section 2.6), for the repository of the event, before their listeners
+run:
+
+- at each session start, in the run that the agent waits for;
+- in the background run of any event, when there is no copy, or the last request
+  ended more than 10 minutes ago, or the copy is of another server or login.
+  After a 404 that left it without an answer, the client waits an hour instead.
+
+A request, with the exchange of an environment key before it (section 7.11), has
+2 seconds. Nothing is asked:
+
+- in local mode;
+- with `CLUED_NO_CAPTURE=1`, a memory engine's own run;
+- for a folder that the machine's own `excludePaths` cover (section 11.1, without
+  what Clued Cloud adds to them): the event's `cwd` or the top folder of its
+  repository, by its name or by where its symlinks lead, and also when that cannot
+  be told. The copy on disk still applies there.
+
+The copy is `<config dir>/repositories/<slug>.json`, mode 0600. It holds the
+answer, when it was given and the server's address with a hash of the credential,
+never the credential itself.
 
 ## 9. The command line
 

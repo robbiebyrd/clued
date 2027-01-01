@@ -95,6 +95,11 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
+	// cfg is the machine's own. place is the repository of the event while
+	// beforeListeners works on it, for repoPlace.
+	repo  *repoState
+	place *repoPlace
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -109,13 +114,20 @@ type sessionState struct {
 	fwd   *events.HTTPPublisher
 }
 
-// sessionConfig loads the capture configuration once.
+// sessionConfig loads the capture configuration once. In a hook run it is that
+// of the event's repository (beforeListeners).
 func (a *App) sessionConfig() session.Config {
 	if a.sess.cfg == nil {
-		cfg := session.LoadConfig(a.sess.configPath)
+		cfg := a.ownSessionConfig()
 		a.sess.cfg = &cfg
 	}
 	return *a.sess.cfg
+}
+
+// ownSessionConfig is the machine's own configuration as it is now, without what
+// Clued Cloud sets for a repository.
+func (a *App) ownSessionConfig() session.Config {
+	return session.LoadConfig(a.sess.configPath)
 }
 
 // sessionStore connects the session store once per process, wrapped so

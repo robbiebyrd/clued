@@ -45,6 +45,12 @@ the status review and the prime report), merges their answers and prints the
 agent's reply: the denial, the added context (cut to the agent's limit), the
 decision to keep going. Nothing else goes to stdout.
 
+Before the listeners run, in remote mode, the configuration is built for the
+repository of the event's working directory: with what Clued Cloud sets for
+it, from the copy beside the config file. A session start renews that copy
+first, within 2 seconds, and so does the background run when it is missing or
+older than 10 minutes.
+
 --background runs the background listeners instead and prints nothing: the
 capture of the event (to the local daemon, or to the clued server in remote
 mode, with the transcript delta and the code sync) and the warming of the
@@ -73,9 +79,11 @@ the write guard runs.`,
 			if a.sess.configPath == "" {
 				a.sess.configPath = session.DefaultConfigPath()
 			}
-			// Load the config before any listener runs: a listener that
+			// The config is loaded, and built for the event's repository
+			// (beforeListeners), before any listener runs: a listener that
 			// outlives its deadline must not race the next one on it.
-			_ = a.sessionConfig()
+			own := a.ownSessionConfig()
+			a.sess.cfg = &own
 			logPath := a.hookLogPath()
 			log := hookLog{path: logPath}
 			if len(args) > 0 {
@@ -93,6 +101,7 @@ the write guard runs.`,
 				Log:       log.write,
 				LogPath:   logPath,
 				NoCapture: session.NoCapture(),
+				Before:    a.beforeListeners,
 				Detach: func(_ string, payload []byte) error {
 					return detachSelf(detachArgs, payload)
 				},

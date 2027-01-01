@@ -21,14 +21,15 @@ import (
 )
 
 // The timeouts of the synchronous listeners. For one Codex event they add up
-// (the dispatcher runs them one after the other) and must stay within
-// codex.EntryTimeout; TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
+// (the dispatcher runs them one after the other), at a session start with the
+// repoRenewTimeout before them, and must stay within codex.EntryTimeout;
+// TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
 const (
 	writeGuardTimeout    = 2 * time.Second
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	primeTimeout         = 6 * time.Second // primeTokenWait, primeBudget and a second to render
+	primeTimeout         = 4 * time.Second // primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
