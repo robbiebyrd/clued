@@ -136,7 +136,16 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 // The folder can be gone, as a worktree that was removed. In a checkout it has the
 // settings of that one, and else the strictest ones, since git would take it for a
 // project that only has its name.
+//
+// The state is one for the login that the call began with, or there is none: with another
+// one nothing of the call may be stored or sent.
 func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) (o repoOutcome) {
+	defer func() {
+		if o.state != nil && !o.state.isFor(id) {
+			o.state = nil
+			o.problems = append(o.problems, errLoginChanged)
+		}
+	}()
 	dir := callFolder(ev)
 	if dir == "" {
 		o.problems = append(o.problems, errors.New("the event names no folder, and there is no working directory"))
@@ -171,7 +180,7 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		if err != nil {
 			o.problems = append(o.problems, err)
 		}
-		if background && a.waitsFor(place, id, how) {
+		if errors.Is(err, errLoginChanged) || background && a.waitsFor(place, id, how) {
 			return o
 		}
 		if how.sent() {
@@ -187,6 +196,13 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		o.problems = append(o.problems, err)
 	}
 	return o
+}
+
+// isFor reports whether r was built for a machine linked as id. Its configuration was read
+// after the call began.
+func (r *repoState) isFor(id reposettings.Identity) bool {
+	built, linked := reposettings.IdentityOf(r.applied.Config)
+	return linked && built == id
 }
 
 // strictest is the state for a folder of which nothing tells the repository.
@@ -303,7 +319,8 @@ func (r renewal) sent() bool { return r == askedNotKept || r == asked }
 
 // waitsFor reports whether the data of the repository at place waits after such a renewal:
 // there are settings for it that this machine does not have, or can be, and a later call
-// will know. So it is without an answer for the login id in the copy, and where one would
+// will know. A login that changed is not for this to judge: nothing of such a call goes
+// out (errLoginChanged). So it is without an answer for the login id in the copy, and where one would
 // apply: in a checkout that needs a yes and has none nothing of it does.
 func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) bool {
 	if how != askLater && how != askedNotKept {
@@ -418,7 +435,7 @@ type repoStores struct {
 	repos   []*repoStored    // those that were found, the event's own first
 	took    time.Duration    // for the looks, of repoFoldersTimeout
 	asked   map[string]error // why data waits, or nil, by the slugs that a request was sent for (askForRepo)
-	moved   bool             // the list of the excluded folders is another one than this process has
+	over    error            // why nothing more goes out in this process (errFoldersMoved, errLoginOver)
 }
 
 // repoAnswered is what was found for a folder.
@@ -478,8 +495,8 @@ func (a *App) linksFor(ctx context.Context, cwd string) *links.Scanner {
 // cannot be told. The caller holds the lock.
 func (a *App) repoStored(ctx context.Context, cwd string) (*repoStored, error) {
 	known := &a.sess.repos
-	if known.moved {
-		return nil, errFoldersMoved
+	if known.over != nil {
+		return nil, known.over
 	}
 	if a.sess.repo != nil && len(known.repos) == 0 {
 		known.repos = append(known.repos, &repoStored{state: a.sess.repo, cfg: a.sessionConfig(), links: links.ScannerFor(a.sessionConfig())})
@@ -496,7 +513,10 @@ func (a *App) repoStored(ctx context.Context, cwd string) (*repoStored, error) {
 	if err == nil && !containsAll(a.sessionConfig().ExcludePaths, r.cfg.ExcludePaths) {
 		// A session can have been in a folder that nothing in this call knows of. The
 		// next call has the whole list.
-		known.moved, r, err = true, nil, errFoldersMoved
+		r, err, known.over = nil, errFoldersMoved, errFoldersMoved
+	}
+	if errors.Is(err, errLoginChanged) {
+		err, known.over = errLoginOver, errLoginOver
 	}
 	if err != nil && !errors.Is(err, errRepoUntold) {
 		err = fmt.Errorf("%w: %v", errRepoUntold, err)
@@ -507,6 +527,9 @@ func (a *App) repoStored(ctx context.Context, cwd string) (*repoStored, error) {
 	known.folders[cwd] = repoAnswered{r, err}
 	return r, err
 }
+
+// errLoginOver is errRepoUntold for the whole call.
+var errLoginOver = fmt.Errorf("%w: %w", errRepoUntold, errLoginChanged)
 
 // errFoldersMoved is errRepoUntold for the whole call.
 var errFoldersMoved = fmt.Errorf("%w: the excluded folders changed during the call", errRepoUntold)
@@ -530,6 +553,9 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 			}
 		}
 		state, err := a.strictest("", id)
+		if err == nil && !state.isFor(id) {
+			err = errLoginChanged
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -581,6 +607,9 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	}
 	o, err := within(ctx, limit, func(ctx context.Context) (outcome, error) {
 		state, problem := a.repoAt(ctx, place, id, reposettings.Use{Now: time.Now()})
+		if !state.isFor(id) {
+			return outcome{}, errLoginChanged
+		}
 		if err := a.unread(state, problem); err != nil {
 			return outcome{}, err
 		}
@@ -648,7 +677,7 @@ func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.I
 			known.asked[slug] = o.problem
 		}
 	}
-	if a.waitsFor(place, id, o.how) {
+	if errors.Is(o.problem, errLoginChanged) || a.waitsFor(place, id, o.how) {
 		return o.problem
 	}
 	if o.problem != nil {

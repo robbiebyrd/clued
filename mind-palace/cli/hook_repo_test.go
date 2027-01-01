@@ -2551,3 +2551,107 @@ func TestHowARenewalEnded(t *testing.T) {
 		})
 	}
 }
+
+// A call ends with the login that it began with, or sends nothing more: what it knows is
+// of a login that the machine does not have any more.
+func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop, blog, plain := checkout(t, shopOrigin), checkout(t, blogOrigin), checkout(t, "")
+	strict := masking(blogSlug, `CUSTOMER-[0-9]+`, nil)
+	// relay is a machine that is logged in as another one, until login is called, and a
+	// server that takes both and has strict for the new one. during is called in a request
+	// for the settings of slug.
+	relay := func(t *testing.T, slug string, during func(r *claudeRelay)) (r *claudeRelay, login func()) {
+		t.Helper()
+		r = newClaudeRelay(t, nil)
+		swap := func(from, to string) {
+			raw, err := os.ReadFile(r.configPath)
+			if err == nil {
+				err = os.WriteFile(r.configPath, bytes.Replace(raw, []byte(from), []byte(to), 1), 0o600)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		swap(relayToken, "the-old-login")
+		r.answers(blogSlug, strict, 0)
+		answer := r.srv.answer
+		r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+			if req.URL.Path == reposettings.Path(slug) && during != nil {
+				during(r)
+				during = nil
+			}
+			req.Header.Set("Authorization", "Bearer "+relayToken)
+			return answer(w, req)
+		}
+		return r, func() { swap("the-old-login", relayToken) }
+	}
+	masked := func(t *testing.T, r *claudeRelay, id string) {
+		t.Helper()
+		if events, _ := r.eventsOf(id); events == "" || strings.Contains(events, customer) {
+			t.Errorf("sent = %s, want it by the settings of the new login", events)
+		}
+	}
+	t.Run("the hook's own event", func(t *testing.T) {
+		var login func()
+		r, login := relay(t, blogSlug, func(*claudeRelay) { login() })
+		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now().Add(-time.Hour))
+		r.step(blog, customer)
+		r.waiting(1)
+		if got := r.requests(); len(got) != 1 {
+			t.Errorf("requests = %q, want that for the settings alone", got)
+		}
+		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], errLoginChanged.Error()) {
+			t.Errorf("hook.log = %q, want one line", lines)
+		}
+		r.event("PostToolUse", blog, "ls")
+		r.waiting(0)
+		masked(t, r, claudeSession)
+		if strings.Contains(r.lines(), customer) {
+			t.Errorf("lines = %s", r.lines())
+		}
+	})
+	t.Run("after the renewal", func(t *testing.T) {
+		r, login := relay(t, blogSlug, nil)
+		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
+		app := appFor(r.configPath)
+		app.sessionConfig()
+		id, _ := reposettings.IdentityOf(app.sessionConfig())
+		login()
+		for _, dir := range []string{blog, filepath.Join(t.TempDir(), "gone")} {
+			o := app.lookUpRepo(t.Context(), id, repoEvent(agenthook.KindToolPost, dir), true)
+			if o.state != nil || len(o.problems) != 1 || !errors.Is(o.problems[0], errLoginChanged) {
+				t.Errorf("%+v, %v; want no state", o.state, o.problems)
+			}
+		}
+	})
+	t.Run("a waiting event of another repository", func(t *testing.T) {
+		var login func()
+		r, login := relay(t, blogSlug, func(r *claudeRelay) {
+			// Another process of the old login had its answer first.
+			keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
+			login()
+		})
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": customer})
+		r.wait("sid-d", shop, map[string]any{"prompt": "of the hook's own repository"})
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(2)
+		if events, _ := r.eventsOf("sid-b"); events != "" {
+			t.Errorf("sent = %s, want it to wait", events)
+		}
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(0)
+		masked(t, r, "sid-b")
+	})
+	t.Run("another repository without its yes", func(t *testing.T) {
+		app := repoApp(t, newSettingsServer(t).linked(nil))
+		place, err := app.repoPlace(t.Context(), plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.askForRepo(t.Context(), place, reposettings.Identity{Server: "x", Credential: "y"}); !errors.Is(err, errLoginChanged) {
+			t.Errorf("err = %v, want the data to wait", err)
+		}
+	})
+}
