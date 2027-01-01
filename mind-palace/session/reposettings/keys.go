@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
-// The limits of the texts, in characters, and of the lists, in entries.
+// The limits of one scope: of the texts and of each entry of a joined list in
+// characters, and of the lists in entries.
 const (
 	MaxNotes        = 2000
 	MaxGuidance     = 1500
@@ -94,7 +97,14 @@ func Plain(name, from string, v any) (Setting, error) {
 	return s, nil
 }
 
-// Check says what is wrong with s as a setting of the key name.
+// Check says what is wrong with s as the input of one scope: Clued Cloud asks it
+// before it stores a value of a workspace or a project. It is strict and holds
+// the limits of one scope. An answer joins several scopes, so a client asks
+// Accept instead.
+//
+// An excludePaths entry of a workspace or a project is a path relative to the
+// repository's top folder, written with slashes. One of a policy is an absolute
+// path or begins with ~.
 func Check(name string, s Setting) error {
 	key, ok := Lookup(name)
 	if !ok {
@@ -108,6 +118,31 @@ func Check(name string, s Setting) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
+}
+
+// Accept is what a client takes of one setting of an answer. Of a joined list it
+// keeps the entries that are valid alone, without a limit on their number or
+// their length: each scope kept its limits on input. It is false when no entry is
+// left. Every other key is taken unchanged when Check passes.
+func Accept(name string, s Setting) (Setting, bool) {
+	// A key outside the list is not joined, and Check refuses it.
+	if key, _ := Lookup(name); !key.Joined {
+		if Check(name, s) != nil {
+			return Setting{}, false
+		}
+		return s, true
+	}
+	var kept []Entry
+	for _, e := range s.Entries {
+		if checkEntry(name, e) == nil {
+			kept = append(kept, e)
+		}
+	}
+	if len(s.Value) > 0 || len(kept) == 0 {
+		return Setting{}, false
+	}
+	s.Entries = kept
+	return s, true
 }
 
 // CheckText says what is wrong with the text of the field notes or guidance.
@@ -175,7 +210,7 @@ func checkValue(name string, s Setting) error {
 	return nil
 }
 
-// checkEntries checks the setting of a joined list.
+// checkEntries checks the input of one scope for a joined list.
 func checkEntries(name string, s Setting) error {
 	if len(s.Entries) == 0 {
 		return errors.New("a joined list needs entries")
@@ -188,27 +223,80 @@ func checkEntries(name string, s Setting) error {
 			return err
 		}
 	}
-	patterns := name == "redactPatterns"
 	limit := MaxPaths
-	if patterns {
+	if name == "redactPatterns" {
 		limit = MaxPatterns
 	}
 	if len(s.Entries) > limit {
 		return fmt.Errorf("more than %d entries", limit)
 	}
 	for i, e := range s.Entries {
-		if err := checkSource(e.From); err != nil {
-			return fmt.Errorf("entry %d: %w", i+1, err)
-		}
-		if !patterns {
-			continue
-		}
-		if utf8.RuneCountInString(e.Value) > MaxPatternChars {
-			return fmt.Errorf("entry %d: more than %d characters", i+1, MaxPatternChars)
-		}
-		if _, err := regexp.Compile(e.Value); err != nil {
+		if err := checkInput(name, e); err != nil {
 			return fmt.Errorf("entry %d: %w", i+1, err)
 		}
 	}
 	return nil
+}
+
+// checkInput is checkEntry and what only the input of a scope is held to.
+func checkInput(name string, e Entry) error {
+	if utf8.RuneCountInString(e.Value) > MaxPatternChars {
+		return fmt.Errorf("more than %d characters; write a shorter one", MaxPatternChars)
+	}
+	if err := checkEntry(name, e); err != nil {
+		return err
+	}
+	// The matchers of the path lists do not know **. A policy's excludePaths
+	// keep the meaning they had.
+	noStars := name == "codeSyncExclude" || name == "excludePaths" && e.From != FromPolicy
+	if noStars && strings.Contains(e.Value, "**") {
+		return errors.New("** is not understood; write the folder alone, as a match on a folder covers everything below it")
+	}
+	return nil
+}
+
+// checkEntry is what both sides ask of one entry of a joined list: a source, and
+// a text that the reader of the list can use.
+func checkEntry(name string, e Entry) error {
+	if err := checkSource(e.From); err != nil {
+		return err
+	}
+	// The readers of the path lists trim an entry before they use it.
+	trimmed := strings.TrimSpace(e.Value)
+	if trimmed == "" {
+		return errors.New("blank; remove it or write what to match")
+	}
+	var err error
+	switch name {
+	case "redactPatterns":
+		_, err = regexp.Compile(e.Value)
+		return err
+	case "excludePaths":
+		if e.From != FromPolicy && (strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~") || climbs(trimmed)) {
+			return errors.New("write a path below the repository's top folder, without a leading / or ~ and without ..")
+		}
+		err = checkPathGlob(trimmed)
+	case "codeSyncExclude":
+		_, err = path.Match(trimmed, "")
+	}
+	if err != nil {
+		return fmt.Errorf("%w; check its brackets and backslashes", err)
+	}
+	return nil
+}
+
+// checkPathGlob says whether filepath.Match, which reads excludePaths, can use
+// glob. Against an empty name it does not look through a whole pattern: x*[
+// passes it, and then never matches. path.Match looks through all of it.
+func checkPathGlob(glob string) error {
+	if _, err := filepath.Match(glob, ""); err != nil {
+		return err
+	}
+	_, err := path.Match(filepath.ToSlash(glob), "")
+	return err
+}
+
+// climbs reports whether p has a .. element, with either slash between elements.
+func climbs(p string) bool {
+	return slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }

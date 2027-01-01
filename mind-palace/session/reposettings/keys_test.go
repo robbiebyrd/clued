@@ -2,6 +2,7 @@ package reposettings_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -64,13 +65,13 @@ func TestKeysAreTheThirteenOfTheDesign(t *testing.T) {
 }
 
 func TestCheckRefuses(t *testing.T) {
-	withValue := entries("**/secret")
-	withValue.Value = json.RawMessage(`["**/secret"]`)
+	withValue := entries("secret")
+	withValue.Value = json.RawMessage(`["secret"]`)
 	withEntries := value(`true`)
 	withEntries.Entries = entries("x").Entries
-	fromMachine := entries("**/secret")
+	fromMachine := entries("secret")
 	fromMachine.Entries[0].From = "machine"
-	listFromMachine := entries("**/secret")
+	listFromMachine := entries("secret")
 	listFromMachine.From = "machine"
 
 	for _, c := range []struct {
@@ -100,8 +101,24 @@ func TestCheckRefuses(t *testing.T) {
 		{"a pattern that does not compile", "redactPatterns", entries("(")},
 		{"21 patterns", "redactPatterns", entries(slices.Repeat([]string{"a"}, 21)...)},
 		{"a pattern of 201 characters", "redactPatterns", entries(strings.Repeat("a", 201))},
-		{"51 paths", "excludePaths", entries(slices.Repeat([]string{"**/x"}, 51)...)},
-		{"51 globs of code sync", "codeSyncExclude", entries(slices.Repeat([]string{"**/x"}, 51)...)},
+		{"51 paths", "excludePaths", entries(slices.Repeat([]string{"fixtures/x"}, 51)...)},
+		{"51 globs of code sync", "codeSyncExclude", entries(slices.Repeat([]string{"fixtures/x"}, 51)...)},
+		{"a blank pattern", "redactPatterns", entries("  ")},
+		{"a blank path", "excludePaths", entries("")},
+		{"a blank glob of code sync", "codeSyncExclude", entries(" \t")},
+		{"a path of 201 characters", "excludePaths", entries(strings.Repeat("a", 201))},
+		{"a glob of code sync of 201 characters", "codeSyncExclude", entries(strings.Repeat("a", 201))},
+		{"an absolute path of a workspace", "excludePaths", entries("/abs")},
+		{"an absolute path after spaces", "excludePaths", entries("  /abs")},
+		{"a path in the home folder of a workspace", "excludePaths", entries("~/x")},
+		{"a path that climbs", "excludePaths", entries("a/../b")},
+		{"a path that climbs with backslashes", "excludePaths", entries(`a\..\b`)},
+		{"a path that climbs before a space", "excludePaths", entries("a/.. ")},
+		{"two stars in a path of a workspace", "excludePaths", entries("**/x")},
+		{"a path that is no glob", "excludePaths", entries("[")},
+		{"a path that is half a glob", "excludePaths", entries("fixtures/x*[")},
+		{"a glob of code sync that is no glob", "codeSyncExclude", entries("[")},
+		{"two stars in a glob of code sync", "codeSyncExclude", entries("a/**/b")},
 		{"a joined list without entries", "excludePaths", reposettings.Setting{}},
 		{"a joined list with a value", "excludePaths", withValue},
 		{"a switch with entries", "codeSync", withEntries},
@@ -120,18 +137,30 @@ func TestCheckRefuses(t *testing.T) {
 			}
 		})
 	}
+	// What to write instead of ** is not obvious, so the error says it.
+	for _, key := range []string{"excludePaths", "codeSyncExclude"} {
+		err := reposettings.Check(key, entries("a/**"))
+		if err == nil || !strings.Contains(err.Error(), "covers everything below it") {
+			t.Errorf("Check(%q) of a/** = %v", key, err)
+		}
+	}
 }
 
 func TestCheckAccepts(t *testing.T) {
+	// 50 paths: a folder of the repository from the project and, last, an
+	// absolute path of a policy.
+	excluded := entries(slices.Repeat([]string{"fixtures/customers"}, 50)...)
+	excluded.Entries[0].From = reposettings.FromProject
+	excluded.Entries[49] = reposettings.Entry{Value: "/home/u/secret", From: reposettings.FromPolicy}
 	good := map[string]reposettings.Setting{
 		"redactAtCapture":      value(`false`),
 		"redactPatterns":       entries(slices.Repeat([]string{strings.Repeat("é", 200)}, 20)...),
-		"excludePaths":         entries(slices.Repeat([]string{"**/fixtures/customers/**"}, 50)...),
+		"excludePaths":         excluded,
 		"captureContent":       value(`true`),
 		"captureLinks":         value(`false`),
 		"codeSync":             value(`true`),
 		"codeSyncMaxFileBytes": value(`2048`),
-		"codeSyncExclude":      entries("**/*.pem"),
+		"codeSyncExclude":      entries("*.gen.go", "web/dist", strings.Repeat("é", 200)),
 		"ticketProjects":       value(quoted(t, slices.Repeat([]string{"ACME"}, 50))),
 		"primeOnStart":         value(`false`),
 		"primeTemplate":        value(quoted(t, strings.Repeat("é", 64))),
@@ -159,6 +188,63 @@ func TestCheckAccepts(t *testing.T) {
 	}
 }
 
+func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
+	// listed is a joined list of entries, each "source value".
+	listed := func(entriesOf ...string) reposettings.Setting {
+		var s reposettings.Setting
+		for _, e := range entriesOf {
+			from, v, _ := strings.Cut(e, " ")
+			s.Entries = append(s.Entries, reposettings.Entry{Value: v, From: from})
+		}
+		return s
+	}
+	// An answer joins the scopes, so there is no limit on the number or the length.
+	var joined []string
+	for i := range 25 {
+		from := []string{reposettings.FromProject, reposettings.FromWorkspace, reposettings.FromPolicy}[i%3]
+		joined = append(joined, fmt.Sprintf("%s token-%d", from, i))
+	}
+	joined = append(joined, "policy "+strings.Repeat("a", 201))
+
+	withValue := listed("project docs")
+	withValue.Value = json.RawMessage(`["docs"]`)
+
+	for _, c := range []struct {
+		name, key string
+		setting   reposettings.Setting
+		want      reposettings.Setting
+		ok        bool
+	}{
+		{"26 patterns of three sources", "redactPatterns", listed(joined...), listed(joined...), true},
+		{"bad and blank patterns", "redactPatterns", listed("project a+", "project (", "workspace   "), listed("project a+"), true},
+		{"nothing valid", "redactPatterns", listed("project (", "workspace ", "machine a+"), reposettings.Setting{}, false},
+		{"no entries", "excludePaths", reposettings.Setting{}, reposettings.Setting{}, false},
+		{"a joined list with a value", "excludePaths", withValue, reposettings.Setting{}, false},
+		{
+			"paths outside the repository", "excludePaths",
+			listed("workspace a/../b", "workspace /abs", "project ~/x", "workspace   /abs", "project a/.. ", `workspace a\..\b`,
+				"project [", "workspace x*[", "policy /home/u/secret", "project fixtures/customers"),
+			listed("policy /home/u/secret", "project fixtures/customers"), true,
+		},
+		{"bad globs of code sync", "codeSyncExclude", listed("workspace [", "project *.gen.go", "project x*["), listed("project *.gen.go"), true},
+		{"a switch with a text", "codeSync", value(`"yes"`), reposettings.Setting{}, false},
+		{"a switch", "peerGuard", value(`true`), value(`true`), true},
+		{"a key outside the list", "serverUrl", value(`"https://clued.example"`), reposettings.Setting{}, false},
+		{"a list under a key outside the list", "serverUrls", listed("project a"), reposettings.Setting{}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			before := slices.Clone(c.setting.Entries)
+			got, ok := reposettings.Accept(c.key, c.setting)
+			if ok != c.ok || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("Accept(%q) = %+v, %v; want %+v, %v", c.key, got, ok, c.want, c.ok)
+			}
+			if !slices.Equal(c.setting.Entries, before) {
+				t.Errorf("Accept changed the setting it was given: %+v", c.setting.Entries)
+			}
+		})
+	}
+}
+
 func TestPlain(t *testing.T) {
 	for _, c := range []struct {
 		key  string
@@ -170,9 +256,9 @@ func TestPlain(t *testing.T) {
 		{"codeSyncMaxFileBytes", int64(2048), value(`2048`)},
 		{"primeTemplate", "work", value(`"work"`)},
 		{"ticketProjects", []string{"ACME", "OPS"}, value(`["ACME","OPS"]`)},
-		{"excludePaths", []string{"**/a", "**/b"}, reposettings.Setting{Entries: []reposettings.Entry{
-			{Value: "**/a", From: reposettings.FromProject},
-			{Value: "**/b", From: reposettings.FromProject},
+		{"excludePaths", []string{"docs/a", "docs/b"}, reposettings.Setting{Entries: []reposettings.Entry{
+			{Value: "docs/a", From: reposettings.FromProject},
+			{Value: "docs/b", From: reposettings.FromProject},
 		}}},
 	} {
 		got, err := reposettings.Plain(c.key, reposettings.FromProject, c.v)
@@ -189,7 +275,7 @@ func TestPlain(t *testing.T) {
 		v   any
 	}{
 		{"serverUrl", "https://clued.example"},
-		{"excludePaths", "**/a"},
+		{"excludePaths", "docs/a"},
 		{"peerGuard", make(chan int)},
 	} {
 		if got, err := reposettings.Plain(c.key, reposettings.FromProject, c.v); err == nil || !strings.Contains(err.Error(), c.key) {
