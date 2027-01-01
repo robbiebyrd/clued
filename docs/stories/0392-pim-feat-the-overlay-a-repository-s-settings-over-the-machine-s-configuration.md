@@ -3,11 +3,13 @@ id: 0392-pim
 title: 'The overlay: a repository''s settings over the machine''s configuration'
 purpose: The cloud's values apply in the design's order, and one that loosens only after this machine announced it.
 type: feat
-status: pending
+status: complete
 priority: "3"
 effort: M
 created: "2027-01-01T04:50:46.841Z"
-updated: "2027-01-01T04:50:46.841Z"
+updated: "2027-01-01T19:28:53.663Z"
+started: "2027-01-01T19:18:04.016Z"
+completed: "2027-01-01T19:28:53.663Z"
 tags:
   - config
   - cloud
@@ -30,9 +32,9 @@ links:
     - ["0072-bp4", "included", ["3.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 ---
 
 # The overlay: a repository's settings over the machine's configuration
@@ -55,12 +57,12 @@ The tests of plan 0072-bp4, section 3.1, Step 1.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/reposettings/`
-- [ ] A loosening value of each of the five keys with a direction keeps the machine's value until a mark names its key, value and source
-- [ ] A value announced in a session start applies from that session's next call
-- [ ] After 24 hours, and with a clock set back, only tightening values and the entries of the joined lists apply
-- [ ] A key that an environment variable sets is no change
-- [ ] A copy of another identity and a checkout without a yes apply nothing
+- [x] VERIFY: `cd mind-palace && go test -race ./session/reposettings/`
+- [x] A loosening value of each of the five keys with a direction keeps the machine's value until a mark names its key, value and source
+- [x] A value announced in a session start applies from that session's next call
+- [x] After 24 hours, and with a clock set back, only tightening values and the entries of the joined lists apply
+- [x] A key that an environment variable sets is no change
+- [x] A copy of another identity and a checkout without a yes apply nothing
 
 ## Files
 
@@ -68,3 +70,5 @@ The tests of plan 0072-bp4, section 3.1, Step 1.
 - `mind-palace/session/reposettings/apply_test.go`
 
 ## Work Log
+
+### 2027-01-01T19:28:45.468Z - Built in the worktree on branch feat/0072-phase-3 (commit 61b7a071 after the rebase onto main): session/reposettings/apply.go with Effective, Use, Change, Applied, Loosening and Unannounced. A copy's settings are laid over the machine's own configuration; a value that loosens waits for its mark, a loosening value of the policy is dropped, after 24 hours only tightening values and the lists stay, and another account's copy or a checkout without a yes applies nothing. An excludePaths entry of a workspace or a project is resolved against the repository's top folder, and what the matcher drops is reported in Change.Skipped. Task review (opus): spec compliant, approved, no Critical or Important finding; five minor points are decided and go to the phase's fix wave (what an announced captureContent brings with it, an entry that can never match, an entry the machine already has, a test over all keys, a loader warning printed three times).

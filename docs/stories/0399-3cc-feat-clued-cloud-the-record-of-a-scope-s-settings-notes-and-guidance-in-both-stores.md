@@ -3,11 +3,12 @@ id: 0399-3cc
 title: 'Clued Cloud: the record of a scope''s settings, notes and guidance in both stores'
 purpose: A workspace, a workspace's project and a personal project each keep their settings, notes and guidance.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 effort: M
 created: "2027-01-01T04:51:00.870Z"
-updated: "2027-01-01T04:51:00.870Z"
+updated: "2027-01-01T19:29:51.810Z"
+started: "2027-01-01T19:29:50.528Z"
 tags:
   - config
   - cloud
@@ -36,7 +37,7 @@ links:
     - ["0072-bp4", "included", ["5.1"]]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
