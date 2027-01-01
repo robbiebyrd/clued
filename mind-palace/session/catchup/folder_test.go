@@ -70,7 +70,7 @@ func TestEachLineGoesThroughTheStoreOfItsFolder(t *testing.T) {
 	sub := filepath.Join(f.sessionDir, "subagents", "agent-a1.jsonl")
 	write(t, f.transcript, in("", "first", 1)+in("/a", "a", 2)+in("", "none", 1)+in("/b", "b", 1)+in("", "after", 1)+in("/a", "c", 1))
 	run()
-	check("a transcript", "own lines", "/a lines", "/b lines", "/a lines")
+	check("a transcript", "/a lines", "/b lines", "/a lines")
 	if got := uuids(storedLines(t, st, f.sid)); got != "first0 a0 a1 none0 b0 after0 c0" {
 		t.Errorf("stored = %q", got)
 	}
@@ -85,10 +85,19 @@ func TestEachLineGoesThroughTheStoreOfItsFolder(t *testing.T) {
 
 	write(t, sub, in("", "s", 1)+in("/b", "t", 1))
 	run()
-	check("a subagent", "own lines", "/b lines")
+	check("a subagent", "/b lines")
 	appendTo(t, sub, in("", "u", 1)+in("/a", "v", 1))
 	run()
 	check("a subagent that goes on", "/b lines", "/a lines")
+
+	// No line names a folder yet, and then one does.
+	f.transcript, f.sessionDir, f.sid = strings.Replace(f.transcript, f.sid, "other", 1), strings.Replace(f.sessionDir, f.sid, "other", 1), "other"
+	write(t, f.transcript, in("", "x", 2))
+	run()
+	check("no folder in the file", "own lines")
+	appendTo(t, f.transcript, in("", "y", 600)+in("/a", "z", 1))
+	run()
+	check("the folder is far below", "/a lines", "/a lines")
 }
 
 func TestALineWhoseStoreIsNotToldWaitsWithWhatIsAfterIt(t *testing.T) {

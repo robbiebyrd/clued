@@ -40,8 +40,7 @@ type Paths struct {
 	Host           *session.HostInfo
 	// StoreFor, when set, gives the store for the lines that were written in the folder
 	// cwd, which each line of a transcript names, by the rules of tail.Router. All else
-	// of the session, and the lines before the first that names a folder, go to the store
-	// of Run.
+	// of the session goes to the store of Run.
 	StoreFor tail.StoreFor
 	// Exclusion, when set, is asked before anything is sent.
 	Exclusion *Exclusion

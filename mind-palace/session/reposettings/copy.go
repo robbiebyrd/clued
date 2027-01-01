@@ -39,6 +39,11 @@ const (
 )
 
 var (
+	// ErrNotAsked is Renew without a request.
+	ErrNotAsked = errors.New("the server was not asked")
+	// ErrNotKept is Renew with the server's own word on the settings, which could not be
+	// written. They are not on this machine.
+	ErrNotKept = errors.New("the server's answer could not be kept")
 	// ErrLocked is a lock that was not taken in time.
 	ErrLocked = errors.New("another process is writing the repository settings")
 	// ErrNotLinked is a decision for a server or an account that the machine is not

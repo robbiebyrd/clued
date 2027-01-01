@@ -22,13 +22,14 @@ func TestWaiting(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		path:              `{"session_id":"a","cwd":"/x"}` + "\n#\"session_id\":\"done\"}\nno event\n\n" + `{"session_id":"b"}`,
-		path + ".1.event": `{"session_id":"c","cwd":"/y"}`,
+		path + ".1.event": `{"session_id":"c","cwd":"/y","clued_folder":"/no"}`,
+		path + ".2.event": `{"session_id":"d","clued_folder":"/z"}`,
 	} {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := list(); !slices.Equal(got, []string{"a /x", "b ", "c /y"}) {
+	if got := list(); !slices.Equal(got, []string{"a /x", "b ", "c /y", "d /z"}) {
 		t.Errorf("waiting = %q", got)
 	}
 }

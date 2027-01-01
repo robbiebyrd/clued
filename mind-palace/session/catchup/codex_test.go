@@ -2492,6 +2492,7 @@ func TestCodexTheWaitingEvents(t *testing.T) {
 	}{
 		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/secret"}`, "codex", codex.ErrExcluded},
 		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/secret"}`, "", codex.ErrExcluded},
+		{`{"session_id":"` + codexThread + `","clued_agent":"codex","clued_folder":"/secret"}`, "codex", codex.ErrExcluded},
 		{`{"session_id":"` + codexThread + `","clued_agent":"codex","cwd":"/w"}`, "codex", nil},
 		{`{"session_id":"` + codexOther + `","clued_agent":"codex","cwd":"/secret"}`, "codex", nil},
 		{`{"session_id":"` + codexThread + `","clued_agent":"claude-code","cwd":"/secret"}`, "codex", nil},

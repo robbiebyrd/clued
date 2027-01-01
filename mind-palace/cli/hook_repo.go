@@ -59,8 +59,11 @@ type repoPlace struct {
 // repoOutcome is what the step before the listeners found: no state when the machine's
 // configuration stays, and the problems for hook.log.
 type repoOutcome struct {
-	state    *repoState
-	asked    string // the slug for which the server was asked
+	state *repoState
+	// asked is the slug for which the server was asked, "" for none, and askedErr what is
+	// remembered of it (repoStores.asked).
+	asked    string
+	askedErr error
 	problems []error
 }
 
@@ -111,7 +114,7 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 		a.repoProblem(problem)
 	}
 	if o.asked != "" {
-		a.sess.repos.asked = map[string]error{o.asked: nil}
+		a.sess.repos.asked = map[string]error{o.asked: o.askedErr}
 	}
 	if o.state != nil {
 		a.sess.repo, a.sess.cfg, a.sess.foldersErr = o.state, &o.state.applied.Config, o.state.foldersErr
@@ -164,9 +167,19 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		renew = !has || c.Stale(time.Now(), id)
 	}
 	if renew && !session.NoCapture() {
-		o.asked = place.project.Slug
-		if _, err := a.renewPlace(ctx, place); err != nil {
+		sent, _, err := a.renewPlace(ctx, place)
+		if err != nil {
 			o.problems = append(o.problems, err)
+		}
+		if errors.Is(err, reposettings.ErrNotKept) {
+			// What is set there is not on this machine, unless an older answer is.
+			if c, has := a.repoStore().Read(place.project.Slug); c.Unanswered(has, time.Now(), id) {
+				return o
+			}
+			o.askedErr = err
+		}
+		if sent {
+			o.asked = place.project.Slug
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
@@ -265,7 +278,7 @@ func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) boo
 	place, err := a.repoPlace(ctx, dir)
 	written := false
 	if err == nil {
-		written, err = a.renewPlace(ctx, place)
+		_, written, err = a.renewPlace(ctx, place)
 	}
 	if err != nil {
 		a.repoProblem(err)
@@ -274,20 +287,20 @@ func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) boo
 }
 
 // renewPlace asks the server for the settings of the repository at place, and reports
-// whether the outcome is in the copy. It asks nothing when the machine is not linked to
+// whether it sent the request and whether the outcome is in the copy. It asks nothing when the machine is not linked to
 // a server, and nothing for a folder that the machine's own excludePaths cover: not
 // even the name of such a repository leaves the machine. A server that gave no answer
 // is no error; the copy has the time.
-func (a *App) renewPlace(ctx context.Context, place repoPlace) (written bool, err error) {
+func (a *App) renewPlace(ctx context.Context, place repoPlace) (sent, written bool, err error) {
 	own := a.ownSessionConfig()
 	id, linked := reposettings.IdentityOf(own)
 	if !linked || ownExcludes(ctx, own, place.dir, place.root) {
-		return false, nil
+		return false, false, nil
 	}
 	client, ok := remote.FromConfig(own)
 	if !ok {
 		// The client's error can hold the address, and a login in it.
-		return false, errors.New("no requests can be sent with the configured server")
+		return false, false, errors.New("no requests can be sent with the configured server")
 	}
 	// The listeners' requests have shorter deadlines than an exchange may take, and
 	// share its token. When it fails, Renew finds out why and keeps or clears the copy.
@@ -295,7 +308,7 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace) (written bool, er
 	_, written, err = a.repoStore().Renew(ctx, client, place.project.Slug, id, func() (reposettings.Identity, bool) {
 		return reposettings.IdentityOf(a.ownSessionConfig())
 	})
-	return written, err
+	return !errors.Is(err, reposettings.ErrNotAsked), written, err
 }
 
 var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
@@ -356,7 +369,7 @@ type repoStores struct {
 	folders map[string]repoAnswered
 	repos   []*repoStored    // those that were found, the event's own first
 	took    time.Duration    // for the looks, of repoFoldersTimeout
-	asked   map[string]error // by the slugs that this process has asked the server for, what askForRepo gave
+	asked   map[string]error // why data waits, or nil, by the slugs that a request was sent for (askForRepo)
 	moved   bool             // the list of the excluded folders is another one than this process has
 }
 
@@ -547,8 +560,10 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 // limit, by which lookUpRepo asks for the event's own. That the server gives no answer is
 // no error, and the machine's own configuration applies. A copy that cannot be read is
 // left to unread: a request that fails would put one without settings in its place. The
-// error is for a request that could not be sent or its outcome not kept, and for a
-// capture whose time is over.
+// error is for a request that could not be sent, for an answer that could not be kept, and
+// for a capture whose time is over: the data waits. Only what came of a request that was
+// sent, or may have been, is remembered. A checkout that the machine's own excludePaths
+// cover sends none, and another one of the project still does.
 func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.Identity) error {
 	known, slug := &a.sess.repos, place.project.Slug
 	c, has := a.repoStore().Read(slug)
@@ -558,13 +573,29 @@ func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.I
 	if err, done := known.asked[slug]; done {
 		return err
 	}
-	_, err := within(ctx, repoRenewTimeout, func(ctx context.Context) (bool, error) {
+	type outcome struct {
+		sent    bool
+		problem error
+	}
+	o, err := within(ctx, repoRenewTimeout, func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout-repoApplyReserve)
 		defer cancel()
-		return a.renewPlace(ctx, place)
+		sent, _, err := a.renewPlace(ctx, place)
+		return outcome{sent, err}, nil
 	})
-	if err == nil && ctx.Err() != nil {
+	if now, _ := reposettings.IdentityOf(a.ownSessionConfig()); err == nil && now != id {
+		err = errors.New("the login changed during the call")
+	}
+	switch {
+	case err != nil: // also of a request that is on its way
+	case !o.sent:
+		return o.problem
+	case errors.Is(o.problem, reposettings.ErrNotKept):
+		err = o.problem
+	case ctx.Err() != nil:
 		err = errors.New("the time of the capture is over")
+	case o.problem != nil: // the server gave no answer, and the time of that is not kept
+		a.repoProblem(o.problem)
 	}
 	if known.asked == nil {
 		known.asked = map[string]error{}

@@ -1,7 +1,6 @@
 package ingest
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,10 +105,11 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 		return err // no insert begins any more
 	}
 	s := r.s
-	folder, _ := ev.String(FolderField)
-	delete(ev, FolderField)
+	called := wal.AsCalled(ev)
+	folder, _ := called.String("cwd")
+	delete(ev, wal.FolderField)
 	if s.MayStore != nil {
-		if err := s.MayStore(ctx, ev); errors.Is(err, codex.ErrExcluded) {
+		if err := s.MayStore(ctx, called); errors.Is(err, codex.ErrExcluded) {
 			return nil
 		} else if err != nil {
 			return err
@@ -199,7 +199,7 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 }
 
 // storeOf is the store and the scanner for what goes out of an event of the session,
-// which has folder in its FolderField.
+// whose call was in folder.
 // A folder that is only in the session's record is read by Store: any of the stores
 // has the same records. After an error the event waits, and the first one that has no
 // store in this replay is a line in the log.
@@ -208,7 +208,7 @@ func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen, 
 	if s.StoreFor == nil {
 		return s.Store, s.Links, nil
 	}
-	cwd := cmp.Or(seen.cwd, folder)
+	cwd := folder
 	if cwd == "" && seen.id != "" && seen.id == s.Session {
 		return s.Store, s.Links, nil
 	}

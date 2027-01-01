@@ -480,8 +480,9 @@ panic there is logged without its value, and the listeners run.
 **A call that cannot tell its repository** is one in which these steps ended without the
 repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
-event names no folder and there is no working directory, or its folder is gone and the
-strictest settings cannot be told. A folder in no repository, a repository without a copy or without the yes it needs, and a server that
+event names no folder and there is no working directory, its folder is gone and the
+strictest settings cannot be told, or the server answered about a repository that had no
+answer here and the answer could not be written. A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
 `repositories-folders.json` cannot be read (section 8, "Excluded folders"):
 
@@ -1451,8 +1452,10 @@ append is an error and a replay does nothing.
   all that was not stored by then waits for the next call. This is one error line for each
   replay, without the folder.
 - **`clued_folder`**: a hook that puts the event of its call into the log adds this field when the
-  event names no `cwd`: the folder in which the agent ran the hook. The replay takes it off before
-  anything else looks at the event, so it is never stored, and the event is as it came. The line
+  event names no `cwd`: the folder in which the agent ran the hook. What judges the event, whose
+  settings it gets and whether its session was in an excluded folder (below), takes it as the event's `cwd`, and so
+  does whatever asks for the folders of the waiting events. An event that is not put into the log is
+  judged by that folder too. The field is never stored, and neither is a `cwd` from it: the event is as it came. The line
   in the log stays as it is. An event without the field, as an older version or `hooks/event-relay` writes it,
   is replayed by the rules above. A version from before the field stores it with the event.
 - **Excluded folders**: with `excludePaths`, a waiting event is stored only once it is
@@ -1954,7 +1957,8 @@ nothing of their content: `catch-up: 1 line too large to store, skipped`, or
 **Whose settings.** Each line of a transcript, a subagent's too, goes by the repository of the
 folder that it names itself (`cwd`), as a waiting event goes by that of its own (section 4.2.1,
 "Whose settings a replayed event gets"). A line that names none is of the folder of the line
-before it, and of the hook's repository when no line before it has one. The model, the title and the other fields
+before it. The lines before the first that names one are of the folder of that one, in which the
+session began; while no line of the file names any, they go by the hook's repository. The model, the title and the other fields
 that lines give the session go the same way. Lines that follow each other and go by the same
 repository are in the same batches, so a session that stays in one has the requests that it had
 without this rule. When it cannot be told for a folder, what is before the
@@ -5234,9 +5238,10 @@ The background run also asks for another repository before it sends something of
 event, a line of a transcript or of a rollout file), when the server has given this login no
 answer about that repository: there is no copy, or one of another server or login, or one
 without an answer. After a 401 or 403 it asks again after 10 minutes, and after a 404 after an hour. It asks
-once for a repository in one process, and a request has the same 1.8 seconds. Without an answer
+once for a project in one process, and a request has the same 1.8 seconds. A checkout for which nothing
+is asked (below) does not count: another one of the project still asks. Without an answer
 the machine's own configuration applies, as in a hook of that repository. When the request cannot be
-sent or its outcome cannot be kept, or the time of the capture is over, the data waits. A copy that
+sent, when the server answered and that could not be written, or when the time of the capture is over, the data waits. A copy that
 cannot be read is not asked for again here, and what goes by it waits until a hook in that
 repository has renewed it. One with an answer, however old, is used as it is.
 

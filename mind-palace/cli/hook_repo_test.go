@@ -29,7 +29,6 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
-	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
@@ -2178,6 +2177,104 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 			t.Errorf("%d requests, want none", n)
 		}
 	})
+	// holding has the lock of the copies taken from the moment of the request on.
+	holding := func(t *testing.T, r *claudeRelay) (release func()) {
+		t.Helper()
+		release = func() {}
+		answer := r.srv.answer
+		r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+			if req.URL.Path == reposettings.Path(blogSlug) {
+				free, held, err := statefile.TryLock(filepath.Join(r.configDir, "repositories.lock"))
+				if held || err != nil {
+					t.Error(held, err)
+				} else {
+					release = free
+				}
+			}
+			return answer(w, req)
+		}
+		return func() { release(); r.srv.answer = answer }
+	}
+	t.Run("an answer that cannot be kept", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		asked := r.answers(blogSlug, strict, 0)
+		release := holding(t, r)
+		waits(r)
+		r.event("PostToolUse", shop, "ls")
+		release()
+		r.waiting(3)
+		if got, n := sent(r), asked(); len(got) != 0 || n != 1 {
+			t.Errorf("sent = %s after %d requests, want nothing after one", got, n)
+		}
+		r.event("PostToolUse", shop, "ls")
+		strictly(t, r)
+	})
+	t.Run("no answer, and that cannot be kept", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		asked := r.answers(blogSlug, strict, http.StatusServiceUnavailable)
+		release := holding(t, r)
+		waits(r)
+		r.event("PostToolUse", shop, "ls")
+		release()
+		freely(t, r)
+		if n := asked(); n != 1 {
+			t.Errorf("%d requests, want one", n)
+		}
+	})
+	t.Run("the answer for the hook's own repository cannot be kept", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		r.answers(blogSlug, strict, 0)
+		release := holding(t, r)
+		r.step(blog, customer)
+		release()
+		r.waiting(1)
+		if lines := r.log(); r.lines() != "" || len(lines) != 1 || !strings.Contains(lines[0], "the capture waits") {
+			t.Errorf("sent = %q, hook.log = %q; want nothing and one line", r.lines(), lines)
+		}
+		r.event("PostToolUse", blog, "ls")
+		r.waiting(0)
+		if events, _ := r.eventsOf(claudeSession); events == "" || strings.Contains(events, customer) {
+			t.Errorf("sent = %s, want it masked", events)
+		}
+	})
+	t.Run("a checkout that the machine excludes, and one that it does not", func(t *testing.T) {
+		r := newClaudeRelay(t, map[string]any{"excludePaths": []string{blog}})
+		asked := r.answers(blogSlug, strict, 0)
+		app := hookIn(t, r.configPath, shop)
+		for _, dir := range []string{blog, clone} {
+			if _, err := app.storeFor(t.Context(), dir); err != nil {
+				t.Error(err)
+			}
+			if n, want := asked(), map[string]int{blog: 0, clone: 1}[dir]; n != want {
+				t.Errorf("%d requests, want %d", n, want)
+			}
+		}
+		if got := app.sess.repos.folders[clone].repo.cfg; got.CapturesContent() {
+			t.Error("the settings that the server gave do not apply in the second checkout")
+		}
+	})
+	t.Run("another login during the request", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		r.answers(blogSlug, strict, 0)
+		answer := r.srv.answer
+		r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+			if req.URL.Path == reposettings.Path(blogSlug) {
+				raw, err := os.ReadFile(r.configPath)
+				if err == nil {
+					err = os.WriteFile(r.configPath, bytes.Replace(raw, []byte(relayToken), []byte("another"), 1), 0o600)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			return answer(w, req)
+		}
+		if _, err := hookIn(t, r.configPath, shop).storeFor(t.Context(), blog); !errors.Is(err, errRepoUntold) {
+			t.Errorf("err = %v, want the data to wait", err)
+		}
+	})
 	t.Run("the copies cannot be written", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
@@ -2218,7 +2315,86 @@ func TestAHeldEventKeepsTheFolderOfItsCall(t *testing.T) {
 	r.event("PostToolUse", shop, "ls")
 	r.waiting(0)
 	events, record := r.eventsOf("sid-b")
-	if !strings.Contains(events, "the words of [REDACTED") || strings.Contains(events+record, ingest.FolderField) || strings.Contains(events, blog) {
+	if !strings.Contains(events, "the words of [REDACTED") || strings.Contains(events+record, wal.FolderField) || strings.Contains(events, blog) {
 		t.Errorf("sent = %s, %s; want it by the settings of its folder, and as it came", events, record)
+	}
+}
+
+// The folder of the call says whether its session was in an excluded one, as the folder
+// that an event names itself does.
+func TestAnEventWithoutAFolderFromAnExcludedFolderIsNotSent(t *testing.T) {
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	secrets := filepath.Join(blog, "secrets")
+	if err := os.MkdirAll(secrets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, cloud := range map[string]bool{"the machine's own": false, "one of Clued Cloud": true} {
+		t.Run(name, func(t *testing.T) {
+			var own map[string]any
+			if !cloud {
+				own = map[string]any{"excludePaths": []string{secrets}}
+			}
+			r := newClaudeRelay(t, own)
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			if cloud {
+				keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
+				hookIn(t, r.configPath, blog)
+			}
+			call := func(id, cwd string) {
+				raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": id, "prompt": "words"})
+				if cwd != "" {
+					raw, _ = json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": id, "prompt": "words", "cwd": cwd})
+				}
+				runRelay(t, r.configPath, string(raw))
+			}
+			check := func(id string) {
+				t.Helper()
+				if events, record := r.eventsOf(id); events != "" || record != "" {
+					t.Errorf("sent = %s, %s; want nothing of the session", events, record)
+				}
+				marker := func(id string) string {
+					raw, _ := os.ReadFile(filepath.Join(r.configDir, catchupDirName, id+"-excluded.json"))
+					return string(raw)
+				}
+				if got, want := marker(id), marker("sid-named"); got == "" || got != want {
+					t.Errorf("the marker = %q, want that of an event that names the folder, %q", got, want)
+				}
+			}
+			t.Chdir(secrets)
+			back := gitThat(t, gitHangs)
+			call("sid-held", "")
+			call("sid-named", secrets)
+			back()
+			r.waiting(2)
+			t.Chdir(shop)
+			r.event("PostToolUse", shop, "ls")
+			r.waiting(0)
+			check("sid-held")
+			// Later events of it can name another folder.
+			call("sid-held", shop)
+			check("sid-held")
+
+			t.Chdir(secrets)
+			call("sid-present", "")
+			check("sid-present")
+			r.waiting(0)
+		})
+	}
+}
+
+// What a transcript begins with was written where the session began.
+func TestTheFirstLinesOfATranscriptGoByTheFirstFolder(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	r := newClaudeRelay(t, nil)
+	keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+	keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+	appendLine(t, r.transcript, `{"type":"queue-operation","text":"a-`+customer+`"}`)
+	appendLine(t, r.transcript, `{"type":"last-prompt","text":"b-`+customer+`"}`)
+	r.line(blog, "c")
+	r.line(shop, "d-"+customer)
+	r.event("PostToolUse", shop, "ls")
+	if parts := strings.Fields(r.lines()); len(parts) != 4 || !strings.HasPrefix(parts[0], "0:a-[REDACTED") || !strings.HasPrefix(parts[1], "1:b-[REDACTED") || parts[3] != "3:d-"+customer {
+		t.Errorf("lines = %q, want the first ones masked", parts)
 	}
 }

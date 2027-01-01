@@ -118,7 +118,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		if svc.MayStore == nil {
 			return false
 		}
-		if errors.Is(svc.MayStore(ctx, event), codex.ErrExcluded) || excluded.Excluded(sid) {
+		if errors.Is(svc.MayStore(ctx, wal.From(event, callFolder(ev))), codex.ErrExcluded) || excluded.Excluded(sid) {
 			return true
 		}
 		// An event that names the folder itself waits when that cannot be kept, and

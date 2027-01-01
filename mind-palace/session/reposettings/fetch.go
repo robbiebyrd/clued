@@ -108,14 +108,16 @@ func sendable(revision string) bool {
 // Commit. It gives the copy it wrote, which is always one of started. It gives false
 // without an error when there was nothing to write: a fetch with a higher number wrote
 // first, or the machine is no longer linked as started. A slug that is no safe file
-// name, a lock not taken in time (ErrLocked) and a failed write are errors.
+// name, a lock not taken in time (ErrLocked) and a failed write are errors: ErrNotAsked
+// before the request, and ErrNotKept after the server's own word. Any other says that
+// it gave none, and that this could not be written.
 func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identity, current func() (Identity, bool)) (Copy, bool, error) {
 	if !session.SafeID(slug) {
-		return Copy{}, false, fmt.Errorf("the project slug %q is no safe file name", slug)
+		return Copy{}, false, fmt.Errorf("%w: the project slug %q is no safe file name", ErrNotAsked, slug)
 	}
 	n, err := s.Begin(ctx)
 	if err != nil {
-		return Copy{}, false, err
+		return Copy{}, false, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
 	// A 304 to the revision of another identity's copy would renew nothing, and this
 	// identity would never get its answer. Another version of the client may have left
@@ -125,7 +127,11 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 		revision = stored.Answer.Revision
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
-	renewed, written, err := s.Commit(ctx, slug, n, started, current, Fetch(ctx, c, slug, revision))
+	outcome := Fetch(ctx, c, slug, revision)
+	renewed, written, err := s.Commit(ctx, slug, n, started, current, outcome)
+	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
+		err = fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
 	if err != nil || !written {
 		return Copy{}, false, err
 	}

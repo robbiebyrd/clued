@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
 // relayed leaves an event as hooks/event-relay does: as it came, in a file
@@ -953,26 +955,34 @@ func TestAWaitingEventWithoutAFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines, _ := f.waiting(t)
-	if len(lines) != 4 || strings.Contains(lines[3], FolderField) || !strings.Contains(lines[0], `"`+FolderField+`":"/call"`) || !strings.Contains(lines[1], FolderField) || strings.Contains(lines[2], FolderField) {
+	if len(lines) != 4 || strings.Contains(lines[3], wal.FolderField) || !strings.Contains(lines[0], `"`+wal.FolderField+`":"/call"`) || !strings.Contains(lines[1], wal.FolderField) || strings.Contains(lines[2], wal.FolderField) {
 		t.Fatalf("waiting = %q, want the folder with those of the call's session that name none", lines)
 	}
 	f.wait(t, event("present"), time.Now().Add(-time.Minute)) // as an older version wrote it
 	s.written = map[string][]string{}
 	f.svc.Session = "present"
+	judged := map[any]any{}
 	f.svc.MayStore = func(_ context.Context, ev session.Doc) error {
-		if _, has := ev[FolderField]; has {
+		if _, has := ev[wal.FolderField]; has {
 			t.Errorf("the field of the log is taken for one of the event: %v", ev)
 		}
+		judged[ev["session_id"]] = ev["cwd"]
 		return nil
 	}
 	f.flush(t)
+	if want := (map[any]any{"held": "/call", "buffered": "/call", "named": "/a", "another": nil, "present": nil}); !maps.Equal(judged, want) {
+		t.Errorf("judged by %v, want %v", judged, want)
+	}
+	if _, err := f.svc.Handle(context.Background(), event("present")); err != nil || judged["present"] != "/call" {
+		t.Errorf("the event of the call is judged by %v, %v; want its folder", judged["present"], err)
+	}
 	for id, want := range map[string]string{"held": "[/call] event", "buffered": "[/call] event", "named": "[/a] event", "present": "own event", "another": "[] event"} {
 		if !slices.Contains(s.written[id], want) {
 			t.Errorf("%s: written = %q, want %q", id, s.written[id], want)
 		}
 	}
 	for _, ev := range hookEvents(t, f.store) {
-		if _, has := ev[FolderField]; has || ev["cwd"] != nil && ev["cwd"] != "/a" {
+		if _, has := ev[wal.FolderField]; has || ev["cwd"] != nil && ev["cwd"] != "/a" {
 			t.Errorf("stored = %v, want the event as it came", ev)
 		}
 	}

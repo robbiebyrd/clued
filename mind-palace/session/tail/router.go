@@ -3,7 +3,10 @@ package tail
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -15,7 +18,8 @@ type StoreFor func(ctx context.Context, cwd string) (session.Store, error)
 
 // Router tells through which store each line of one transcript of Claude Code goes: that
 // of the folder that the line names (its cwd). A line that names none is of the folder of
-// the line before it, and of the session's own store when there is none.
+// the line before it. Before the first that names one it is of the folder of that one, in
+// which the session began. All go to the session's own store while none names any.
 type Router struct {
 	own    session.Store
 	stores StoreFor
@@ -59,7 +63,10 @@ func (r *Router) of(ctx context.Context, line any) (cwd string, to session.Store
 	if cwd = folderOf(line); cwd == "" {
 		cwd = r.cwd
 		if !r.begun {
-			if cwd, err = folderBefore(r.path, r.offset); err != nil {
+			if cwd, err = folderBefore(r.path, r.offset); err == nil && cwd == "" {
+				cwd, err = folderAfter(r.path, r.offset)
+			}
+			if err != nil {
 				return "", nil, err
 			}
 		}
@@ -88,6 +95,31 @@ func folderOf(line any) string {
 	fields, _ := line.(map[string]any)
 	cwd, _ := fields["cwd"].(string)
 	return cwd
+}
+
+// folderAfter is the folder of the first line from offset on that names one, "" without one.
+func folderAfter(path string, offset int64) (cwd string, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return "", err
+	}
+	errFound := errors.New("found")
+	_, err = EachLine(f, offset, func(l Line) error {
+		if strings.Contains(l.Text, "cwd") {
+			if cwd = folderOf(DecodeLine(l.Text)); cwd != "" {
+				return errFound
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errFound) {
+		err = nil
+	}
+	return cwd, err
 }
 
 // folderTail is how much of a file folderBefore reads first.
