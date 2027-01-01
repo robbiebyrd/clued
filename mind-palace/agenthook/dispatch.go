@@ -30,7 +30,8 @@ type Dispatcher struct {
 	LogPath   string
 	NoCapture bool
 	// Before, when set, runs once for each event that decodes, before every
-	// listener and its Prepare. Nothing bounds it but ctx and itself.
+	// listener and its Prepare. It is waited for, unlike a listener past its
+	// timeout: it has to return in time itself, also when its work hangs.
 	Before func(ctx context.Context, ev *Event, background bool)
 	// Detach starts the background run of a Codex event (hook run
 	// --background) with the payload on its stdin; nil never detaches.

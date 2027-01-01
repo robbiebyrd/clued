@@ -21,8 +21,8 @@ import (
 )
 
 // The timeouts of the synchronous listeners. For one Codex event they add up
-// (the dispatcher runs them one after the other), at a session start with the
-// repoRenewTimeout before them, and must stay within codex.EntryTimeout;
+// (the dispatcher runs them one after the other), with the repoRenewTimeout of
+// the step before them, and must stay within codex.EntryTimeout;
 // TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
 const (
 	writeGuardTimeout    = 2 * time.Second

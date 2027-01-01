@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -501,6 +504,148 @@ func TestARelativeConfigFolderReadsAndWritesNothing(t *testing.T) {
 	}
 	if lines := repoLog(t, app); len(lines) != 1 {
 		t.Errorf("hook.log = %q, want one line", lines)
+	}
+}
+
+// A step that does not look at its context, as one that reads from a file system that
+// is away, must not hold up the listeners, nor change their configuration later.
+func TestAStepThatHangsIsAbandoned(t *testing.T) {
+	srv := newSettingsServer(t)
+	sessionEnv(t, memsession.New())
+	dir := checkout(t, shopOrigin)
+	release, ended := make(chan struct{}), make(chan struct{}, 2)
+	prev := lookUpRepo
+	lookUpRepo = func(a *App, ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) repoOutcome {
+		defer func() { ended <- struct{}{} }()
+		<-release
+		return prev(a, context.WithoutCancel(ctx), id, ev, background)
+	}
+	t.Cleanup(func() { lookUpRepo = prev })
+	began := time.Now()
+	var apps []*App
+	for _, background := range []bool{false, true} {
+		app := repoApp(t, srv.linked(nil))
+		keep(t, app, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
+		apps = append(apps, app)
+		own := app.sess.cfg
+		ran := false
+		reg := &agenthook.Registry{}
+		look := func() {
+			ran = true
+			if app.sess.cfg != own || app.sess.repo != nil {
+				t.Errorf("background %v: not the machine's own configuration", background)
+			}
+		}
+		l := agenthook.Listener{Name: "l", Timeout: time.Second, Handle: func(context.Context, *agenthook.Event) (agenthook.Response, error) {
+			look()
+			return agenthook.Response{}, nil
+		}}
+		if background {
+			l = agenthook.Listener{Name: "l", Mode: agenthook.Background, Timeout: time.Second, Observe: func(context.Context, *agenthook.Event) error {
+				look()
+				return nil
+			}}
+		}
+		if err := reg.Add(l); err != nil {
+			t.Fatal(err)
+		}
+		d := &agenthook.Dispatcher{Registry: reg, Adapters: adapters.Default(), Log: hookLog{path: app.hookLogPath()}.write, Before: app.beforeListeners}
+		payload, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "cwd": dir, "session_id": "sid-1"})
+		d.Run(t.Context(), session.AgentClaudeCode, background, bytes.NewReader(payload), io.Discard)
+		if !ran {
+			t.Errorf("background %v: the listener did not run", background)
+		}
+		if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings: no answer within") {
+			t.Errorf("background %v: hook.log = %q, want one line", background, lines)
+		}
+	}
+	if took := time.Since(began); took > 2*repoRenewTimeout+2*time.Second {
+		t.Errorf("two runs took %v, want %v each at most", took, repoRenewTimeout)
+	}
+	// The abandoned steps end now, and what they found goes nowhere.
+	close(release)
+	<-ended
+	<-ended
+	for _, app := range apps {
+		if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() || len(repoLog(t, app)) != 1 {
+			t.Errorf("an abandoned step changed something: %+v", app.sess.repo)
+		}
+	}
+}
+
+// A child of git that keeps its output open holds up what waits for git, whatever its
+// context says. The whole hook still answers, with the write guard's denial.
+func TestAHookAnswersWhileGitHangs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	const hangs = 15 * time.Second
+	sessionEnv(t, memsession.New())
+	srv := newSettingsServer(t)
+	app, dir := repoApp(t, srv.linked(nil)), checkout(t, shopOrigin)
+	git, err := osexec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nsleep %d &\nexec '%s' \"$@\"\n", int(hangs.Seconds()), git)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Only the write guard looks at a shell command.
+	payload, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "cwd": dir, "session_id": "sid-1", "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "echo x > docs/plans/0009-abc-impl-new.md"},
+	})
+	began := time.Now()
+	r := hookRun(t, string(payload), "--config", app.sess.configPath)
+	if took, limit := time.Since(began), repoRenewTimeout+writeGuardTimeout+time.Second; took > limit {
+		t.Errorf("took %v, want %v at most", took, limit)
+	}
+	if r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
+		t.Errorf("got %+v, want the write guard's denial", r)
+	}
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings: no answer within") {
+		t.Errorf("hook.log = %q, want one line", lines)
+	}
+}
+
+func TestAPanicInTheStepIsOneLine(t *testing.T) {
+	srv := newSettingsServer(t)
+	app := repoApp(t, srv.linked(nil))
+	prev := lookUpRepo
+	lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+		panic(repoText)
+	}
+	t.Cleanup(func() { lookUpRepo = prev })
+	app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPre, t.TempDir()), false)
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "panic") || app.sess.repo != nil {
+		t.Errorf("hook.log = %q, want one line without the value", lines)
+	}
+}
+
+// renewRepo and repoFor are the step's two halves for a caller that is no hook.
+func TestTheSettingsOfAFolderOutsideAHook(t *testing.T) {
+	srv := newSettingsServer(t)
+	srv.set(shopSlug, map[string]string{"peerGuard": "false"})
+	app, dir := repoApp(t, srv.linked(nil)), checkout(t, shopOrigin)
+	use := reposettings.Use{Now: time.Now().Add(time.Minute)}
+	if r := app.repoFor(t.Context(), dir, use); r == nil || r.has || r.applied.State != reposettings.StateNone {
+		t.Errorf("without a copy: %+v", r)
+	}
+	if !app.renewRepo(t.Context(), dir, repoRenewTimeout) || len(srv.asked()) != 1 {
+		t.Error("not renewed")
+	}
+	if r := app.repoFor(t.Context(), dir, use); r == nil || !r.has || r.applied.Config.PeerGuardEnabled() {
+		t.Errorf("with a copy: %+v", r)
+	}
+	if !app.sessionConfig().PeerGuardEnabled() || app.sess.repo != nil {
+		t.Error("looking at a repository changed the configuration of the process")
+	}
+	local := repoApp(t, nil)
+	if local.repoFor(t.Context(), dir, use) != nil || local.renewRepo(t.Context(), dir, repoRenewTimeout) {
+		t.Error("local mode has settings of a repository")
 	}
 }
 

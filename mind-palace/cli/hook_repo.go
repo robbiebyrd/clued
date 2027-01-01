@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -16,10 +17,14 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
-// repoRenewTimeout is the time the step before the listeners may take, in which the
-// server is asked for the settings of the event's repository. At a session start it
-// counts against the time that Codex gives a hook.
+// repoRenewTimeout is the time of the step before the listeners, in which the server
+// can be asked for the settings of the event's repository. It counts against the time
+// that Codex gives a hook, so nobody waits longer, whatever the step is doing.
 const repoRenewTimeout = 2 * time.Second * timescale.Factor
+
+// repoApplyReserve is the end of repoRenewTimeout that no request and no git command
+// gets, so that the copy on disk still applies after a server that did not answer.
+const repoApplyReserve = 200 * time.Millisecond * timescale.Factor
 
 // repoState is what Clued Cloud sets for the repository of a folder, and what of it
 // applies there.
@@ -38,37 +43,76 @@ type repoPlace struct {
 	project   clientcfg.Project
 }
 
+// repoOutcome is what the step before the listeners found: no state when the machine's
+// own configuration stays, and the problems for hook.log.
+type repoOutcome struct {
+	state    *repoState
+	problems []error
+}
+
+// lookUpRepo is the work of beforeListeners; a test makes it hang.
+var lookUpRepo = (*App).lookUpRepo
+
 // beforeListeners builds the configuration for the repository of the event, in place
 // of the machine's own that hookRunCmd has loaded, so that no listener reads another
-// one. It renews the copy of what Clued Cloud sets there first: at a session start
-// that the agent waits for, and in the background run when the copy is missing or
-// stale. The whole step has repoRenewTimeout. A problem is a line in hook.log and
-// leaves the machine's own configuration, or the one that the copy on disk gives when
-// only the renewal failed.
+// one. A problem is a line in hook.log and leaves the machine's own configuration, or
+// the one that the copy on disk gives when only the renewal failed.
+//
+// The work can hang where no context reaches, in a file system that is away or a child
+// of git. It is then abandoned after repoRenewTimeout, as the dispatcher does with a
+// listener, and what it finds later goes nowhere: only this function changes a.
 func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, background bool) {
 	id, linked := reposettings.IdentityOf(a.sessionConfig())
 	if !linked {
 		return
 	}
+	limit := time.NewTimer(repoRenewTimeout)
+	defer limit.Stop()
+	ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout-repoApplyReserve)
+	defer cancel()
+	look, done := lookUpRepo, make(chan repoOutcome, 1)
+	go func() {
+		defer func() {
+			// The panic value is left out: it may hold hook content.
+			if recover() != nil {
+				done <- repoOutcome{problems: []error{errors.New("panic")}}
+			}
+		}()
+		done <- look(a, ctx, id, ev, background)
+	}()
+	var o repoOutcome
+	select {
+	case o = <-done:
+	case <-limit.C:
+		o.problems = []error{fmt.Errorf("no answer within %v", repoRenewTimeout)}
+	}
+	for _, problem := range o.problems {
+		a.repoProblem(problem)
+	}
+	if o.state != nil {
+		a.sess.repo, a.sess.cfg = o.state, &o.state.applied.Config
+	}
+}
+
+// lookUpRepo finds the repository of the event and what applies there, for the machine
+// linked as id. It renews the copy of what Clued Cloud sets first: at a session start
+// that the agent waits for, and in the background run when the copy is missing or
+// stale. It may go on after beforeListeners has left, beside the listeners, so it must
+// change nothing of a, and read only what is set before the hook run.
+func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) (o repoOutcome) {
 	dir := ev.Session.CWD
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
 	if dir == "" {
-		a.repoProblem(errors.New("the event names no folder, and there is no working directory"))
-		return
+		o.problems = append(o.problems, errors.New("the event names no folder, and there is no working directory"))
+		return o
 	}
-	ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout)
-	defer cancel()
 	place, err := a.repoPlace(ctx, dir)
 	if err != nil {
-		a.repoProblem(err)
-		return
+		o.problems = append(o.problems, err)
+		return o
 	}
-	// git is asked once, and not again when the renewal has used up the time.
-	a.sess.place = &place
-	defer func() { a.sess.place = nil }()
-
 	starts := !background && ev.Kind == agenthook.KindSessionStart
 	renew := starts
 	if background {
@@ -76,14 +120,13 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 		renew = !has || c.Stale(time.Now(), id)
 	}
 	if renew && !session.NoCapture() {
-		a.renewRepo(ctx, dir, repoRenewTimeout)
+		if _, err := a.renewPlace(ctx, place); err != nil {
+			o.problems = append(o.problems, err)
+		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
-	r := a.repoFor(ctx, dir, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
-	if r == nil {
-		return
-	}
-	a.sess.repo, a.sess.cfg = r, &r.applied.Config
+	o.state = a.repoAt(place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: time.Now()})
+	return o
 }
 
 // repoStore keeps the copies beside the config file. It gets the folder as it is: a
@@ -97,8 +140,7 @@ func (a *App) repoStore() reposettings.Store {
 // are filled in here. It is nil when the machine is not linked to a server, and after
 // a problem, which is in hook.log.
 func (a *App) repoFor(ctx context.Context, dir string, use reposettings.Use) *repoState {
-	// No repository's settings change the server or the account.
-	id, linked := reposettings.IdentityOf(a.sessionConfig())
+	id, linked := reposettings.IdentityOf(a.ownSessionConfig())
 	if !linked {
 		return nil
 	}
@@ -107,7 +149,12 @@ func (a *App) repoFor(ctx context.Context, dir string, use reposettings.Use) *re
 		a.repoProblem(err)
 		return nil
 	}
-	r := &repoState{dir: dir, root: place.root, project: place.project, id: id}
+	return a.repoAt(place, id, use)
+}
+
+// repoAt is repoFor for the repository at place, on a machine linked as id.
+func (a *App) repoAt(place repoPlace, id reposettings.Identity, use reposettings.Use) *repoState {
+	r := &repoState{dir: place.dir, root: place.root, project: place.project, id: id}
 	store := a.repoStore()
 	r.copy, r.has = store.Read(r.project.Slug)
 	use.Root = r.root
@@ -120,50 +167,52 @@ func (a *App) repoFor(ctx context.Context, dir string, use reposettings.Use) *re
 }
 
 // renewRepo asks the server for the settings of the repository that dir is in, within
-// wait, and reports whether the outcome is in the copy. It asks nothing when the
-// machine is not linked to a server, and nothing for a folder that the machine's own
-// excludePaths cover: not even the name of such a repository leaves the machine. A
-// server that gave no answer is no problem for hook.log; the copy has the time.
+// wait, and reports whether the outcome is in the copy. A problem is in hook.log.
 func (a *App) renewRepo(ctx context.Context, dir string, wait time.Duration) bool {
-	own := a.ownSessionConfig()
-	id, linked := reposettings.IdentityOf(own)
-	if !linked {
+	if !a.ownSessionConfig().Remote() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	place, err := a.repoPlace(ctx, dir)
-	if err != nil {
-		a.repoProblem(err)
-		return false
+	written := false
+	if err == nil {
+		written, err = a.renewPlace(ctx, place)
 	}
-	if ownExcludes(ctx, own, dir, place.root) {
-		return false
-	}
-	client, ok := remote.FromConfig(own)
-	if !ok {
-		// The client's error can hold the address, and a login in it.
-		a.repoProblem(errors.New("no requests can be sent with the configured server"))
-		return false
-	}
-	// The listeners' requests have shorter deadlines than an exchange may take, and
-	// share its token. When it fails, Renew finds out why and keeps or clears the copy.
-	_ = client.Authenticate(ctx)
-	_, written, err := a.repoStore().Renew(ctx, client, place.project.Slug, id, func() (reposettings.Identity, bool) {
-		return reposettings.IdentityOf(a.ownSessionConfig())
-	})
 	if err != nil {
 		a.repoProblem(err)
 	}
 	return written
 }
 
+// renewPlace asks the server for the settings of the repository at place, and reports
+// whether the outcome is in the copy. It asks nothing when the machine is not linked to
+// a server, and nothing for a folder that the machine's own excludePaths cover: not
+// even the name of such a repository leaves the machine. A server that gave no answer
+// is no error; the copy has the time.
+func (a *App) renewPlace(ctx context.Context, place repoPlace) (written bool, err error) {
+	own := a.ownSessionConfig()
+	id, linked := reposettings.IdentityOf(own)
+	if !linked || ownExcludes(ctx, own, place.dir, place.root) {
+		return false, nil
+	}
+	client, ok := remote.FromConfig(own)
+	if !ok {
+		// The client's error can hold the address, and a login in it.
+		return false, errors.New("no requests can be sent with the configured server")
+	}
+	// The listeners' requests have shorter deadlines than an exchange may take, and
+	// share its token. When it fails, Renew finds out why and keeps or clears the copy.
+	_ = client.Authenticate(ctx)
+	_, written, err = a.repoStore().Renew(ctx, client, place.project.Slug, id, func() (reposettings.Identity, bool) {
+		return reposettings.IdentityOf(a.ownSessionConfig())
+	})
+	return written, err
+}
+
 // repoPlace finds the repository that dir is in and the slug of its project. It is an
 // error when git did not answer in time, since the slug would be a guess.
 func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
-	if p := a.sess.place; p != nil && p.dir == dir {
-		return *p, nil
-	}
 	repo, err := a.loadConfigIn(dir)
 	if err != nil {
 		// Its error can quote the file, which can hold the login of a store.

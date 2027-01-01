@@ -10,12 +10,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 // Root is the folder of a checkout that a decision is for: the top folder of the
-// repository that dir is in, else dir, absolute and without symlinks.
+// repository that dir is in, else dir, absolute and without symlinks. Those stay when
+// the file system does not answer soon; a decision is then not found.
 func Root(ctx context.Context, dir string) string {
 	if top := gitinfo.Root(ctx, dir); top != "" {
 		dir = top
@@ -23,7 +25,7 @@ func Root(ctx context.Context, dir string) string {
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+	if resolved, told := realpath.Of(ctx, dir, false); told {
 		dir = resolved
 	}
 	return dir

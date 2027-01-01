@@ -96,10 +96,8 @@ type sessionState struct {
 	cfg        *session.Config
 	store      session.Store
 	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
-	// cfg is the machine's own. place is the repository of the event while
-	// beforeListeners works on it, for repoPlace.
-	repo  *repoState
-	place *repoPlace
+	// cfg is the machine's own.
+	repo *repoState
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session

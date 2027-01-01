@@ -465,9 +465,11 @@ Each call works in this order, with and without `--background`:
    joined lists apply.
 5. It runs the listeners. None of them reads the configuration before that.
 
-Steps 2 to 4 have 2 s in all. In local mode they do nothing. When the server does
-not answer in time, the copy on disk is used. Any other problem (git did not
-answer in time, the repository's `mind-palace.config.yaml` does not load, the
+Steps 2 to 4 have 2 s in all, in both runs, whatever holds them up: after that the
+listeners run with the machine's own configuration, and what the steps still find
+is not used. git and the server have the first 1.8 s of it, so that the copy on
+disk is still used when the server does not answer. In local mode the steps do
+nothing. Any other problem (the 2 s were over, git did not answer in time, the repository's `mind-palace.config.yaml` does not load, the
 copy cannot be written) is one `hook.log` line `repository settings: <problem>`,
 and a repository that could not be found gets the machine's own configuration. A
 panic there is logged without its value, and the listeners run.
@@ -480,8 +482,8 @@ strictest decision wins, contexts join with a blank line, cut to the agent's
 limit of 10,000 characters, with a marker when cut) and lowered to what the
 agent honours on that event. For Codex, whose hooks all run synchronously
 under a fixed 10 s entry timeout, the synchronous timeouts of one event add
-up to at most 10 s, at a `session.start` with the 2 s before the listeners: 9 s
-(checked by a test), and a run whose event has background
+up to at most 10 s with the 2 s before the listeners (9 s at a `session.start`;
+checked by a test), and a run whose event has background
 listeners starts `hook run --agent codex --background` detached with the same
 payload (and `--config` when given). With `--background` only the background
 listeners run, in priority order, and nothing is printed (Claude Code's
@@ -867,7 +869,7 @@ Otherwise it collects the prime report of section 7 for `cwd` within 3 s
 (each store lookup gets a third of it; a local MongoDB whose every host
 refuses the connection is given up on at once and reads as the timeout it
 would have been, `store unavailable (timeout)`; an environment key, section
-7.11, is exchanged for a token before the listeners run, in the 2 s of the
+7.11, is exchanged for a token before the listeners run, in the time of the
 renewal, unless nothing is asked for the folder, section 8), with no snapshot, cuts it to what is
 left of the agent's 10,000-character context limit (the longest section
 bodies are halved at a line break and end in `… (trimmed)` until it fits)
@@ -5152,7 +5154,8 @@ run:
   After a 404 that left it without an answer, the client waits an hour instead.
 
 A request, with the exchange of an environment key before it (section 7.11), has
-2 seconds. Nothing is asked:
+what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
+asked:
 
 - in local mode;
 - with `CLUED_NO_CAPTURE=1`, a memory engine's own run;

@@ -10,13 +10,35 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
+
+// A share that is away must not hold up a hook.
+func TestRootDoesNotWaitForAFileSystemThatIsAway(t *testing.T) {
+	dir, release := t.TempDir(), make(chan struct{})
+	var asked atomic.Bool
+	restore := realpath.Replace(func(string) (string, error) {
+		asked.Store(true)
+		<-release
+		return "", os.ErrNotExist
+	})
+	t.Cleanup(restore)
+	t.Cleanup(func() { close(release) })
+	began := time.Now()
+	if got := reposettings.Root(t.Context(), dir); got != dir {
+		t.Errorf("Root = %q, want the folder as it is named, %q", got, dir)
+	}
+	if took := time.Since(began); !asked.Load() || took > realpath.Limit+time.Second {
+		t.Errorf("took %v, the file system was asked %v", took, asked.Load())
+	}
+}
 
 // yes is dana's yes for one checkout.
 func yes() reposettings.Decision {
