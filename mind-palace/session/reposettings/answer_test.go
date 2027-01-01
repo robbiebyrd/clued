@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +40,7 @@ func TestAnswerHasTheNamesOfTheRoute(t *testing.T) {
 		"revision": "9f2c",
 		"settings": {
 			"redactAtCapture": {"value": true, "from": "policy"},
-			"excludePaths": {"entries": [{"value": "**/fixtures/customers/**", "from": "workspace"}]}
+			"excludePaths": {"entries": [{"value": "fixtures/customers", "from": "workspace"}]}
 		},
 		"notes": [{"from": "project", "name": "github.com/acme/shop", "text": "n", "updated_at": "2027-01-01T12:00:00Z"}],
 		"guidance": [{"from": "workspace", "name": "Acme", "text": "g", "updated_at": "2027-01-01T12:00:00Z", "updated_by": "Dana"}]
@@ -116,6 +118,93 @@ func TestAnAnswerDecodesPastAMalformedSetting(t *testing.T) {
 		if err := json.Unmarshal([]byte(broken), &answer); err == nil {
 			t.Errorf("%s decoded", broken)
 		}
+	}
+}
+
+func TestAnAnswerDecodesPastAMalformedText(t *testing.T) {
+	const notes = `[
+		{"from":"workspace","name":"Acme","text":"a","updated_at":""},
+		{"from":"project","name":"shop","text":5,"updated_at":"2027-01-01T12:00:00Z"},
+		{"from":"project","name":"shop","text":"c","updated_at":"2027-01-01T12:00:00Z"}
+	]`
+	third := reposettings.Text{
+		From: reposettings.FromProject, Name: "shop", Text: "c", UpdatedAt: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC),
+	}
+	settings := map[string]reposettings.Setting{
+		"redactPatterns": {Entries: []reposettings.Entry{{Value: "a+", From: reposettings.FromWorkspace}}},
+		"peerGuard":      {Value: json.RawMessage(`true`), From: reposettings.FromWorkspace},
+	}
+	for _, c := range []struct {
+		name, notes, guidance string
+		wantNotes             []reposettings.Text
+		wantGuidance          []reposettings.Text
+	}{
+		{"two of three notes", notes, `[]`, []reposettings.Text{third}, nil},
+		{"two of three guidance texts", `[]`, notes, nil, []reposettings.Text{third}},
+		{"items that are no objects", `[null,"x",[1]]`, `[7]`, nil, nil},
+		{"no lists", `"x"`, `{"text":"g"}`, nil, nil},
+		{"null", `null`, `null`, nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := `{"project":"p","revision":"9f2c","settings":{
+				"redactPatterns":{"entries":[{"value":"a+","from":"workspace"}]},
+				"peerGuard":{"value":true,"from":"workspace"}
+			},"notes":` + c.notes + `,"guidance":` + c.guidance + `}`
+			var answer reposettings.Answer
+			if err := json.Unmarshal([]byte(body), &answer); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(answer.Notes, c.wantNotes) || !slices.Equal(answer.Guidance, c.wantGuidance) {
+				t.Errorf("notes = %+v, guidance = %+v; want %+v and %+v", answer.Notes, answer.Guidance, c.wantNotes, c.wantGuidance)
+			}
+			if !reflect.DeepEqual(answer.Settings, settings) {
+				t.Errorf("settings = %+v\nwant %+v", answer.Settings, settings)
+			}
+			if answer.Project != "p" || answer.Revision != "9f2c" {
+				t.Errorf("around the texts: %+v", answer)
+			}
+		})
+	}
+
+	for _, broken := range []string{`null`, `[]`, `"x"`, `5`, `{"settings":5,"notes":[]}`} {
+		var answer reposettings.Answer
+		if err := json.Unmarshal([]byte(broken), &answer); err == nil {
+			t.Errorf("%s decoded", broken)
+		}
+	}
+}
+
+func TestOneAnswerHasOneRevision(t *testing.T) {
+	none := reposettings.Answer{Project: "p"}.WithRevision()
+	empty := reposettings.Answer{
+		Project: "p", Settings: map[string]reposettings.Setting{}, Notes: []reposettings.Text{}, Guidance: []reposettings.Text{},
+	}.WithRevision()
+	if none.Revision == "" || none.Revision != empty.Revision {
+		t.Errorf("revision of nil %q, of empty %q; want one", none.Revision, empty.Revision)
+	}
+	encoded, err := json.Marshal(none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"settings":{}`, `"notes":[]`, `"guidance":[]`} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("%s does not hold %s", encoded, want)
+		}
+	}
+
+	want := full().WithRevision()
+	moved := full()
+	when := moved.Notes[0].UpdatedAt.Add(999 * time.Nanosecond).In(time.FixedZone("east", 2*60*60))
+	moved.Notes[0].UpdatedAt, moved.Guidance[0].UpdatedAt = when, when
+	got := moved.WithRevision()
+	if got.Revision != want.Revision {
+		t.Errorf("revision of the same instant in another zone with more digits = %q, want %q", got.Revision, want.Revision)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("normal form = %+v\nwant %+v", got, want)
+	}
+	if moved.Notes[0].UpdatedAt != when || moved.Guidance[0].UpdatedAt != when {
+		t.Errorf("WithRevision changed the answer it was given: %+v", moved)
 	}
 }
 

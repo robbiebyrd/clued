@@ -90,9 +90,6 @@ func (rule Rule) edits(s string) []edit {
 	var out []edit
 	find := func(start, end int) {
 		for _, m := range rule.Re.FindAllStringSubmatchIndex(s[start:end], -1) {
-			if m[0] == m[1] { // nothing to hide, as mask has it
-				continue
-			}
 			from := m[0]
 			if rule.has != nil && m[3] >= 0 { // group 1 stays
 				from = m[3]

@@ -377,7 +377,7 @@ write to, for the files beside it; an absolute path or
 `CLUED_FILE_HISTORY_DIR`, `CLUED_CLAUDE_APP_CONFIG_PATH`, `CLUED_WAL_PATH`.
 The other keys (`socketPath`, `otlpPort`, `statusLine`, `codexCapture`,
 `codexSessionsDir`, the `server*` keys below, `primeOnStart`,
-`primeTemplate`, `peerGuard`, `modelPrices`, `redactAtCapture`,
+`primeTemplate`, `peerGuard`, `cloudContext`, `modelPrices`, `redactAtCapture`,
 `redactPatterns`, `excludePaths`, `captureContent`, `captureLinks`, `ticketProjects`, `codeSync`,
 `codeSyncMaxFileBytes`, `codeSyncExclude`, `retentionDays`, `otelEndpoint`,
 `otelHeaders`, `memory`, `planReview`), each with its `CLUED_*` override, are listed in

@@ -392,6 +392,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](context-templates.md) that session start renders |
 | `statusLine` | `false` | `CLUED_STATUS_LINE` | `true` makes `mind-palace hook status` Claude Code's status line (`register-hooks` writes it into `settings.json`, since a plugin cannot set one, and keeps running the status line configured before it after the sample); it posts the `LimitsSampled` events behind `get_limits`. `/clued-setup` asks |
 | `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
+| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions; no version of clued reads the key yet |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -416,12 +417,11 @@ config file from the earlier Node implementation keeps working; its
 SSE on port 8086).
 
 `cloudContext: false` keeps the text that Clued Cloud holds for a repository
-out of your sessions: the guidance, which an agent is to follow, and the
-notes, which it reads as facts. It removes nothing else. The settings that
-Clued Cloud sets for the repository still apply, and you are still told when
-one of them lets more be captured or sent than your own configuration does.
-Unless you switch it off, both texts reach your sessions.
-`CLUED_CLOUD_CONTEXT`, `true` or `false`, overrides the file.
+out of your sessions: its guidance, which an agent is to follow, and its
+notes, which it reads as facts. It is on by default. `CLUED_CLOUD_CONTEXT`
+overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. No version
+of clued reads the key yet: it is here so that you can set it before the
+release that brings those texts.
 
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see

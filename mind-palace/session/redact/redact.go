@@ -48,9 +48,7 @@ type Rule struct {
 	masked func(string, func([]edit)) string
 }
 
-// mask is s with the matches of the rule masked, and whether there were any. A
-// match of no length, which a user's pattern such as a* has between two letters,
-// is none: a mark there would hide nothing and break up the text.
+// mask is s with the matches of the rule masked, and whether there were any.
 func (rule Rule) mask(s string) (string, bool) {
 	if rule.masked != nil {
 		masked := rule.masked(s, func([]edit) {})
@@ -68,16 +66,7 @@ func (rule Rule) mask(s string) (string, bool) {
 	case rule.has != nil:
 		return rule.Re.ReplaceAllString(s, "${1}"+mask), true
 	}
-	// A user's pattern: the mark is put as it is, with no $ expanded.
-	matched := false
-	masked := rule.Re.ReplaceAllStringFunc(s, func(found string) string {
-		if found == "" {
-			return ""
-		}
-		matched = true
-		return mask
-	})
-	return masked, matched
+	return rule.Re.ReplaceAllLiteralString(s, mask), true
 }
 
 func containsOne(s string, texts []string) bool {

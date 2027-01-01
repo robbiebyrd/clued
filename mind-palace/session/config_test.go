@@ -702,6 +702,17 @@ func TestCloudContextIsOnUnlessSwitchedOff(t *testing.T) {
 	if !LoadConfig(off).CloudContextEnabled() {
 		t.Error("CLUED_CLOUD_CONTEXT=true did not override the file")
 	}
+	unset := writeConfig(t, dir, "unset.json", `{}`)
+	for _, v := range []string{"false", "off", "no"} {
+		t.Setenv("CLUED_CLOUD_CONTEXT", v)
+		if LoadConfig(unset).CloudContextEnabled() {
+			t.Errorf("CLUED_CLOUD_CONTEXT=%s over an unset key: on", v)
+		}
+	}
+	t.Setenv("CLUED_CLOUD_CONTEXT", "maybe")
+	if LoadConfig(off).CloudContextEnabled() || !LoadConfig(unset).CloudContextEnabled() {
+		t.Error("an unreadable CLUED_CLOUD_CONTEXT did not leave the file's value")
+	}
 }
 
 func TestNoCapture(t *testing.T) {

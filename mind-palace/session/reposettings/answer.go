@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"time"
 )
@@ -33,6 +34,43 @@ type Answer struct {
 	Settings    map[string]Setting `json:"settings"`               // by the name of a Key
 	Notes       []Text             `json:"notes"`                  // the workspace's first
 	Guidance    []Text             `json:"guidance"`               // the workspace's first
+}
+
+// UnmarshalJSON reads an answer past a note or a guidance text that does not
+// decode, which is left out, so that one malformed text does not cost the
+// settings that protect. An answer or a settings that is no object is an error.
+func (a *Answer) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return errors.New("the answer is null, not an object")
+	}
+	type plain Answer // without this method
+	var answer struct {
+		plain
+		Notes    json.RawMessage `json:"notes"` // these two hide plain's
+		Guidance json.RawMessage `json:"guidance"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return err
+	}
+	*a = Answer(answer.plain)
+	a.Notes, a.Guidance = decodeTexts(answer.Notes), decodeTexts(answer.Guidance)
+	return nil
+}
+
+// decodeTexts is the texts of a list that decode, and nil for what is no list.
+func decodeTexts(data json.RawMessage) []Text {
+	var list []json.RawMessage
+	if json.Unmarshal(data, &list) != nil || list == nil {
+		return nil
+	}
+	texts := make([]Text, 0, len(list))
+	for _, item := range list {
+		var text *Text // nil for null
+		if json.Unmarshal(item, &text) == nil && text != nil {
+			texts = append(texts, *text)
+		}
+	}
+	return texts
 }
 
 // Setting is what one key is set to: Value from From, or for a joined list its
@@ -97,10 +135,16 @@ func (a Answer) Authority() string {
 	return "personal"
 }
 
-// WithRevision is a with Revision set to a hash of everything else in it. An
+// WithRevision is a in its normal form, with Revision set to a hash of everything
+// else in it. In that form nothing is nil and every time is in UTC and cut to the
+// millisecond, so that one answer has one revision however it was built. An
 // answer that cannot be encoded gets none, so a client asks for it again.
 func (a Answer) WithRevision() Answer {
 	a.Revision = ""
+	if a.Settings == nil {
+		a.Settings = map[string]Setting{}
+	}
+	a.Notes, a.Guidance = normalTexts(a.Notes), normalTexts(a.Guidance)
 	data, err := json.Marshal(a)
 	if err != nil {
 		return a
@@ -108,4 +152,14 @@ func (a Answer) WithRevision() Answer {
 	sum := sha256.Sum256(data)
 	a.Revision = hex.EncodeToString(sum[:8])
 	return a
+}
+
+// normalTexts is a copy of texts in the normal form of WithRevision.
+func normalTexts(texts []Text) []Text {
+	normal := make([]Text, len(texts))
+	for i, text := range texts {
+		text.UpdatedAt = text.UpdatedAt.UTC().Truncate(time.Millisecond)
+		normal[i] = text
+	}
+	return normal
 }

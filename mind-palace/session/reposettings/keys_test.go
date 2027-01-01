@@ -64,6 +64,14 @@ func TestKeysAreTheThirteenOfTheDesign(t *testing.T) {
 	}
 }
 
+// climbingPaths are excludePaths entries that name the folder above the
+// repository once the matcher has trimmed them.
+var climbingPaths = []string{".. /", "..\t/", "..\u00a0/", "./.. /", ".. /."}
+
+// slashedGlobs are codeSyncExclude entries that keep a slash at their start,
+// since the matcher takes off only one, and so match no file.
+var slashedGlobs = []string{"//x", "//x/y", "///x"}
+
 func TestCheckRefuses(t *testing.T) {
 	withValue := entries("secret")
 	withValue.Value = json.RawMessage(`["secret"]`)
@@ -78,10 +86,11 @@ func TestCheckRefuses(t *testing.T) {
 	driveLetter := entries("C:/Users/u/shop/fixtures")
 	driveLetter.Entries[0].From = reposettings.FromProject
 
-	for _, c := range []struct {
+	type refusal struct {
 		name, key string
 		setting   reposettings.Setting
-	}{
+	}
+	cases := []refusal{
 		{"a key outside the list", "serverUrl", value(`"https://clued.example"`)},
 		{"a text for a switch", "redactAtCapture", value(`"yes"`)},
 		{"null for a switch", "peerGuard", value(`null`)},
@@ -89,7 +98,9 @@ func TestCheckRefuses(t *testing.T) {
 		{"zero bytes", "codeSyncMaxFileBytes", value(`0`)},
 		{"negative bytes", "codeSyncMaxFileBytes", value(`-1`)},
 		{"a fraction of a byte", "codeSyncMaxFileBytes", value(`1.5`)},
+		{"a byte more than the largest cap", "codeSyncMaxFileBytes", value(`1073741825`)},
 		{"zero tokens", "memory.budgetTokens", value(`0`)},
+		{"a token more than the largest budget", "memory.budgetTokens", value(`1000001`)},
 		{"tokens as a text", "memory.budgetTokens", value(`"1500"`)},
 		{"an empty template", "primeTemplate", value(`""`)},
 		{"a template above the folder", "primeTemplate", value(`"../x"`)},
@@ -97,11 +108,18 @@ func TestCheckRefuses(t *testing.T) {
 		{"a template with a backslash", "primeTemplate", value(`"a\\b"`)},
 		{"two dots", "primeTemplate", value(`".."`)},
 		{"a template of 65 characters", "primeTemplate", value(quoted(t, strings.Repeat("a", 65)))},
+		{"a template with a space", "primeTemplate", value(`"Team Report"`)},
+		{"a template with a capital letter", "primeTemplate", value(`"Work"`)},
+		{"a template with a dot", "primeTemplate", value(`"my.template"`)},
+		{"a template that is not ASCII", "primeTemplate", value(`"é"`)},
 		{"one ticket project as a text", "ticketProjects", value(`"ACME"`)},
 		{"no list of ticket projects", "ticketProjects", value(`null`)},
 		{"a ticket project that is a number", "ticketProjects", value(`[1]`)},
 		{"a ticket project that is null", "ticketProjects", value(`[null]`)},
 		{"51 ticket projects", "ticketProjects", value(quoted(t, slices.Repeat([]string{"ACME"}, 51)))},
+		{"an empty ticket project", "ticketProjects", value(`[""]`)},
+		{"a blank ticket project beside a good one", "ticketProjects", value(`["ACME"," \t"]`)},
+		{"a ticket project of 65 characters", "ticketProjects", value(quoted(t, []string{strings.Repeat("é", 65)}))},
 		{"a pattern that does not compile", "redactPatterns", entries("(")},
 		{"21 patterns", "redactPatterns", entries(slices.Repeat([]string{"a"}, 21)...)},
 		{"a pattern of 201 characters", "redactPatterns", entries(strings.Repeat("a", 201))},
@@ -139,7 +157,19 @@ func TestCheckRefuses(t *testing.T) {
 		{"a joined list from the machine", "excludePaths", listFromMachine},
 		{"a value from the machine", "codeSync", reposettings.Setting{Value: json.RawMessage(`true`), From: "machine"}},
 		{"a value from nowhere", "codeSync", reposettings.Setting{Value: json.RawMessage(`true`)}},
+	}
+	for _, pattern := range []string{
+		`a*`, `x?`, `|`, `\b`, `\B`, `^`, `$`, `\b\d*\b`, `\b[A-Z0-9]*\b`, `\b(?:foo)?\b`, `(a|b*)`, `a{0,3}`, `(?:)`,
 	} {
+		cases = append(cases, refusal{"the pattern " + pattern + ", which can match without a character", "redactPatterns", entries(pattern)})
+	}
+	for _, p := range climbingPaths {
+		cases = append(cases, refusal{fmt.Sprintf("the path %q, which climbs once it is trimmed", p), "excludePaths", entries(p)})
+	}
+	for _, glob := range slashedGlobs {
+		cases = append(cases, refusal{"the glob of code sync " + glob, "codeSyncExclude", entries(glob)})
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			err := reposettings.Check(c.key, c.setting)
 			if err == nil {
@@ -152,6 +182,8 @@ func TestCheckRefuses(t *testing.T) {
 	}
 	// Where it is not obvious what to write instead, the error says it.
 	for _, c := range []struct{ key, entry, says string }{
+		{"redactPatterns", "a*", "can match without taking a character"},
+		{"redactPatterns", "a*", "+ in place of *"},
 		{"excludePaths", "a/**", "covers everything below it"},
 		{"codeSyncExclude", "a/**", "covers everything below it"},
 		{"excludePaths", `a\b`, "with a slash"},
@@ -169,44 +201,57 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
-func TestCheckAccepts(t *testing.T) {
+// accepted is by key what Check passes.
+func accepted(t *testing.T) map[string][]reposettings.Setting {
+	t.Helper()
 	// 50 paths: a folder of the repository from the project and, last, two
 	// absolute paths of a policy, one as Windows writes it.
 	excluded := entries(slices.Repeat([]string{"fixtures/customers"}, 50)...)
 	excluded.Entries[0].From = reposettings.FromProject
 	excluded.Entries[48] = reposettings.Entry{Value: `C:\Users\u\secret`, From: reposettings.FromPolicy}
 	excluded.Entries[49] = reposettings.Entry{Value: "/home/u/secret", From: reposettings.FromPolicy}
-	good := map[string]reposettings.Setting{
-		"redactAtCapture":      value(`false`),
-		"redactPatterns":       entries(slices.Repeat([]string{strings.Repeat("é", 200)}, 20)...),
-		"excludePaths":         excluded,
-		"captureContent":       value(`true`),
-		"captureLinks":         value(`false`),
-		"codeSync":             value(`true`),
-		"codeSyncMaxFileBytes": value(`2048`),
-		"codeSyncExclude":      entries("*.gen.go", "web/dist", "/build/*.js", strings.Repeat("é", 200)),
-		"ticketProjects":       value(quoted(t, slices.Repeat([]string{"ACME"}, 50))),
-		"primeOnStart":         value(`false`),
-		"primeTemplate":        value(quoted(t, strings.Repeat("é", 64))),
-		"peerGuard":            value(`true`),
-		"memory.budgetTokens":  value(`1500`),
+	return map[string][]reposettings.Setting{
+		"redactAtCapture": {value(`false`)},
+		"redactPatterns": {
+			entries(slices.Repeat([]string{strings.Repeat("é", 200)}, 20)...),
+			entries(`a+`, `\bfoo\b`, `token=.*`, `\d{1,3}`, `(?i)secret`, `^key$`, `(a|b)+`),
+		},
+		"excludePaths":         {excluded, entries("docs", "fixtures/*", " ./web/dist/ ", "a /b", "..a/b..", ".")},
+		"captureContent":       {value(`true`)},
+		"captureLinks":         {value(`false`)},
+		"codeSync":             {value(`true`)},
+		"codeSyncMaxFileBytes": {value(`2048`), value(`1`), value(`1073741824`)},
+		"codeSyncExclude":      {entries("*.gen.go", "web/dist", "/build/*.js", " /web/dist/ ", "x//", strings.Repeat("é", 200))},
+		"ticketProjects": {
+			value(quoted(t, slices.Repeat([]string{"ACME"}, 50))),
+			value(quoted(t, []string{strings.Repeat("é", 64)})),
+			value(`[]`),
+		},
+		"primeOnStart":        {value(`false`)},
+		"primeTemplate":       {value(quoted(t, strings.Repeat("a", 64))), value(`"work"`), value(`"2-my_report"`)},
+		"peerGuard":           {value(`true`)},
+		"memory.budgetTokens": {value(`1500`), value(`1`), value(`1000000`)},
 	}
+}
+
+func TestCheckAccepts(t *testing.T) {
+	good := accepted(t)
 	for _, key := range reposettings.Keys {
-		setting, ok := good[key.Name]
-		if !ok {
+		if len(good[key.Name]) == 0 {
 			t.Errorf("no good value for %q", key.Name)
-			continue
 		}
-		for _, from := range []string{reposettings.FromProject, reposettings.FromWorkspace, reposettings.FromPolicy} {
-			s := setting
-			if key.Joined {
-				s.Entries = slices.Clone(s.Entries)
-				s.Entries[0].From = from
-			} else {
-				s.From = from
-			}
-			if err := reposettings.Check(key.Name, s); err != nil {
-				t.Errorf("Check(%q) from %s: %v", key.Name, from, err)
+		for _, setting := range good[key.Name] {
+			for _, from := range []string{reposettings.FromProject, reposettings.FromWorkspace, reposettings.FromPolicy} {
+				s := setting
+				if key.Joined {
+					s.Entries = slices.Clone(s.Entries)
+					s.Entries[0].From = from
+				} else {
+					s.From = from
+				}
+				if err := reposettings.Check(key.Name, s); err != nil {
+					t.Errorf("Check(%q) of %+v from %s: %v", key.Name, s, from, err)
+				}
 			}
 		}
 	}
@@ -235,6 +280,16 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	withNull.Value = json.RawMessage(`null`)
 	withList := listed("project docs")
 	withList.Value = json.RawMessage(`["other"]`)
+	// Nor does a source beside them, known or not.
+	withFrom := listed("project docs")
+	withFrom.From = reposettings.FromWorkspace
+	withOddFrom := listed("project docs")
+	withOddFrom.From = "machine"
+
+	climbing := listed("project docs")
+	for _, p := range climbingPaths {
+		climbing.Entries = append(climbing.Entries, reposettings.Entry{Value: p, From: reposettings.FromWorkspace})
+	}
 
 	for _, c := range []struct {
 		name, key string
@@ -244,13 +299,16 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	}{
 		{"26 patterns of three sources", "redactPatterns", listed(joined...), listed(joined...), true},
 		{"bad and blank patterns", "redactPatterns", listed("project a+", "project (", "workspace   "), listed("project a+"), true},
-		// The redactor does not mask what is of no length, so they only protect.
+		// Check refuses them, but a client drops no pattern that protects.
 		{"patterns that match empty text", "redactPatterns", listed("project a*", `workspace \b\d*\b`), listed("project a*", `workspace \b\d*\b`), true},
 		{"backslashes, which only Check refuses", "excludePaths", listed(`project fixtures\customers`), listed(`project fixtures\customers`), true},
 		{"nothing valid", "redactPatterns", listed("project (", "workspace ", "machine a+"), reposettings.Setting{}, false},
 		{"no entries", "excludePaths", reposettings.Setting{}, reposettings.Setting{}, false},
 		{"a joined list with null as its value", "excludePaths", withNull, listed("project docs", "workspace fixtures"), true},
 		{"a joined list with a value", "excludePaths", withList, listed("project docs"), true},
+		{"a joined list with a source", "excludePaths", withFrom, listed("project docs"), true},
+		{"a joined list with an unknown source", "excludePaths", withOddFrom, listed("project docs"), true},
+		{"paths that climb once they are trimmed", "excludePaths", climbing, listed("project docs"), true},
 		{
 			"paths outside the repository", "excludePaths",
 			listed("workspace a/../b", "workspace /abs", "project ~/x", "workspace   /abs", "project a/.. ", `workspace a\..\b`,

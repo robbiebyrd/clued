@@ -108,7 +108,8 @@ type Config struct {
 	// CloudContext, when false, keeps the guidance and the notes that Clued
 	// Cloud holds for a repository out of this user's sessions; unset means
 	// on. The repository's settings and the notice of a loosened one do not
-	// depend on it. CLUED_CLOUD_CONTEXT (a boolean) overrides it.
+	// depend on it. CLUED_CLOUD_CONTEXT overrides it: a boolean, or on or
+	// off.
 	CloudContext *bool `json:"cloudContext,omitempty"`
 
 	// ModelPrices adds or overrides model prices (US dollars per million
@@ -438,7 +439,7 @@ func LoadConfigWith(path string, layer func(*Config)) Config {
 		}
 	}
 	if v := os.Getenv("CLUED_CLOUD_CONTEXT"); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
+		if b, ok := parseSwitch(v); ok {
 			cfg.CloudContext = &b
 		}
 	}

@@ -7,23 +7,28 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
-// The limits of one scope: of the texts and of each entry of a joined list in
-// characters, and of the lists in entries.
+// The limits of one scope: of the texts, of each entry of a joined list and of a
+// name in characters, of the lists in entries, and of the two numbers.
 const (
 	MaxNotes        = 2000
 	MaxGuidance     = 1500
 	MaxPatterns     = 20
 	MaxPatternChars = 200
 	MaxPaths        = 50 // also of ticketProjects
+	MaxNameChars    = 64 // of primeTemplate and of each of ticketProjects
+	MaxFileBytes    = 1 << 30
+	MaxBudgetTokens = 1_000_000
 )
 
-// maxTemplateChars is the longest name of a context template that can be set.
-const maxTemplateChars = 64
+// templateRE is the name of a context template. session.Config reads any other
+// name as the default template.
+var templateRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // driveRE is a path that begins with a drive letter of Windows.
 var driveRE = regexp.MustCompile(`^[A-Za-z]:`)
@@ -125,9 +130,10 @@ func Check(name string, s Setting) error {
 
 // Accept is what a client takes of one setting of an answer. Of a joined list it
 // keeps the entries that are valid alone, without a limit on their number or
-// their length: each scope kept its limits on input. A value beside them is
-// ignored. It is false when no entry is left. Every other key is taken unchanged
-// when Check passes.
+// their length: each scope kept its limits on input. Nor does it drop a pattern
+// for matching without a character, since a pattern protects. A value and a
+// source beside the entries are left out. It is false when no entry is left.
+// Every other key is taken unchanged when Check passes.
 func Accept(name string, s Setting) (Setting, bool) {
 	// A key outside the list is not joined, and Check refuses it.
 	if key, _ := Lookup(name); !key.Joined {
@@ -145,8 +151,7 @@ func Accept(name string, s Setting) (Setting, bool) {
 	if len(kept) == 0 {
 		return Setting{}, false
 	}
-	s.Value, s.Entries = nil, kept
-	return s, true
+	return Setting{Entries: kept}, true
 }
 
 // CheckText says what is wrong with the text of the field notes or guidance.
@@ -189,27 +194,39 @@ func checkValue(name string, s Setting) error {
 	// null decodes into each of these targets without an error, so each case
 	// also refuses what null leaves there.
 	switch name {
-	case "codeSyncMaxFileBytes", "memory.budgetTokens":
-		var n int64
-		if json.Unmarshal(s.Value, &n) != nil || n <= 0 {
-			return errors.New("not a whole number above 0")
-		}
+	case "codeSyncMaxFileBytes":
+		return checkNumber(s.Value, MaxFileBytes)
+	case "memory.budgetTokens":
+		return checkNumber(s.Value, MaxBudgetTokens)
 	case "primeTemplate":
 		var t string
-		if json.Unmarshal(s.Value, &t) != nil || t == "" || utf8.RuneCountInString(t) > maxTemplateChars ||
-			strings.ContainsAny(t, `/\`) || strings.Contains(t, "..") {
-			return fmt.Errorf("not the name of a template, of at most %d characters", maxTemplateChars)
+		if json.Unmarshal(s.Value, &t) != nil || !templateRE.MatchString(t) || len(t) > MaxNameChars {
+			return fmt.Errorf("not the name of a template: at most %d of a-z, 0-9, _ and -, with a letter or a digit first", MaxNameChars)
 		}
 	case "ticketProjects":
 		var list []*string
 		if json.Unmarshal(s.Value, &list) != nil || list == nil || len(list) > MaxPaths || slices.Contains(list, nil) {
 			return fmt.Errorf("not a list of at most %d texts", MaxPaths)
 		}
+		for i, project := range list {
+			if strings.TrimSpace(*project) == "" || utf8.RuneCountInString(*project) > MaxNameChars {
+				return fmt.Errorf("entry %d: blank, or more than %d characters", i+1, MaxNameChars)
+			}
+		}
 	default: // every other key is a switch
 		var b *bool
 		if json.Unmarshal(s.Value, &b) != nil || b == nil {
 			return errors.New("neither true nor false")
 		}
+	}
+	return nil
+}
+
+// checkNumber refuses what is not a whole number from 1 to most.
+func checkNumber(value json.RawMessage, most int64) error {
+	var n int64
+	if json.Unmarshal(value, &n) != nil || n < 1 || n > most {
+		return fmt.Errorf("not a whole number from 1 to %d", most)
 	}
 	return nil
 }
@@ -247,9 +264,14 @@ func checkInput(name string, e Entry) error {
 	if utf8.RuneCountInString(e.Value) > MaxPatternChars {
 		return fmt.Errorf("more than %d characters; write a shorter one", MaxPatternChars)
 	}
-	// No more is asked of a pattern, and of a policy's path, which keeps the
-	// meaning it had.
-	if name == "redactPatterns" || name == "excludePaths" && e.From == FromPolicy {
+	if name == "redactPatterns" {
+		if err := checkEntry(name, e); err != nil {
+			return err
+		}
+		return checkTakesText(e.Value)
+	}
+	// No more is asked of a policy's path, which keeps the meaning it had.
+	if name == "excludePaths" && e.From == FromPolicy {
 		return checkEntry(name, e)
 	}
 	// Every other path is below the repository's top folder, written with slashes
@@ -275,13 +297,52 @@ func checkInput(name string, e Entry) error {
 	return nil
 }
 
-// checkExclude refuses a codeSyncExclude glob that can match no file.
-// codefilter.NewExcludes takes a slash off each end, so that /build/*.js is from
-// the top folder, and matches the glob against paths below that folder.
+// checkTakesText refuses a pattern that can match without taking a character. It
+// goes by the parsed pattern, since no set of texts would show every such match.
+func checkTakesText(pattern string) error {
+	re, err := syntax.Parse(pattern, syntax.Perl) // as regexp.Compile does
+	if err != nil {
+		return err
+	}
+	if nullable(re) {
+		return errors.New("the pattern can match without taking a character, so it would put a mark where nothing is; " +
+			"write it so that every match takes at least one character, for example with + in place of *")
+	}
+	return nil
+}
+
+// nullable reports whether re can match without taking a character. What stands
+// around such a match does not count: \b and ^ are nullable.
+func nullable(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpEmptyMatch, syntax.OpStar, syntax.OpQuest,
+		syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return true
+	case syntax.OpRepeat:
+		return re.Min == 0 || nullable(re.Sub[0])
+	case syntax.OpCapture, syntax.OpPlus:
+		return nullable(re.Sub[0])
+	case syntax.OpConcat:
+		return !slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return !nullable(sub) })
+	case syntax.OpAlternate:
+		return slices.ContainsFunc(re.Sub, nullable)
+	}
+	return false // a literal, a class or any character; or OpNoMatch, which never matches
+}
+
+// checkExclude refuses a codeSyncExclude glob that can match no file. It reads
+// the trimmed glob as codefilter.NewExcludes does, which takes one slash off each
+// end, so that /build/*.js is from the top folder, and matches the rest against
+// paths below that folder.
 func checkExclude(glob string) error {
-	rest := path.Clean(strings.Trim(glob, "/")) // "." when nothing is left
-	if rest == "." || strings.HasPrefix(rest, "~") || climbs(glob) {
-		return errors.New("write a file or a folder below the repository's top folder, without ~ or ..")
+	rest := glob
+	if rest != "/" {
+		rest = strings.TrimSuffix(rest, "/")
+	}
+	rest = path.Clean(strings.TrimPrefix(rest, "/")) // "." when nothing is left
+	if rest == "." || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "~") || climbs(glob) {
+		return errors.New("write a file or a folder below the repository's top folder, without ~ or .. and with at most one slash at its start")
 	}
 	return nil
 }
@@ -332,6 +393,9 @@ func checkPathGlob(glob string) error {
 }
 
 // climbs reports whether p has a .. element, with either slash between elements.
+// Spaces around one do not hide it: joined with the top folder "x/.. /" loses its
+// last slash, and redact.NewPaths then trims the space and resolves the "..".
 func climbs(p string) bool {
-	return slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..")
+	elements := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
+	return slices.ContainsFunc(elements, func(element string) bool { return strings.TrimSpace(element) == ".." })
 }
