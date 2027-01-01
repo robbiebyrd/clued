@@ -3940,7 +3940,9 @@ token the same way: the response ends, and the reconnect answers 401 or
   logged. The enrichment loop runs on the server, and so does the
   `agent_event` fill job (`agentstore.Filler` over the session store: one
   pass at start, then every 10 minutes; section 9, `session migrate`).
-- Unknown routes answer 404 with the envelope (`no route for GET /x`).
+- Unknown routes answer 404 with the envelope (`no route for GET /x`), except
+  below `/api/v1/projects/` outside a project's `code/`, where the answer is the
+  plain text `404 page not found`.
 
 ### 7.9 Device login and the account routes
 
@@ -5017,8 +5019,10 @@ What Clued Cloud sets for one repository: configuration values, notes and
 guidance, resolved for the token's account. `{project}` is the slug (section
 7.2). The path, the answer's type, the allow-list and the check of a value are
 in `mind-palace/session/reposettings`, which the client and Clued Cloud both
-import. `mind-palace server run` does not serve the route and answers 404
-`not_found` "no route for GET <path>". No version of clued asks for it yet.
+import. Clued Cloud serves the route from the version that brings repository
+settings on; `mind-palace server run` does not serve it. A server that does not
+know the route answers 404, as the table of statuses below says. No version of
+clued asks for it yet.
 
 The answer is the `result` of the envelope of section 1.1:
 
@@ -5064,15 +5068,20 @@ absolute path or begins with `~`.
 A request can carry `If-None-Match: "<revision>"`, the revision in double
 quotes. While the answer still has that revision, the server answers 304
 without a body. A client sends the revision it holds only when the same version
-of the client and the same login stored it. What a client does with each status:
+of the client and the same login stored it.
+
+What a client does with each status is below. It clears what it holds only on an
+answer in the server's envelope (section 1.1, with an `error` that has a `kind`),
+since a proxy's page can have the same status:
 
 | Status | The client |
 |---|---|
 | 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` or no `settings` object, or is over 1 MiB counts as a failure |
-| 304 | keeps the answer it has, as confirmed now |
-| 401, 403 | drops the answer it has; also when the exchange of an environment key (section 7.11) is refused so |
-| 404 | drops the answer it has and asks again after an hour |
-| any other, or no answer in time | keeps the answer it has, as not confirmed |
+| 304 | keeps the answer it has, as confirmed now when its revision is still the one the request sent |
+| 401, 403 with the envelope | drops the answer it has. So does a 401 or 403 of the exchange of an environment key (section 7.11), there also without the envelope |
+| 404 with the envelope | drops the answer it has and asks again after an hour |
+| 404 without the envelope: a server that does not know the route (`mind-palace server run` answers the plain text `404 page not found`), or something in between | keeps the answer it has from the same server with the same login, as not confirmed; without one it asks again after an hour |
+| any other, a 401 or 403 without the envelope, or no answer in time | keeps the answer it has, as not confirmed |
 
 ## 8. The remote client
 

@@ -42,17 +42,22 @@ func clock(t *testing.T) (reposettings.Store, *time.Time) {
 	return reposettings.Store{Dir: t.TempDir(), Now: func() time.Time { return now }}, &now
 }
 
-// commit writes the outcome of fetch n for id, which the machine is linked to.
+// commit writes the outcome of fetch n for id, which the machine is linked to, and is
+// the copy as it reads back.
 func commit(t *testing.T, s reposettings.Store, n uint64, id reposettings.Identity, o reposettings.Outcome) reposettings.Copy {
 	t.Helper()
 	c, written, err := s.Commit(t.Context(), slug, n, id, linkedTo(&id), o)
 	if err != nil || !written {
 		t.Fatalf("Commit of fetch %d = %v, %v; want it written", n, written, err)
 	}
-	if stored := read(t, s); !reflect.DeepEqual(stored, c) {
+	if reflect.DeepEqual(c.Answer, reposettings.Answer{}) {
+		c.Answer = nothing
+	}
+	stored := read(t, s)
+	if !reflect.DeepEqual(stored, c) {
 		t.Fatalf("Commit returned %+v\nand stored %+v", c, stored)
 	}
-	return c
+	return stored
 }
 
 func read(t *testing.T, s reposettings.Store) reposettings.Copy {
@@ -243,7 +248,7 @@ func TestA304ForAnotherRevisionRenewsNothing(t *testing.T) {
 func refusedFor(t *testing.T, current func() (reposettings.Identity, bool)) {
 	t.Helper()
 	for _, kind := range []reposettings.OutcomeKind{
-		reposettings.Fresh, reposettings.Same, reposettings.Gone, reposettings.NotFound, reposettings.Failed,
+		reposettings.Fresh, reposettings.Same, reposettings.Gone, reposettings.NotFound, reposettings.NoRoute, reposettings.Failed,
 	} {
 		s, _ := clock(t)
 		o := reposettings.Outcome{Kind: kind, Answer: answer("true", "project")}
@@ -288,6 +293,8 @@ func TestMarksFollowTheAnswer(t *testing.T) {
 		"a failed fetch":            {dana, reposettings.Outcome{Kind: reposettings.Failed}, marks, true},
 		"Gone":                      {dana, reposettings.Outcome{Kind: reposettings.Gone}, nil, false},
 		"NotFound":                  {dana, reposettings.Outcome{Kind: reposettings.NotFound}, nil, false},
+		"NoRoute":                   {dana, reposettings.Outcome{Kind: reposettings.NoRoute}, marks, true},
+		"NoRoute for another login": {erin, reposettings.Outcome{Kind: reposettings.NoRoute}, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := clock(t)
@@ -388,7 +395,7 @@ func TestNotFoundWaitsAnHour(t *testing.T) {
 	commit(t, s, 1, dana, fresh(answer("true", "project")))
 	announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, "", "s1")
 	*now = now.Add(time.Minute)
-	want := reposettings.Copy{Identity: dana, Fetch: 2, Checked: *now, NotFoundUntil: now.Add(time.Hour)}
+	want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 2, Checked: *now, NotFoundUntil: now.Add(time.Hour)}
 	if got := commit(t, s, 2, dana, reposettings.Outcome{Kind: reposettings.NotFound}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
@@ -401,7 +408,7 @@ func TestGoneClearsTheCopy(t *testing.T) {
 	s, now := clock(t)
 	commit(t, s, 1, dana, fresh(answer("true", "project")))
 	*now = now.Add(time.Minute)
-	want := reposettings.Copy{Identity: dana, Fetch: 2, Checked: *now}
+	want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 2, Checked: *now}
 	if got := commit(t, s, 2, dana, reposettings.Outcome{Kind: reposettings.Gone}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
@@ -410,7 +417,7 @@ func TestGoneClearsTheCopy(t *testing.T) {
 func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	failed := reposettings.Outcome{Kind: reposettings.Failed}
 	s, now := clock(t)
-	want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now}
+	want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 1, Checked: *now}
 	if got := commit(t, s, 1, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("without a copy: got %+v\nwant %+v", got, want)
 	}
@@ -527,7 +534,7 @@ func TestAnUnreadableCopyCountsAsMissing(t *testing.T) {
 		if c, ok := s.Read(slug); ok {
 			t.Errorf("Read of %q = %+v; want none", content, c)
 		}
-		want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now}
+		want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 1, Checked: *now}
 		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Failed}); !reflect.DeepEqual(got, want) {
 			t.Errorf("over %q Commit wrote %+v", content, got)
 		}

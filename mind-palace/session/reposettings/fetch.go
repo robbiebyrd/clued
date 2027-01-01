@@ -28,7 +28,8 @@ type Sender interface {
 
 // Fetch asks the server for the settings of the project slug. With a revision, that of
 // the answer the client has, the server can say that it still holds. A Fresh answer has
-// only the settings that Accept takes.
+// only the settings that Accept takes. What clears a copy, Gone and NotFound, needs the
+// server's own error: a proxy's page with the same status is Failed or NoRoute.
 func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 	header := http.Header{}
 	if revision != "" {
@@ -36,12 +37,16 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 	}
 	resp, err := c.Send(ctx, http.MethodGet, Path(slug), header, "", nil)
 	if err != nil {
-		// The token exchange of an environment key reports a refusal as an error.
+		// The token exchange of an environment key reports a refusal as an error, which
+		// does not tell whose page it was.
 		if errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remote.ErrForbidden) {
 			return Outcome{Kind: Gone}
 		}
 		return Outcome{Kind: Failed}
 	}
+	// Any JSON object reads as an envelope, a gateway's too, but only the server's error
+	// has a kind.
+	refused := !resp.OK && resp.Kind != ""
 	switch resp.Status {
 	case http.StatusOK:
 		if answer, ok := readAnswer(resp); ok {
@@ -50,9 +55,14 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 	case http.StatusNotModified:
 		return Outcome{Kind: Same, Revision: revision}
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return Outcome{Kind: Gone}
+		if refused {
+			return Outcome{Kind: Gone}
+		}
 	case http.StatusNotFound:
-		return Outcome{Kind: NotFound}
+		if refused {
+			return Outcome{Kind: NotFound}
+		}
+		return Outcome{Kind: NoRoute}
 	}
 	return Outcome{Kind: Failed}
 }

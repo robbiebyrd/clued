@@ -96,8 +96,9 @@ type OutcomeKind int
 const (
 	Fresh    OutcomeKind = iota // a new answer
 	Same                        // 304: the answer of the revision sent still holds
-	Gone                        // 401 or 403
-	NotFound                    // 404
+	Gone                        // 401 or 403 of the server
+	NotFound                    // 404 of the server
+	NoRoute                     // 404 of a server without the route, or of something in between
 	Failed                      // no answer that can be used
 )
 
@@ -225,8 +226,11 @@ func (c Copy) after(o Outcome, id Identity, client string, now time.Time) Copy {
 		return next
 	case Gone:
 		return Copy{Identity: id, Checked: now}
-	case NotFound:
-		return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}
+	case NotFound, NoRoute:
+		// A page of something in between must not take away the settings that protect.
+		if o.Kind == NotFound || !same || c.LastAnswered.IsZero() {
+			return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}
+		}
 	case Same:
 		// A cleared copy has no revision, so nothing confirms it.
 		if same && o.Revision != "" && o.Revision == c.Answer.Revision {

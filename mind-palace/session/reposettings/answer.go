@@ -37,6 +37,22 @@ type Answer struct {
 	Guidance    []Text             `json:"guidance"`               // the workspace's first
 }
 
+// MarshalJSON writes settings as an object and both lists of texts as lists, also
+// when they are nil, so that UnmarshalJSON reads every answer that was written.
+func (a Answer) MarshalJSON() ([]byte, error) {
+	type plain Answer // without this method
+	if a.Settings == nil {
+		a.Settings = map[string]Setting{}
+	}
+	if a.Notes == nil {
+		a.Notes = []Text{}
+	}
+	if a.Guidance == nil {
+		a.Guidance = []Text{}
+	}
+	return json.Marshal(plain(a))
+}
+
 // UnmarshalJSON reads an answer past a note or a guidance text that does not
 // decode, which is left out, so that one malformed text does not cost the
 // settings that protect. An answer that is no object, or has no settings that are
