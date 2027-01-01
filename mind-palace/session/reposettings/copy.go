@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,7 +22,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
-// NotFoundWait is how long a client does not ask again after a 404.
+// NotFoundWait is how long a client does not ask again after a 404 that leaves it
+// without an answer.
 const NotFoundWait = time.Hour
 
 // defaultLockWait is the LockWait of a Store that names none.
@@ -35,7 +37,13 @@ const (
 	allowedName = "repositories-allowed.json"
 )
 
-var errLocked = errors.New("another process is writing the repository settings")
+var (
+	// ErrLocked is a lock that was not taken in time.
+	ErrLocked = errors.New("another process is writing the repository settings")
+	// ErrNotLinked is a decision for a server or an account that the machine is not
+	// linked to now.
+	ErrNotLinked = errors.New("the machine is no longer linked to the server and account of this decision")
+)
 
 // Identity is the server and the account that a copy came from. A client knows its
 // account only by its credential, so a new login counts as another account.
@@ -44,18 +52,28 @@ type Identity struct {
 	Credential string `json:"credential"` // a fingerprint, never the credential itself
 }
 
-// IdentityOf is the identity that cfg's requests have, and false in local mode. As
-// in remote.New, the server key counts only when there is no token.
+// IdentityOf is the identity that cfg's requests have, and false in local mode or for an
+// address without a scheme or a host. Server is the address in one spelling and without
+// a login; a login in the address counts for Credential. As in remote.New, the server
+// key counts only when there is no token.
 func IdentityOf(cfg session.Config) (Identity, bool) {
 	if !cfg.Remote() {
+		return Identity{}, false
+	}
+	u, err := url.Parse(cfg.ServerURL)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
 		return Identity{}, false
 	}
 	credential := cfg.ServerToken
 	if credential == "" {
 		credential = cfg.ServerKey
 	}
+	if u.User != nil {
+		credential += "\n" + u.User.String()
+	}
 	sum := sha256.Sum256([]byte("clued-repo-settings\n" + credential))
-	return Identity{Server: cfg.ServerURL, Credential: hex.EncodeToString(sum[:16])}, true
+	server := strings.ToLower(u.Scheme+"://"+u.Host) + strings.TrimRight(u.EscapedPath(), "/")
+	return Identity{Server: server, Credential: hex.EncodeToString(sum[:16])}, true
 }
 
 // Mark records that this machine announced a loosening value.
@@ -71,10 +89,10 @@ type Copy struct {
 	Answer        Answer    `json:"answer"`           // empty when the server refused one
 	Client        string    `json:"client,omitempty"` // the version of the client that wrote Answer
 	Identity      Identity  `json:"identity"`
-	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch that wrote
+	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch whose outcome was the server's own word on this copy
 	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
 	Checked       time.Time `json:"checked,omitzero"`         // when a fetch last ended, also one that failed
-	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404: when to ask again
+	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404 that left no answer: when to ask again
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
 	AskedSession  string    `json:"asked_session,omitempty"`  // the last session that asked about the checkout
@@ -112,10 +130,19 @@ type Outcome struct {
 // Store keeps the copies of a machine. Whatever writes takes one lock, which waits
 // for LockWait; without the lock nothing is written, and that is an error.
 type Store struct {
-	Dir      string           // the folder of config.json
+	Dir      string           // the folder of config.json, an absolute path
 	Now      func() time.Time // nil is time.Now
 	LockWait time.Duration    // 0 is 500 ms
 	Client   string           // the version of this client; empty is remote.Version
+}
+
+// checkDir is an error when Dir is no absolute path. In a hook the working directory is
+// the repository, which could hold a copy, and a yes to its settings, of its own.
+func (s Store) checkDir() error {
+	if !filepath.IsAbs(s.Dir) {
+		return fmt.Errorf("the folder of the repository settings, %q, is not an absolute path", s.Dir)
+	}
+	return nil
 }
 
 // Path is the file of the copy for slug.
@@ -126,7 +153,7 @@ func (s Store) Path(slug string) string {
 // Read is the copy for slug. One that cannot be read counts as missing, and the next
 // fetch writes it again.
 func (s Store) Read(slug string) (Copy, bool) {
-	if !session.SafeID(slug) {
+	if !session.SafeID(slug) || s.checkDir() != nil {
 		return Copy{}, false
 	}
 	data, err := os.ReadFile(s.Path(slug))
@@ -153,7 +180,12 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	n := last + 1
-	return n, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10)))
+	return n, s.writeNumber(n)
+}
+
+// writeNumber makes n the number of the last fetch; the caller holds the lock.
+func (s Store) writeNumber(n uint64) error {
+	return statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10)))
 }
 
 // lastNumber is the number of the last fetch. When its file is missing or holds no
@@ -182,10 +214,14 @@ func (s Store) lastNumber() (uint64, error) {
 }
 
 // Commit writes the outcome of fetch n, which began as started, to the copy for slug,
-// and reports whether it did. It does not when slug is no safe file name, when a
-// fetch with this or a higher number has written, or when current, which it asks under
-// the lock, is no longer started: after a logout or another login. The Copy is the one
-// that is there afterwards.
+// and reports whether it did. It does not when slug is no safe file name, when the
+// server's own word of a fetch with this or a higher number is in the copy, or when
+// current, which it asks under the lock, is no longer started: after a logout or
+// another login. The Copy is the one that is there afterwards.
+//
+// The server's own word is Fresh, Gone, NotFound and a Same that confirmed the answer:
+// only these give the copy the number n. Any other outcome writes what it changes and
+// leaves the number, so that it does not shut out the answer of an earlier fetch.
 func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
@@ -197,51 +233,73 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	}
 	defer release()
 	stored, _ := s.Read(slug)
-	if id, linked := current(); !linked || id != started || stored.Fetch >= n {
+	if id, linked := current(); !linked || id != started {
 		return stored, false, nil
 	}
-	next := stored.after(o, started, s.client(), s.now())
-	next.Fetch = n
+	if stored.Fetch >= n {
+		return stored, false, s.raiseNumber(stored.Fetch)
+	}
+	next, answered := stored.after(o, started, s.client(), s.now())
+	next.Fetch = stored.Fetch
+	if answered {
+		next.Fetch = n
+	}
 	if err := s.write(slug, next); err != nil {
 		return stored, false, err
 	}
 	return next, true, nil
 }
 
+// raiseNumber makes the number of the last fetch at least n, that of a copy. One that is
+// behind, as in a file from a backup, would have each fetch up to n refused. The caller
+// holds the lock.
+func (s Store) raiseNumber(n uint64) error {
+	last, err := s.lastNumber()
+	if err != nil || last >= n {
+		return err
+	}
+	return s.writeNumber(n)
+}
+
 // after is c, the zero Copy for none, once a fetch for id by this version of the client
-// ended with o at now.
-func (c Copy) after(o Outcome, id Identity, client string, now time.Time) Copy {
-	same := c.Identity == id
+// ended with o at now, without its Fetch. answered reports whether o was the server's
+// own word on the copy. A copy of another identity counts as none.
+func (c Copy) after(o Outcome, id Identity, client string, now time.Time) (next Copy, answered bool) {
+	if c.Identity != id {
+		c = Copy{Identity: id}
+	}
 	switch o.Kind {
 	case Fresh:
-		next := Copy{Answer: o.Answer, Client: client, Identity: id, LastAnswered: now, Checked: now}
-		if same {
+		next = Copy{
+			Answer: o.Answer, Client: client, Identity: id, LastAnswered: now, Checked: now, AskedSession: c.AskedSession,
+		}
+		// What was shown of one authority's settings was not shown of another's.
+		if o.Answer.Authority() == c.Answer.Authority() {
 			for _, m := range c.Announced {
 				if o.Answer.holds(m) {
 					next.Announced = append(next.Announced, m)
 				}
 			}
-			next.GuidanceShown, next.AskedSession = c.GuidanceShown, c.AskedSession
+			next.GuidanceShown = c.GuidanceShown
 		}
-		return next
+		return next, true
 	case Gone:
-		return Copy{Identity: id, Checked: now}
-	case NotFound, NoRoute:
+		return Copy{Identity: id, Checked: now}, true
+	case NotFound:
+		return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, true
+	case NoRoute:
 		// A page of something in between must not take away the settings that protect.
-		if o.Kind == NotFound || !same || c.LastAnswered.IsZero() {
-			return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}
+		if c.LastAnswered.IsZero() {
+			return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, false
 		}
 	case Same:
 		// A cleared copy has no revision, so nothing confirms it.
-		if same && o.Revision != "" && o.Revision == c.Answer.Revision {
-			c.LastAnswered = now
+		if o.Revision != "" && o.Revision == c.Answer.Revision {
+			c.LastAnswered, answered = now, true
 		}
 	}
-	if c.Identity == (Identity{}) {
-		c.Identity = id
-	}
 	c.Checked = now
-	return c
+	return c, answered
 }
 
 // holds reports whether a still sets m's key to its value from its source.
@@ -307,6 +365,9 @@ func (s Store) Logout(ctx context.Context) error {
 
 // lock takes the lock under which everything here is written.
 func (s Store) lock(ctx context.Context) (release func(), err error) {
+	if err := s.checkDir(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -319,7 +380,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 		return nil, fmt.Errorf("locking the repository settings: %w", err)
 	}
 	if held {
-		return nil, errLocked
+		return nil, ErrLocked
 	}
 	return release, nil
 }

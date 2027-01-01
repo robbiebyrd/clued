@@ -5018,11 +5018,10 @@ Plans and stories in local mode come from
 What Clued Cloud sets for one repository: configuration values, notes and
 guidance, resolved for the token's account. `{project}` is the slug (section
 7.2). The path, the answer's type, the allow-list and the check of a value are
-in `mind-palace/session/reposettings`, which the client and Clued Cloud both
-import. Clued Cloud serves the route from the version that brings repository
-settings on; `mind-palace server run` does not serve it. A server that does not
-know the route answers 404, as the table of statuses below says. No version of
-clued asks for it yet.
+in `mind-palace/session/reposettings`, one definition for the client and Clued
+Cloud. No released version of Clued Cloud serves the route yet, and no version
+of clued asks for it yet. `mind-palace server run` does not serve it. A server
+that does not know the route answers 404, as the table of statuses below says.
 
 The answer is the `result` of the envelope of section 1.1:
 
@@ -5050,7 +5049,7 @@ The answer is the `result` of the envelope of section 1.1:
 | Field | Value |
 |---|---|
 | `workspace`, `workspace_id` | the workspace the project is bound to; absent for a personal project |
-| `revision` | a hash of everything else in the answer; never empty |
+| `revision` | a hash of everything else in the answer; 1 to 128 visible ASCII characters without a double quote |
 | `settings` | always an object, `{}` when nothing is set, by the name of a configuration key (section 11.1). A key has `value` and `from`; a joined list (`redactPatterns`, `excludePaths`, `codeSyncExclude`) has `entries`, each with its own `value` and `from` |
 | `notes`, `guidance` | lists of texts, the workspace's first; `[]` without any |
 | `from` | the source: `project`, `workspace`, or `policy` for what an enforced policy of the user sets |
@@ -5070,18 +5069,22 @@ quotes. While the answer still has that revision, the server answers 304
 without a body. A client sends the revision it holds only when the same version
 of the client and the same login stored it.
 
-What a client does with each status is below. It clears what it holds only on an
-answer in the server's envelope (section 1.1, with an `error` that has a `kind`),
-since a proxy's page can have the same status:
+What a client does with each status is below. It clears the answer it holds only
+on an answer in the server's envelope (section 1.1, with an `error` that has a
+`kind`), a 401 or 403 of the exchange of an environment key (section 7.11)
+included, since a proxy's page can have the same status. What it holds of another server
+or login it never uses, and drops at the first fetch as the new one, whatever
+that fetch brings; the rows below are about an answer of the same server and
+login:
 
 | Status | The client |
 |---|---|
-| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` or no `settings` object, or is over 1 MiB counts as a failure |
+| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` as above or no `settings` object, or is over 1 MiB counts as a failure |
 | 304 | keeps the answer it has, as confirmed now when its revision is still the one the request sent |
-| 401, 403 with the envelope | drops the answer it has. So does a 401 or 403 of the exchange of an environment key (section 7.11), there also without the envelope |
+| 401, 403 with the envelope, also of the exchange of an environment key | drops the answer it has |
 | 404 with the envelope | drops the answer it has and asks again after an hour |
-| 404 without the envelope: a server that does not know the route (`mind-palace server run` answers the plain text `404 page not found`), or something in between | keeps the answer it has from the same server with the same login, as not confirmed; without one it asks again after an hour |
-| any other, a 401 or 403 without the envelope, or no answer in time | keeps the answer it has, as not confirmed |
+| 404 without the envelope: a server that does not know the route (`mind-palace server run` answers the plain text `404 page not found`), or something in between | keeps the answer it has, as not confirmed: nothing changes but the time of the check. Without one it asks again after an hour |
+| any other, a 401 or 403 without the envelope, any other failure of the exchange of an environment key, or no answer in time | keeps the answer it has, as not confirmed |
 
 ## 8. The remote client
 

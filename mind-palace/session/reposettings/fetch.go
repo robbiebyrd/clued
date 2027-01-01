@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -19,6 +20,8 @@ const (
 	Lifetime = 24 * time.Hour
 	// MaxAnswerBytes is the longest answer a client takes.
 	MaxAnswerBytes = 1 << 20
+	// maxRevisionBytes is the longest revision a client takes.
+	maxRevisionBytes = 128
 )
 
 // Sender sends one request to the server, as remote.Client does.
@@ -28,8 +31,9 @@ type Sender interface {
 
 // Fetch asks the server for the settings of the project slug. With a revision, that of
 // the answer the client has, the server can say that it still holds. A Fresh answer has
-// only the settings that Accept takes. What clears a copy, Gone and NotFound, needs the
-// server's own error: a proxy's page with the same status is Failed or NoRoute.
+// only the settings that Accept takes. What clears the answer in a copy, Gone and
+// NotFound, needs the server's own error, also from the token exchange of an environment
+// key: a proxy's page with the same status is Failed or NoRoute.
 func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 	header := http.Header{}
 	if revision != "" {
@@ -37,9 +41,9 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 	}
 	resp, err := c.Send(ctx, http.MethodGet, Path(slug), header, "", nil)
 	if err != nil {
-		// The token exchange of an environment key reports a refusal as an error, which
-		// does not tell whose page it was.
-		if errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remote.ErrForbidden) {
+		// The token exchange of an environment key reports a refusal as an error.
+		refused := errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remote.ErrForbidden)
+		if refused && !errors.Is(err, remote.ErrForeign) {
 			return Outcome{Kind: Gone}
 		}
 		return Outcome{Kind: Failed}
@@ -68,13 +72,14 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 }
 
 // readAnswer is the answer in a 200 with the settings that Accept takes, and false for
-// a body that is no answer: a proxy's page, or one without a revision or settings.
+// a body that is no answer: a proxy's page, or one without settings or without a
+// revision that the client can send back.
 func readAnswer(resp *remote.Response) (Answer, bool) {
 	if !resp.OK || len(resp.Result) > MaxAnswerBytes {
 		return Answer{}, false
 	}
 	var answer Answer
-	if json.Unmarshal(resp.Result, &answer) != nil || answer.Revision == "" || answer.Settings == nil {
+	if json.Unmarshal(resp.Result, &answer) != nil || !sendable(answer.Revision) || answer.Settings == nil {
 		return Answer{}, false
 	}
 	for name, setting := range answer.Settings {
@@ -87,17 +92,30 @@ func readAnswer(resp *remote.Response) (Answer, bool) {
 	return answer, true
 }
 
+// sendable reports whether revision fits between the quotes of an If-None-Match header.
+// With another one each later request would fail, and the copy would never be renewed.
+func sendable(revision string) bool {
+	for i := range len(revision) {
+		if b := revision[i]; b < 0x21 || b > 0x7E || b == '"' {
+			return false
+		}
+	}
+	return revision != "" && len(revision) <= maxRevisionBytes
+}
+
 // Renew fetches the settings of slug and writes the outcome to its copy. started is the
 // identity c sends its requests as, and current the machine's identity now, as for
-// Commit. It gives the copy it wrote, and false without one when it wrote none or when
-// the copy is still another identity's, which a failed fetch leaves in place.
-func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identity, current func() (Identity, bool)) (Copy, bool) {
+// Commit. It gives the copy it wrote, which is always one of started. It gives false
+// without an error when there was nothing to write: a fetch with a higher number wrote
+// first, or the machine is no longer linked as started. A slug that is no safe file
+// name, a lock not taken in time (ErrLocked) and a failed write are errors.
+func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identity, current func() (Identity, bool)) (Copy, bool, error) {
 	if !session.SafeID(slug) {
-		return Copy{}, false // Commit would not write it
+		return Copy{}, false, fmt.Errorf("the project slug %q is no safe file name", slug)
 	}
 	n, err := s.Begin(ctx)
 	if err != nil {
-		return Copy{}, false
+		return Copy{}, false, err
 	}
 	// A 304 to the revision of another identity's copy would renew nothing, and this
 	// identity would never get its answer. Another version of the client may have left
@@ -108,10 +126,10 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
 	renewed, written, err := s.Commit(ctx, slug, n, started, current, Fetch(ctx, c, slug, revision))
-	if err != nil || !written || renewed.Identity != started {
-		return Copy{}, false
+	if err != nil || !written {
+		return Copy{}, false, err
 	}
-	return renewed, true
+	return renewed, true, nil
 }
 
 // Stale reports whether a client that is current has to fetch the copy again at now. A

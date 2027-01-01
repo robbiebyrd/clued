@@ -2,11 +2,14 @@ package reposettings_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ func yes() reposettings.Decision {
 
 func decide(t *testing.T, s reposettings.Store, d reposettings.Decision) {
 	t.Helper()
-	if err := s.Decide(t.Context(), d); err != nil {
+	if err := s.Decide(t.Context(), d, linkedTo(&d.Identity)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,6 +128,119 @@ func TestAnUnreadableDecisionFileCountsAsEmpty(t *testing.T) {
 	}
 }
 
+// writeDecisions makes content the file of the decisions.
+func writeDecisions(t *testing.T, s reposettings.Store, content string) {
+	t.Helper()
+	if err := os.WriteFile(decisionsFile(s), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestADecisionNeedsAllItsParts(t *testing.T) {
+	s, _ := clock(t)
+	writeDecisions(t, s, `[{"allowed":true}]`)
+	wantDecided(t, s, reposettings.Decision{}, false, false)
+	for name, empty := range map[string]func(*reposettings.Decision){
+		"server":     func(d *reposettings.Decision) { d.Identity.Server = "" },
+		"credential": func(d *reposettings.Decision) { d.Identity.Credential = "" },
+		"root":       func(d *reposettings.Decision) { d.Root = "" },
+		"slug":       func(d *reposettings.Decision) { d.Slug = "" },
+		"authority":  func(d *reposettings.Decision) { d.Authority = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			d := yes()
+			empty(&d)
+			if err := s.Decide(t.Context(), d, linkedTo(&d.Identity)); err == nil {
+				t.Error("Decide took it")
+			}
+			if got := files(t, s.Dir); len(got) != 0 {
+				t.Errorf("Decide wrote %q", got)
+			}
+			writeDecisions(t, s, quoted(t, []reposettings.Decision{d}))
+			wantDecided(t, s, d, false, false)
+		})
+	}
+}
+
+func TestADamagedDecisionCostsNoOther(t *testing.T) {
+	s, _ := clock(t)
+	good, later := yes(), yes()
+	good.Allowed = false
+	later.Root = "/src/shop-2"
+	writeDecisions(t, s, `[null,7,{"allowed":"yes"},`+quoted(t, good)+`]`)
+	wantDecided(t, s, good, false, true)
+	decide(t, s, later)
+	wantDecided(t, s, good, false, true)
+	wantDecided(t, s, later, true, true)
+}
+
+func TestANoWinsOverAYesToTheSameQuestion(t *testing.T) {
+	no := yes()
+	no.Allowed = false
+	for _, list := range [][]reposettings.Decision{{yes(), no}, {no, yes()}} {
+		s, _ := clock(t)
+		writeDecisions(t, s, quoted(t, list))
+		wantDecided(t, s, yes(), false, true)
+		// A new answer replaces both.
+		decide(t, s, yes())
+		wantDecided(t, s, yes(), true, true)
+	}
+}
+
+// A yes that is written while a logout runs would hold after it.
+func TestDecideAfterALogoutOrAnotherLoginWritesNothing(t *testing.T) {
+	for name, current := range map[string]*reposettings.Identity{"a logout": nil, "another login": &erin} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			if err := s.Decide(t.Context(), yes(), linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
+				t.Errorf("Decide = %v, want ErrNotLinked", err)
+			}
+			if _, err := os.Stat(decisionsFile(s)); !os.IsNotExist(err) {
+				t.Errorf("the decisions are there (%v)", err)
+			}
+		})
+	}
+}
+
+func TestDecisionsThatCannotBeReadAreNotReplaced(t *testing.T) {
+	s, _ := clock(t)
+	if err := os.Mkdir(decisionsFile(s), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantDecided(t, s, yes(), false, false)
+	if err := s.Decide(t.Context(), yes(), linkedTo(&dana)); err == nil {
+		t.Error("Decide is no error")
+	}
+}
+
+func TestTwoWritersKeepEachOthersDecisions(t *testing.T) {
+	s, _ := clock(t)
+	s.LockWait = time.Minute
+	const each = 20
+	question := func(writer, i int) reposettings.Decision {
+		d := yes()
+		d.Root = fmt.Sprintf("/src/%d/%d", writer, i)
+		return d
+	}
+	var wg sync.WaitGroup
+	for writer := range 2 {
+		wg.Go(func() {
+			for i := range each {
+				if err := s.Decide(t.Context(), question(writer, i), linkedTo(&dana)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for writer := range 2 {
+		for i := range each {
+			wantDecided(t, s, question(writer, i), true, true)
+		}
+	}
+}
+
 func TestTheDecisionsAre0600(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no such modes")
@@ -151,7 +267,7 @@ func TestDecideWithoutTheLockWritesNothing(t *testing.T) {
 	defer release()
 	no := yes()
 	no.Allowed = false
-	if err := s.Decide(t.Context(), no); err == nil {
+	if err := s.Decide(t.Context(), no, linkedTo(&dana)); err == nil {
 		t.Error("Decide without the lock is no error")
 	}
 	wantDecided(t, s, yes(), true, true)

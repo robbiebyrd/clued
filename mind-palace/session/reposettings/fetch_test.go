@@ -3,10 +3,13 @@ package reposettings_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -50,6 +53,16 @@ func result(result string) http.HandlerFunc {
 	return reply(http.StatusOK, `{"ok":true,"result":`+result+`}`)
 }
 
+// renew renews the copy for id, which the machine is linked to.
+func renew(t *testing.T, s reposettings.Store, c reposettings.Sender, id reposettings.Identity) reposettings.Copy {
+	t.Helper()
+	got, written, err := s.Renew(t.Context(), c, slug, id, linkedTo(&id))
+	if err != nil || !written {
+		t.Fatalf("Renew = %v, %v; want it written", written, err)
+	}
+	return got
+}
+
 // hang answers nothing until the client has gone.
 func hang(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 
@@ -63,34 +76,47 @@ func TestFetchMapsEveryAnswer(t *testing.T) {
 	}
 	noRoute := reposettings.Outcome{Kind: reposettings.NoRoute}
 	const page = "<html><body>Blocked</body></html>"
+	revised := func(revision string) http.HandlerFunc {
+		return result(fmt.Sprintf(`{"project":"p","revision":%q,"settings":{}}`, revision))
+	}
+	longest := strings.Repeat("r", 128)
+	bare := func(revision string) reposettings.Outcome {
+		return fresh(reposettings.Answer{Project: "p", Revision: revision, Settings: map[string]reposettings.Setting{}})
+	}
 	for name, tc := range map[string]struct {
 		handler http.HandlerFunc
 		want    reposettings.Outcome
 	}{
-		"200":                    {result(quoted(t, a)), fresh(a)},
-		"304":                    {reply(http.StatusNotModified, ""), reposettings.Outcome{Kind: reposettings.Same, Revision: revision}},
-		"401":                    {reply(http.StatusUnauthorized, refused("unauthorized")), gone},
-		"403":                    {reply(http.StatusForbidden, refused("forbidden")), gone},
-		"404":                    {reply(http.StatusNotFound, refused("not_found")), reposettings.Outcome{Kind: reposettings.NotFound}},
-		"401 with a page":        {reply(http.StatusUnauthorized, page), failed},
-		"403 with a page":        {reply(http.StatusForbidden, page), failed},
-		"403 of a JSON gateway":  {reply(http.StatusForbidden, `{"message":"Forbidden"}`), failed},
-		"404 with plain text":    {reply(http.StatusNotFound, "404 page not found\n"), noRoute},
-		"404 with a page":        {reply(http.StatusNotFound, page), noRoute},
-		"404 of a JSON gateway":  {reply(http.StatusNotFound, `{"message":"no Route matched"}`), noRoute},
-		"429":                    {reply(http.StatusTooManyRequests, refused("rate_limited")), failed},
-		"500":                    {reply(http.StatusInternalServerError, refused("internal")), failed},
-		"no answer in time":      {hang, failed},
-		"an HTML page":           {reply(http.StatusOK, "<html><body>Sign in</body></html>"), failed},
-		"no result":              {reply(http.StatusOK, `{"ok":true}`), failed},
-		"a result of null":       {result(`null`), failed},
-		"an error with 200":      {reply(http.StatusOK, `{"ok":false,"result":`+quoted(t, a)+`}`), failed},
-		"a result of 2 MiB":      {result(`{"revision":"r","settings":{},"more":"` + strings.Repeat("x", 2<<20) + `"}`), failed},
-		"no revision":            {result(`{"project":"p","settings":{}}`), failed},
-		"settings of null":       {result(`{"project":"p","revision":"r","settings":null}`), failed},
-		"no settings":            {result(`{"project":"p","revision":"r"}`), failed},
-		"settings of a list":     {result(`{"project":"p","revision":"r","settings":[]}`), failed},
-		"settings without a key": {result(`{"project":"p","revision":"r","settings":{}}`), fresh(reposettings.Answer{Project: "p", Revision: "r", Settings: map[string]reposettings.Setting{}})},
+		"200":                         {result(quoted(t, a)), fresh(a)},
+		"304":                         {reply(http.StatusNotModified, ""), reposettings.Outcome{Kind: reposettings.Same, Revision: revision}},
+		"401":                         {reply(http.StatusUnauthorized, refused("unauthorized")), gone},
+		"403":                         {reply(http.StatusForbidden, refused("forbidden")), gone},
+		"404":                         {reply(http.StatusNotFound, refused("not_found")), reposettings.Outcome{Kind: reposettings.NotFound}},
+		"401 with a page":             {reply(http.StatusUnauthorized, page), failed},
+		"403 with a page":             {reply(http.StatusForbidden, page), failed},
+		"403 of a JSON gateway":       {reply(http.StatusForbidden, `{"message":"Forbidden"}`), failed},
+		"404 with plain text":         {reply(http.StatusNotFound, "404 page not found\n"), noRoute},
+		"404 with a page":             {reply(http.StatusNotFound, page), noRoute},
+		"404 of a JSON gateway":       {reply(http.StatusNotFound, `{"message":"no Route matched"}`), noRoute},
+		"429":                         {reply(http.StatusTooManyRequests, refused("rate_limited")), failed},
+		"500":                         {reply(http.StatusInternalServerError, refused("internal")), failed},
+		"no answer in time":           {hang, failed},
+		"an HTML page":                {reply(http.StatusOK, "<html><body>Sign in</body></html>"), failed},
+		"no result":                   {reply(http.StatusOK, `{"ok":true}`), failed},
+		"a result of null":            {result(`null`), failed},
+		"an error with 200":           {reply(http.StatusOK, `{"ok":false,"result":`+quoted(t, a)+`}`), failed},
+		"a result of 2 MiB":           {result(`{"revision":"r","settings":{},"more":"` + strings.Repeat("x", 2<<20) + `"}`), failed},
+		"no revision":                 {result(`{"project":"p","settings":{}}`), failed},
+		"settings of null":            {result(`{"project":"p","revision":"r","settings":null}`), failed},
+		"no settings":                 {result(`{"project":"p","revision":"r"}`), failed},
+		"settings of a list":          {result(`{"project":"p","revision":"r","settings":[]}`), failed},
+		"settings without a key":      {result(`{"project":"p","revision":"r","settings":{}}`), bare("r")},
+		"a line feed in the revision": {revised("r\n"), failed},
+		"a space in the revision":     {revised("r r"), failed},
+		"a quote in the revision":     {revised(`r"r`), failed},
+		"no ASCII in the revision":    {revised("é"), failed},
+		"a revision of 129 bytes":     {revised(longest + "r"), failed},
+		"a revision of 128 bytes":     {revised(longest), bare(longest)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var requests []*http.Request
@@ -135,18 +161,38 @@ func TestFetchWithoutARevisionSendsNone(t *testing.T) {
 
 // With an environment key the 401 can come from the token exchange, and the request
 // for the settings is never sent.
-func TestFetchWithARefusedEnvironmentKeyIsGone(t *testing.T) {
-	for status, want := range map[int]reposettings.OutcomeKind{
-		http.StatusUnauthorized:    reposettings.Gone,
-		http.StatusForbidden:       reposettings.Gone,
-		http.StatusNotFound:        reposettings.Failed, // a server without the exchange
-		http.StatusTooManyRequests: reposettings.Failed,
-	} {
-		srv := httptest.NewServer(reply(status, `{"ok":false,"error":{"kind":"not_found","message":"no"}}`))
+func TestFetchWithARefusedEnvironmentKey(t *testing.T) {
+	const envelope, page = `{"ok":false,"error":{"kind":"refused","message":"no"}}`, "<html><body>Blocked</body></html>"
+	exchange := func(t *testing.T, status int, body string) *remote.Client {
+		srv := httptest.NewServer(reply(status, body))
 		t.Cleanup(srv.Close)
-		c := connect(t, session.Config{ServerURL: srv.URL, ServerKey: "key"})
-		if got := reposettings.Fetch(t.Context(), c, slug, ""); got.Kind != want {
-			t.Errorf("an exchange answered %d: kind %d, want %d", status, got.Kind, want)
+		return connect(t, session.Config{ServerURL: srv.URL, ServerKey: "key"})
+	}
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   reposettings.OutcomeKind
+	}{
+		{http.StatusUnauthorized, envelope, reposettings.Gone},
+		{http.StatusForbidden, envelope, reposettings.Gone},
+		{http.StatusUnauthorized, page, reposettings.Failed},
+		{http.StatusForbidden, page, reposettings.Failed},
+		{http.StatusNotFound, envelope, reposettings.Failed}, // a server without the exchange
+		{http.StatusTooManyRequests, envelope, reposettings.Failed},
+	} {
+		if got := reposettings.Fetch(t.Context(), exchange(t, tc.status, tc.body), slug, ""); got.Kind != tc.want {
+			t.Errorf("an exchange answered %d %s: kind %d, want %d", tc.status, tc.body, got.Kind, tc.want)
+		}
+	}
+
+	a := answer("true", "project")
+	a.Settings["redactPatterns"] = entries("acme-[0-9]+")
+	a = a.WithRevision()
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		s, _ := clock(t)
+		commit(t, s, 1, dana, fresh(a))
+		if got := renew(t, s, exchange(t, status, page), dana); !reflect.DeepEqual(got.Answer, a) {
+			t.Errorf("after an exchange that a page answered %d the copy holds %+v", status, got.Answer)
 		}
 	}
 }
@@ -189,10 +235,9 @@ func TestAPageThatIsNotTheServersClearsNothing(t *testing.T) {
 			announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
 			want := read(t, s)
 			*now = now.Add(time.Hour)
-			want.Fetch, want.Checked = 2, *now
-			got, ok := s.Renew(t.Context(), serve(t, handler), slug, dana, linkedTo(&dana))
-			if !ok || !reflect.DeepEqual(got, want) {
-				t.Errorf("Renew = %+v, %v\nwant %+v", got, ok, want)
+			want.Checked = *now // and not Fetch: nothing of the server came
+			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
+				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
 			if stored := read(t, s); !reflect.DeepEqual(stored, want) {
 				t.Errorf("stored %+v\nwant %+v", stored, want)
@@ -204,13 +249,11 @@ func TestAPageThatIsNotTheServersClearsNothing(t *testing.T) {
 	// hour, also after the hour has passed once.
 	s, now := clock(t)
 	c := serve(t, notFound)
-	for fetch := uint64(1); fetch <= 2; fetch++ {
-		if _, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !ok {
-			t.Error("Renew wrote no copy")
-		}
-		want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: fetch, Checked: *now, NotFoundUntil: now.Add(time.Hour)}
+	for range 2 {
+		renew(t, s, c, dana)
+		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now, NotFoundUntil: now.Add(time.Hour)}
 		if got := read(t, s); !reflect.DeepEqual(got, want) {
-			t.Errorf("fetch %d: got %+v\nwant %+v", fetch, got, want)
+			t.Errorf("got %+v\nwant %+v", got, want)
 		}
 		*now = now.Add(2 * time.Hour)
 	}
@@ -242,22 +285,21 @@ func TestRenewWritesThroughCommit(t *testing.T) {
 	c, unchanged := settingsServer(t, a)
 
 	want := reposettings.Copy{Answer: a, Client: remote.Version, Identity: dana, Fetch: n + 1, LastAnswered: *now, Checked: *now}
-	renew := func() {
+	wantRenewed := func() {
 		t.Helper()
-		got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana))
-		if !ok || !reflect.DeepEqual(got, want) {
-			t.Errorf("Renew = %+v, %v\nwant %+v", got, ok, want)
+		if got := renew(t, s, c, dana); !reflect.DeepEqual(got, want) {
+			t.Errorf("Renew = %+v\nwant %+v", got, want)
 		}
 		if stored := read(t, s); !reflect.DeepEqual(stored, want) {
 			t.Errorf("stored %+v\nwant %+v", stored, want)
 		}
 	}
-	renew()
+	wantRenewed()
 
 	// The second request names the revision, and its 304 renews the answer.
 	*now = now.Add(time.Minute)
 	want.Fetch, want.LastAnswered, want.Checked = n+2, *now, *now
-	renew()
+	wantRenewed()
 	if got := unchanged.Load(); got != 1 {
 		t.Errorf("the server answered 304 %d times, want once", got)
 	}
@@ -269,9 +311,85 @@ func TestRenewSendsNoRevisionOfAnotherLogin(t *testing.T) {
 	commit(t, s, 1, erin, fresh(a))
 	// The new account has the same answer, so its revision would be answered 304.
 	c, _ := settingsServer(t, a)
-	got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana))
-	if !ok || got.Identity != dana || !reflect.DeepEqual(got.Answer, a) {
-		t.Errorf("Renew = %+v, %v; want the answer for the new login", got, ok)
+	if got := renew(t, s, c, dana); got.Identity != dana || !reflect.DeepEqual(got.Answer, a) {
+		t.Errorf("Renew = %+v; want the answer for the new login", got)
+	}
+}
+
+// A number file that was restored from a backup must not have every renewal refused.
+func TestANumberFileBehindACopyHealsAtTheFirstRefusal(t *testing.T) {
+	s, _ := clock(t)
+	commit(t, s, 1000, dana, fresh(answer("true", "project")))
+	if err := os.WriteFile(filepath.Join(s.Dir, "repositories.seq"), []byte("5"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := answer("false", "project")
+	c, _ := settingsServer(t, a)
+	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || err != nil {
+		t.Fatalf("the first Renew = %+v, %v, %v; want it refused", got, written, err)
+	}
+	if got := renew(t, s, c, dana); got.Fetch != 1001 || !reflect.DeepEqual(got.Answer, a) {
+		t.Errorf("the second Renew = %+v; want the answer as fetch 1001", got)
+	}
+}
+
+func TestNoFileOfTheStoreHoldsACredential(t *testing.T) {
+	a := answer("true", "project")
+	var fail atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case fail.Load():
+			w.WriteHeader(http.StatusBadGateway)
+		case r.URL.Path == remote.PathTokenExchange:
+			result(`{"token":"cle_exchanged","expires_at":"2100-01-01T00:00:00Z"}`)(w, r)
+		default:
+			result(quoted(t, a))(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, cfg := range map[string]session.Config{
+		"a token":                          {ServerURL: srv.URL, ServerToken: "clt_token"},
+		"a key and a login in the address": {ServerURL: strings.Replace(srv.URL, "://", "://robot:s3cret@", 1) + "/", ServerKey: "cle_key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fail.Store(false)
+			cfg.ServerCAFile = ca
+			s, _ := clock(t)
+			c := connect(t, cfg)
+			id, ok := reposettings.IdentityOf(cfg)
+			if !ok {
+				t.Fatal("not linked")
+			}
+			if got := renew(t, s, c, id); !reflect.DeepEqual(got.Answer, a) {
+				t.Fatalf("Renew = %+v; want the answer", got)
+			}
+			d := yes()
+			d.Identity = id
+			decide(t, s, d)
+			announce(t, s, id, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
+			fail.Store(true)
+			renew(t, s, c, id)
+
+			names := files(t, s.Dir)
+			if len(names) < 3 { // the copy, the decisions and the number
+				t.Errorf("the files are %q", names)
+			}
+			for _, name := range names {
+				data, err := os.ReadFile(filepath.Join(s.Dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, secret := range []string{"clt_token", "cle_key", "cle_exchanged", "s3cret"} {
+					if strings.Contains(string(data), secret) {
+						t.Errorf("%s holds %q:\n%s", name, secret, data)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -290,8 +408,8 @@ func TestRenewSendsNoRevisionOfAnotherClientVersion(t *testing.T) {
 	})
 	s.Client = "1.0.1"
 	for range 2 { // the second one is of the version that wrote
-		if got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !ok || got.Client != "1.0.1" {
-			t.Errorf("Renew = %+v, %v; want a copy of client 1.0.1", got, ok)
+		if got := renew(t, s, c, dana); got.Client != "1.0.1" {
+			t.Errorf("Renew = %+v; want a copy of client 1.0.1", got)
 		}
 		if stored := read(t, s); stored.Client != "1.0.1" {
 			t.Errorf("the stored copy is of client %q, want 1.0.1", stored.Client)
@@ -302,21 +420,21 @@ func TestRenewSendsNoRevisionOfAnotherClientVersion(t *testing.T) {
 	}
 }
 
-func TestRenewGivesNoCopyOfAnotherLogin(t *testing.T) {
+func TestRenewGivesNothingOfAnotherLogin(t *testing.T) {
 	for name, handler := range map[string]http.HandlerFunc{
 		"a failed fetch":              reply(http.StatusBadGateway, ""),
 		"a 304 that nobody asked for": reply(http.StatusNotModified, ""),
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, _ := clock(t)
-			a := answer("true", "project")
-			commit(t, s, 1, erin, fresh(a))
-			got, ok := s.Renew(t.Context(), serve(t, handler), slug, dana, linkedTo(&dana))
-			if ok || !reflect.DeepEqual(got, reposettings.Copy{}) {
-				t.Errorf("Renew = %+v, %v; want none", got, ok)
+			s, now := clock(t)
+			commit(t, s, 1, erin, fresh(answer("true", "project")))
+			want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now}
+			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
+				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
-			if stored := read(t, s); stored.Identity != erin || !reflect.DeepEqual(stored.Answer, a) {
-				t.Errorf("stored %+v; want the earlier login's answer as it was", stored)
+			want.Answer = nothing
+			if stored := read(t, s); !reflect.DeepEqual(stored, want) {
+				t.Errorf("stored %+v\nwant %+v", stored, want)
 			}
 		})
 	}
@@ -328,9 +446,9 @@ func TestRenewAfterALogoutGivesNoCopy(t *testing.T) {
 	want := commit(t, s, 1, dana, fresh(a))
 	// The machine is unlinked, and its copies are not removed yet.
 	c, _ := settingsServer(t, a)
-	got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(nil))
-	if ok || !reflect.DeepEqual(got, reposettings.Copy{}) {
-		t.Errorf("Renew = %+v, %v; want none", got, ok)
+	got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(nil))
+	if err != nil || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
+		t.Errorf("Renew = %+v, %v, %v; want none and no error", got, written, err)
 	}
 	if stored := read(t, s); !reflect.DeepEqual(stored, want) {
 		t.Errorf("stored %+v\nwant %+v", stored, want)
@@ -343,20 +461,20 @@ func TestRenewRecordsAFetchThatRanOutOfTime(t *testing.T) {
 	s, now := clock(t)
 	want := commit(t, s, 1, dana, fresh(answer("true", "project")))
 	*now = now.Add(time.Hour)
-	want.Fetch, want.Checked = 2, *now
+	want.Checked = *now // and not Fetch: an earlier fetch can still bring an answer
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	got, ok := s.Renew(ctx, serve(t, hang), slug, dana, linkedTo(&dana))
-	if !ok || !reflect.DeepEqual(got, want) {
-		t.Errorf("Renew = %+v, %v\nwant %+v", got, ok, want)
+	got, written, err := s.Renew(ctx, serve(t, hang), slug, dana, linkedTo(&dana))
+	if err != nil || !written || !reflect.DeepEqual(got, want) {
+		t.Errorf("Renew = %+v, %v, %v\nwant %+v", got, written, err, want)
 	}
 }
 
 func TestRenewDoesNotAskForWhatItCannotKeep(t *testing.T) {
 	c := serve(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
 	s, _ := clock(t)
-	if got, ok := s.Renew(t.Context(), c, "..", dana, linkedTo(&dana)); ok {
-		t.Errorf("for an unsafe slug Renew = %+v", got)
+	if got, written, err := s.Renew(t.Context(), c, "..", dana, linkedTo(&dana)); written || err == nil || errors.Is(err, reposettings.ErrLocked) {
+		t.Errorf("for an unsafe slug Renew = %+v, %v, %v; want an error", got, written, err)
 	}
 
 	s.LockWait = 20 * time.Millisecond
@@ -365,9 +483,60 @@ func TestRenewDoesNotAskForWhatItCannotKeep(t *testing.T) {
 		t.Fatal(held, err)
 	}
 	defer release()
-	if got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); ok {
-		t.Errorf("without the lock Renew = %+v", got)
+	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
+		t.Errorf("without the lock Renew = %+v, %v, %v; want ErrLocked", got, written, err)
 	}
+}
+
+// The lock can also be taken while the request is under way.
+func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
+	a := answer("true", "project")
+	t.Run("the lock is held", func(t *testing.T) {
+		s, _ := clock(t)
+		s.LockWait = 20 * time.Millisecond
+		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			release, held, err := statefile.TryLock(filepath.Join(s.Dir, "repositories.lock"))
+			if err != nil || held {
+				t.Error(held, err)
+				return
+			}
+			t.Cleanup(release)
+			result(quoted(t, a))(w, r)
+		})
+		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
+			t.Errorf("Renew = %+v, %v, %v; want ErrLocked", got, written, err)
+		}
+	})
+	t.Run("the write fails", func(t *testing.T) {
+		s, _ := clock(t)
+		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			// A file where the folder of the copies belongs.
+			if err := os.WriteFile(filepath.Join(s.Dir, "repositories"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+			result(quoted(t, a))(w, r)
+		})
+		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || err == nil {
+			t.Errorf("Renew = %+v, %v, %v; want an error", got, written, err)
+		}
+	})
+	t.Run("a later fetch wrote first", func(t *testing.T) {
+		s, _ := clock(t)
+		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			n, err := s.Begin(t.Context())
+			if err == nil {
+				_, _, err = s.Commit(t.Context(), slug, n, dana, linkedTo(&dana), fresh(a))
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			result(quoted(t, answer("false", "project")))(w, r)
+		})
+		got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana))
+		if err != nil || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
+			t.Errorf("Renew = %+v, %v, %v; want none and no error", got, written, err)
+		}
+	})
 }
 
 func TestStale(t *testing.T) {

@@ -60,6 +60,15 @@ func commit(t *testing.T, s reposettings.Store, n uint64, id reposettings.Identi
 	return stored
 }
 
+func begin(t *testing.T, s reposettings.Store) uint64 {
+	t.Helper()
+	n, err := s.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func read(t *testing.T, s reposettings.Store) reposettings.Copy {
 	t.Helper()
 	c, ok := s.Read(slug)
@@ -138,6 +147,45 @@ func TestIdentityOfIsTheServerAndTheCredentialInUse(t *testing.T) {
 	}
 }
 
+func TestTheIdentityIsTheAddressWithoutALogin(t *testing.T) {
+	of := func(address string) reposettings.Identity {
+		t.Helper()
+		id, ok := reposettings.IdentityOf(session.Config{ServerURL: address, ServerToken: "token"})
+		if !ok {
+			t.Fatalf("%q is not linked", address)
+		}
+		return id
+	}
+	plain := of("https://cloud.example")
+	for address, server := range map[string]string{
+		"https://cloud.example":           "https://cloud.example",
+		"https://cloud.example/":          "https://cloud.example",
+		"https://cloud.example//":         "https://cloud.example",
+		"HTTPS://Cloud.Example/":          "https://cloud.example",
+		"https://cloud.example/?a=b#c":    "https://cloud.example",
+		"https://cloud.example/clued/":    "https://cloud.example/clued",
+		"https://cloud.example/Clued%2Fa": "https://cloud.example/Clued%2Fa",
+		"https://cloud.example:8443/":     "https://cloud.example:8443",
+		"http://[::1]:8443":               "http://[::1]:8443",
+	} {
+		if got, want := of(address), (reposettings.Identity{Server: server, Credential: plain.Credential}); got != want {
+			t.Errorf("%q: %+v, want %+v", address, got, want)
+		}
+	}
+	login, other := of("https://robot:s3cret@cloud.example/"), of("https://robot:changed@cloud.example/")
+	if login.Server != plain.Server || other.Server != plain.Server {
+		t.Errorf("with a login the servers are %q and %q", login.Server, other.Server)
+	}
+	if login.Credential == plain.Credential || login.Credential == other.Credential {
+		t.Error("another login in the address has the same fingerprint")
+	}
+	for _, address := range []string{"cloud.example", "cloud.example:8443", "//cloud.example", "://x", "https://", "https://:8443"} {
+		if id, ok := reposettings.IdentityOf(session.Config{ServerURL: address, ServerToken: "token"}); ok || id != (reposettings.Identity{}) {
+			t.Errorf("%q: %+v, %v; want not linked", address, id, ok)
+		}
+	}
+}
+
 func TestBeginGivesEachFetchItsOwnNumber(t *testing.T) {
 	s, _ := clock(t)
 	s.LockWait = time.Minute
@@ -208,6 +256,66 @@ func TestCommitRefusesAnEarlierFetch(t *testing.T) {
 	}
 }
 
+func TestAFailedLaterFetchDoesNotShutOutAnEarlierAnswer(t *testing.T) {
+	old, a := answer("false", "project"), answer("true", "project")
+	for name, tc := range map[string]struct {
+		over  bool // over a copy that holds an answer
+		quick reposettings.Outcome
+	}{
+		"Failed":                          {true, reposettings.Outcome{Kind: reposettings.Failed}},
+		"Failed, no copy":                 {false, reposettings.Outcome{Kind: reposettings.Failed}},
+		"NoRoute":                         {true, reposettings.Outcome{Kind: reposettings.NoRoute}},
+		"NoRoute, no copy":                {false, reposettings.Outcome{Kind: reposettings.NoRoute}},
+		"a 304 that confirmed nothing":    {true, reposettings.Outcome{Kind: reposettings.Same, Revision: "another"}},
+		"a 304 without a copy to confirm": {false, reposettings.Outcome{Kind: reposettings.Same}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, now := clock(t)
+			if tc.over {
+				commit(t, s, begin(t, s), dana, fresh(old))
+			}
+			slow, quick := begin(t, s), begin(t, s)
+			*now = now.Add(time.Minute)
+			if got := commit(t, s, quick, dana, tc.quick); !got.Checked.Equal(*now) {
+				t.Errorf("Checked is %v, want %v", got.Checked, *now)
+			}
+			want := reposettings.Copy{Answer: a, Client: remote.Version, Identity: dana, Fetch: slow, LastAnswered: *now, Checked: *now}
+			if got := commit(t, s, slow, dana, fresh(a)); !reflect.DeepEqual(got, want) {
+				t.Errorf("got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestAnEarlierFetchStillLosesToALaterAnswer(t *testing.T) {
+	a := answer("true", "project")
+	for name, answered := range map[string]reposettings.Outcome{
+		"Fresh":    fresh(a),
+		"Same":     {Kind: reposettings.Same, Revision: a.Revision},
+		"Gone":     {Kind: reposettings.Gone},
+		"NotFound": {Kind: reposettings.NotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, now := clock(t)
+			commit(t, s, begin(t, s), dana, fresh(a))
+			slow, quick := begin(t, s), begin(t, s)
+			want := commit(t, s, quick, dana, answered)
+			if want.Fetch != quick {
+				t.Errorf("Fetch is %d, want %d", want.Fetch, quick)
+			}
+			*now = now.Add(time.Minute)
+			for _, late := range []reposettings.Outcome{fresh(answer("false", "project")), {Kind: reposettings.Failed}} {
+				if _, written, err := s.Commit(t.Context(), slug, slow, dana, linkedTo(&dana), late); written || err != nil {
+					t.Errorf("Commit of kind %d = %v, %v; want false", late.Kind, written, err)
+				}
+				if got := read(t, s); !reflect.DeepEqual(got, want) {
+					t.Errorf("kind %d changed the copy to %+v", late.Kind, got)
+				}
+			}
+		})
+	}
+}
+
 func TestA304RenewsTheAnswer(t *testing.T) {
 	s, now := clock(t)
 	a := answer("true", "project")
@@ -228,16 +336,20 @@ func TestA304ForAnotherRevisionRenewsNothing(t *testing.T) {
 		before reposettings.Outcome
 		id     reposettings.Identity
 		then   reposettings.Outcome
+		keeps  bool
 	}{
-		"another revision": {fresh(a), dana, same("another")},
-		"another identity": {fresh(a), erin, same(a.Revision)},
-		"a cleared copy":   {reposettings.Outcome{Kind: reposettings.Gone}, dana, same("")},
+		"another revision": {fresh(a), dana, same("another"), true},
+		"another identity": {fresh(a), erin, same(a.Revision), false},
+		"a cleared copy":   {reposettings.Outcome{Kind: reposettings.Gone}, dana, same(""), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, now := clock(t)
 			want := commit(t, s, 1, dana, tc.before)
 			*now = now.Add(time.Minute)
-			want.Fetch, want.Checked = 2, *now
+			if !tc.keeps {
+				want = reposettings.Copy{Answer: nothing, Identity: tc.id, Fetch: 1}
+			}
+			want.Checked = *now
 			if got := commit(t, s, 2, tc.id, tc.then); !reflect.DeepEqual(got, want) {
 				t.Errorf("got %+v\nwant %+v", got, want)
 			}
@@ -312,6 +424,93 @@ func TestMarksFollowTheAnswer(t *testing.T) {
 				t.Errorf("GuidanceShown %q, AskedSession %q; want %q, %q", c.GuidanceShown, c.AskedSession, guidance, asked)
 			}
 		})
+	}
+}
+
+func TestAnotherIdentitysCopyIsDroppedByAnyOutcome(t *testing.T) {
+	a := answer("true", "project")
+	other := answer("false", "project")
+	for name, tc := range map[string]struct {
+		o    reposettings.Outcome
+		want reposettings.Copy // without Identity and Checked
+	}{
+		"Failed":   {reposettings.Outcome{Kind: reposettings.Failed}, reposettings.Copy{Answer: nothing, Fetch: 1}},
+		"NoRoute":  {reposettings.Outcome{Kind: reposettings.NoRoute}, reposettings.Copy{Answer: nothing, Fetch: 1, NotFoundUntil: start.Add(time.Hour)}},
+		"Same":     {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, reposettings.Copy{Answer: nothing, Fetch: 1}},
+		"Gone":     {reposettings.Outcome{Kind: reposettings.Gone}, reposettings.Copy{Answer: nothing, Fetch: 2}},
+		"NotFound": {reposettings.Outcome{Kind: reposettings.NotFound}, reposettings.Copy{Answer: nothing, Fetch: 2, NotFoundUntil: start.Add(time.Hour)}},
+		"Fresh":    {fresh(other), reposettings.Copy{Answer: other, Client: remote.Version, Fetch: 2, LastAnswered: start}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			commit(t, s, 1, dana, fresh(a))
+			announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
+			tc.want.Identity, tc.want.Checked = erin, start
+			got := commit(t, s, 2, erin, tc.o)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %+v\nwant %+v", got, tc.want)
+			}
+			if got.Stale(start, erin) {
+				t.Error("the copy is stale at once")
+			}
+		})
+	}
+}
+
+// A yes to the user's own value is none to the same value from a workspace.
+func TestMarksHoldForOneAuthority(t *testing.T) {
+	s, _ := clock(t)
+	a := answer("true", "project")
+	commit(t, s, 1, dana, fresh(a))
+	announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
+	a.Workspace, a.WorkspaceID = "Acme", "w1a2b3"
+	a = a.WithRevision()
+	c := commit(t, s, 2, dana, fresh(a))
+	if c.Announced != nil || c.GuidanceShown != "" || c.AskedSession != "s1" {
+		t.Errorf("the marks are %+v, GuidanceShown %q, AskedSession %q; want only s1", c.Announced, c.GuidanceShown, c.AskedSession)
+	}
+	// Under the workspace they are made again, and stay.
+	announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "")
+	if c := commit(t, s, 3, dana, fresh(a)); len(c.Announced) != 1 || c.GuidanceShown != a.GuidanceRevision() {
+		t.Errorf("the marks are %+v, GuidanceShown %q; want both kept", c.Announced, c.GuidanceShown)
+	}
+}
+
+// In a hook the working directory is the repository, which could hold such files.
+func TestAStoreWithoutAnAbsoluteFolderReadsAndWritesNothing(t *testing.T) {
+	planted, _ := clock(t)
+	commit(t, planted, 1, dana, fresh(answer("true", "project")))
+	decide(t, planted, yes())
+	t.Chdir(planted.Dir)
+	before := files(t, planted.Dir)
+	want := read(t, planted)
+	for _, dir := range []string{"", ".", filepath.Join("..", filepath.Base(planted.Dir))} {
+		s := reposettings.Store{Dir: dir}
+		if c, ok := s.Read(slug); ok || !reflect.DeepEqual(c, reposettings.Copy{}) {
+			t.Errorf("%q: Read = %+v, %v", dir, c, ok)
+		}
+		wantDecided(t, s, yes(), false, false)
+		if n, err := s.Begin(t.Context()); err == nil {
+			t.Errorf("%q: Begin = %d", dir, n)
+		}
+		if _, written, err := s.Commit(t.Context(), slug, 2, dana, linkedTo(&dana), reposettings.Outcome{Kind: reposettings.Gone}); written || err == nil {
+			t.Errorf("%q: Commit = %v, %v; want an error", dir, written, err)
+		}
+		if err := s.Announce(t.Context(), slug, dana, nil, "", "s1"); err == nil {
+			t.Errorf("%q: Announce is no error", dir)
+		}
+		if err := s.Decide(t.Context(), yes(), linkedTo(&dana)); err == nil {
+			t.Errorf("%q: Decide is no error", dir)
+		}
+		if err := s.Logout(t.Context()); err == nil {
+			t.Errorf("%q: Logout is no error", dir)
+		}
+		if got := files(t, planted.Dir); !reflect.DeepEqual(got, before) {
+			t.Fatalf("%q: the files were %q and are %q", dir, before, got)
+		}
+		if got := read(t, planted); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: the copy became %+v", dir, got)
+		}
 	}
 }
 
@@ -417,7 +616,7 @@ func TestGoneClearsTheCopy(t *testing.T) {
 func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	failed := reposettings.Outcome{Kind: reposettings.Failed}
 	s, now := clock(t)
-	want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 1, Checked: *now}
+	want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now}
 	if got := commit(t, s, 1, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("without a copy: got %+v\nwant %+v", got, want)
 	}
@@ -427,7 +626,7 @@ func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
 	want = read(t, s)
 	*now = now.Add(time.Minute)
-	want.Fetch, want.Checked = 3, *now
+	want.Checked = *now // and Fetch stays 2
 	if got := commit(t, s, 3, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
@@ -534,7 +733,7 @@ func TestAnUnreadableCopyCountsAsMissing(t *testing.T) {
 		if c, ok := s.Read(slug); ok {
 			t.Errorf("Read of %q = %+v; want none", content, c)
 		}
-		want := reposettings.Copy{Answer: nothing, Identity: dana, Fetch: 1, Checked: *now}
+		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now}
 		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Failed}); !reflect.DeepEqual(got, want) {
 			t.Errorf("over %q Commit wrote %+v", content, got)
 		}
