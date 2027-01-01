@@ -5,7 +5,7 @@ type: dsgn
 status: ready
 priority: "3"
 created: "2027-01-01T00:17:49.813Z"
-updated: "2027-01-01T16:21:51.197Z"
+updated: "2027-01-01T17:46:23.285Z"
 tags:
   - config
   - cloud
@@ -124,7 +124,7 @@ Each field keeps who changed it last and when. The rules live in `account/`, bes
 | `guidance` | owner, admin | owner, admin | its user |
 | `notes` | owner, admin | owner, admin, member | its user |
 
-On input a key outside the allow-list is refused, as are a value of the wrong type, a pattern that does not compile as RE2, more than 20 patterns or 50 paths, and a text past its limit. Both texts are masked with the built-in credential rules before they are stored, so a pasted token never reaches the members' machines. A change to `settings` or `guidance` is an audit event of the workspace and is mailed to its members; a change to `notes` is an audit event. The records of a project stay when it is unbound and apply again when it is bound again; deleting the workspace removes them.
+On input a key outside the allow-list is refused, as are a value of the wrong type, a pattern that does not compile as RE2, more than 20 patterns or 50 paths, and a text past its limit. An entry of `excludePaths` is a folder of the repository: a path relative to its top folder, written with slashes, where a match covers everything below it; an absolute path, `~`, `..`, `**` and a backslash are refused, as are a blank entry and a pattern that can match without taking a character (`a*`). The limits hold for one scope's input. Both texts are masked with the built-in credential rules before they are stored, so a pasted token never reaches the members' machines. A change to `settings` or `guidance` is an audit event of the workspace and is mailed to its members; a change to `notes` is an audit event. The records of a project stay when it is unbound and apply again when it is bound again; deleting the workspace removes them.
 
 ### The resolution (Clued Cloud, `account/`)
 
@@ -149,7 +149,7 @@ One function answers for a user and a slug:
   "settings": {
     "redactAtCapture": {"value": true, "from": "policy"},
     "codeSync": {"value": true, "from": "project"},
-    "excludePaths": {"entries": [{"value": "**/fixtures/customers/**", "from": "workspace"}]}
+    "excludePaths": {"entries": [{"value": "fixtures/customers", "from": "workspace"}]}
   },
   "notes": [
     {"from": "workspace", "name": "Acme", "text": "…", "updated_at": "…"},
@@ -180,7 +180,7 @@ One function answers for a user and a slug:
 Every hook call works in one order: it finds the repository from its event; at a session start it renews the copy (not in a memory engine's own run); it builds the configuration; it runs the listeners. No listener reads the configuration before that. The configuration, later over earlier: clued's defaults, `config.json`, the answer's values of the project and the workspace, the answer's `policy` values, the environment variables.
 
 - From the answer only allow-listed keys with a value of the right type are taken; anything else is ignored, so a newer Clued Cloud can not break an older client.
-- The joined lists get the machine's entries and the answer's.
+- The joined lists get the machine's entries and the answer's, each entry that is valid alone. An `excludePaths` entry of a workspace or a project is resolved against the repository's top folder; one from `policy` is applied as written, as today.
 - A value **loosens** when it is looser than the machine's own, in the direction the allow-list gives for the key. It is held back, and the machine's own value applies, until this machine has announced it (see "The session-start message"). A value announced at a session start applies from the session's next hook call; the session-start event itself is captured with the machine's own value. A `policy` value never loosens.
 - A repository's committed `codeSync: false` still opts it out of code sync, whatever the answer says.
 
@@ -192,7 +192,7 @@ The result records each key whose value differs from the machine's own, with its
 |---|---|---|---|
 | `redactAtCapture` | boolean | replaced | `false` |
 | `redactPatterns` | list of RE2 patterns | joined | never |
-| `excludePaths` | list of globs | joined | never |
+| `excludePaths` | list of folders of the repository (globs, relative to its top folder) | joined | never |
 | `captureContent` | boolean | replaced | `true` |
 | `captureLinks` | boolean | replaced | `true` |
 | `codeSync` | boolean | replaced | `true` |
@@ -282,6 +282,7 @@ Each field shows who changed it last and when. Beside a value that loosens, the 
 - **Reviewed by:** codex (OpenAI, gpt-6.3-astra), 2027-01-01, with the clued repository at v1.2.96 to read. Six findings, all taken in: four as changes of the design and two as decisions of the owner.
 - **Reviewed by:** antigravity (Google, gemini-helium-high), 2027-01-01, the text alone. Eight findings, all taken in as changes of the design; none changed a decision of the owner.
 - **Checked against the code while planning, 2027-01-01:** Codex's adapter shows no hook message at a session start, so the notice to the user comes with the first prompt there; the client has no account id of its own, so the credential's fingerprint stands for the account; Clued Cloud has no test that drives the command line, so the end-to-end test uses the module's client.
+- **Changed while building, 2027-01-01:** an `excludePaths` entry of a workspace or a project is a path relative to the repository's top folder. The client's matcher takes absolute paths and knows no `**`, so an entry such as `**/fixtures/customers/**` would have excluded nothing while the app showed it as set. The limits of 20 patterns and 50 paths are for one scope's input, and a client keeps each entry of an answer that is valid alone, so that one bad entry never drops a protecting list. A blank pattern, and one that can match without taking a character (`a*`, `\b\d*\b`), is refused when a scope saves it, since it would put the mask between the characters of everything captured; a client keeps every pattern that compiles, and the redactor is unchanged.
 
 ## Testing
 
