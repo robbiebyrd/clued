@@ -158,7 +158,7 @@ const (
 // the first line not stored. A cancelled ctx ends the pass before the next
 // file, with its error.
 func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp) (map[string]FileStamp, Counts, error) {
-	return MirrorArtifactsWithProgress(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, FileStamp, bool) {})
+	return MirrorArtifactsWithProgress(ctx, store, nil, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, FileStamp, bool) {})
 }
 
 // Progress is told what a pass has done with a file, as soon as it is done:
@@ -168,15 +168,17 @@ func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 type Progress func(key string, stamp FileStamp, refused bool)
 
 // MirrorArtifactsWithProgress is MirrorArtifacts for a caller that may not see
-// it return.
-func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
-	return mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
+// it return. stores, when it is not nil, gives the store of each line of a subagent
+// transcript by its folder (Router). One that has none fails like one that could not be
+// stored. The blobs, which name no folder, go to store.
+func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, stores StoreFor, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
+	return mirrorArtifacts(ctx, store, stores, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
 }
 
 // mirrorArtifacts is MirrorArtifactsWithProgress that tells tooLarge the file
 // and the numbers of the lines it passes.
-func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
-	m := &mirror{ctx: ctx, store: store, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
+func mirrorArtifacts(ctx context.Context, store session.Store, stores StoreFor, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
+	m := &mirror{ctx: ctx, store: store, stores: stores, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
 	if seen == nil {
 		m.prev = map[string]FileStamp{}
 	}
@@ -230,6 +232,7 @@ func join(dir, name string) string {
 type mirror struct {
 	ctx        context.Context
 	store      session.Store
+	stores     StoreFor
 	accountID  string
 	sessionID  string
 	host       *session.HostInfo
@@ -484,25 +487,33 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	if err != nil {
 		return fail(OpRead, err)
 	}
+	route := NewRouter(m.store, m.stores, path, st.Offset)
 	// Decoded part by part: a file can be long.
 	for part := range slices.Chunk(lines, linebatch.MaxLines) {
 		decoded := make([]session.SubagentLine, len(part))
 		for i, l := range part {
 			decoded[i] = session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + i, Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
 		}
-		for _, batch := range linebatch.Split(decoded) {
-			tooLarge, err := linebatch.Refused(m.store.UpsertSubagentLines(m.ctx, batch))
+		for len(decoded) > 0 {
+			store, run, err := Next(m.ctx, route, decoded)
 			if err != nil {
 				return fail(OpStore, err)
 			}
-			if len(tooLarge) > 0 {
-				m.tooLarge(key, tooLarge)
+			decoded = decoded[len(run):]
+			for _, batch := range linebatch.Split(run) {
+				tooLarge, err := linebatch.Refused(store.UpsertSubagentLines(m.ctx, batch))
+				if err != nil {
+					return fail(OpStore, err)
+				}
+				if len(tooLarge) > 0 {
+					m.tooLarge(key, tooLarge)
+				}
+				m.counts.TooLarge += len(tooLarge)
+				m.counts.Subagents += len(batch) - len(tooLarge)
+				st.Seq += len(batch)
+				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+				m.progress(key, FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}, false)
 			}
-			m.counts.TooLarge += len(tooLarge)
-			m.counts.Subagents += len(batch) - len(tooLarge)
-			st.Seq += len(batch)
-			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
-			m.progress(key, FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}, false)
 		}
 	}
 	st.Offset = end // trailing blank lines, or none read
@@ -529,7 +540,7 @@ func WatchArtifacts(sessionID, sessionDir, fileHistoryPath, accountID string, ho
 	return poll(opts, func() bool {
 		var counts Counts
 		var err error
-		seen, counts, err = mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryPath, host, seen, func(string, FileStamp, bool) {}, tooLarge)
+		seen, counts, err = mirrorArtifacts(ctx, store, nil, accountID, sessionID, sessionDir, fileHistoryPath, host, seen, func(string, FileStamp, bool) {}, tooLarge)
 		for _, fe := range FileErrors(err) {
 			if fe.Op == OpStore {
 				opts.Logger.Error("store artifact failed", "session_id", sessionID, "artifact", fe.Key, "err", fe.Err)

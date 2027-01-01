@@ -35,6 +35,8 @@ type relayServer struct {
 	mu       sync.Mutex
 	requests map[string]int
 	order    []string // the requests, as they arrived
+	// answer, when set, takes a request before the server.
+	answer func(w http.ResponseWriter, r *http.Request) bool
 }
 
 func newRelayServer(t *testing.T, store session.Store) *relayServer {
@@ -51,7 +53,11 @@ func newRelayServer(t *testing.T, store session.Store) *relayServer {
 		s.mu.Lock()
 		s.requests[r.Method+" "+r.URL.Path]++
 		s.order = append(s.order, r.Method+" "+r.URL.Path)
+		answer := s.answer
 		s.mu.Unlock()
+		if answer != nil && answer(w, r) {
+			return
+		}
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(s.srv.Close)

@@ -197,24 +197,38 @@ type writesOf struct {
 	note   func(folder, write string)
 }
 
-func (w writesOf) UpsertSession(ctx context.Context, in session.Session) error {
+func (w *writesOf) UpsertSession(ctx context.Context, in session.Session) error {
 	w.note(w.folder, "record of "+in.SessionID)
 	return w.Store.UpsertSession(ctx, in)
 }
 
-func (w writesOf) SetModel(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
+func (w *writesOf) SetModel(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
 	w.note(w.folder, "model "+model)
 	return w.Store.SetModel(ctx, account, id, model, at)
 }
 
-func (w writesOf) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+func (w *writesOf) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	w.note(w.folder, "lines of "+lines[0].SessionID)
 	return w.Store.UpsertTranscriptLines(ctx, lines)
 }
 
-func (w writesOf) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+func (w *writesOf) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	w.note(w.folder, "lines of "+lines[0].SubagentID)
 	return w.Store.UpsertSubagentLines(ctx, lines)
+}
+
+// storeOfEach is a StoreFor with one store for each folder. One in untold has none.
+func storeOfEach(st session.Store, untold map[string]error, note func(folder, write string)) func(context.Context, string) (session.Store, error) {
+	stores := map[string]session.Store{}
+	return func(_ context.Context, cwd string) (session.Store, error) {
+		if err := untold[cwd]; err != nil {
+			return nil, err
+		}
+		if stores[cwd] == nil {
+			stores[cwd] = &writesOf{st, cwd, note}
+		}
+		return stores[cwd], nil
+	}
 }
 
 // storesFor gives each folder a store of its own over the server. What it returns gives
@@ -227,15 +241,10 @@ func (f *codexFixture) storesFor(untold map[string]error) (written func() []stri
 			notes = append(notes, text)
 		}
 	}
-	f.c.Store = writesOf{f.st, "own", note}
-	f.c.StoreFor = func(_ context.Context, cwd string) (session.Store, error) {
-		if err := untold[cwd]; err != nil {
-			return nil, err
-		}
-		return writesOf{f.st, cwd, note}, nil
-	}
+	f.c.Store = &writesOf{f.st, "own", note}
+	f.c.StoreFor = storeOfEach(f.st, untold, note)
 	f.c.Sample = func(_ context.Context, st session.Store, in limits.Input, _ time.Time) {
-		note(st.(writesOf).folder, "sample of "+in.SessionID)
+		note(st.(*writesOf).folder, "sample of "+in.SessionID)
 	}
 	return func() []string {
 		out := notes
@@ -2240,8 +2249,9 @@ func TestCodexLimitsSample(t *testing.T) {
 	}
 }
 
-// The lines of a file, and what they say of its session, go the way of the folder that
-// the file began in, whichever repository the hook is in.
+// Each line of a file, and what it says of its session, goes the way of the folder that
+// the turn was in, and the session's record that of the folder that the file began in,
+// whichever repository the hook is in.
 func TestARolloutFileGoesThroughTheStoreOfItsFolder(t *testing.T) {
 	files := func(f *codexFixture) (named string) {
 		named = f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/one", 1)+codexTurn("/two", "gpt-one"))
@@ -2254,9 +2264,10 @@ func TestARolloutFileGoesThroughTheStoreOfItsFolder(t *testing.T) {
 		written := f.storesFor(nil)
 		f.clean(files(f))
 		want := []string{
-			"/one lines of " + codexThread, "/one model gpt-one", "/one record of " + codexThread,
-			"/two lines of " + codexChild, "/two lines of " + codexOther, "/two model gpt-two", "/two record of " + codexThread, "/two record of " + codexOther, "/two sample of " + codexOther,
+			"/one lines of " + codexThread, "/one record of " + codexThread,
+			"/two lines of " + codexThread, "/two lines of " + codexChild, "/two lines of " + codexOther, "/two model gpt-one", "/two model gpt-two", "/two record of " + codexThread, "/two record of " + codexOther, "/two sample of " + codexOther,
 		}
+		slices.Sort(want)
 		if got := written(); !slices.Equal(got, want) {
 			t.Errorf("written = %q, want %q", got, want)
 		}
@@ -2339,6 +2350,27 @@ func TestARolloutFileWhoseStoreIsNotToldWaits(t *testing.T) {
 		delete(untold, "/two")
 		f.clean() // an event of another session
 		f.same(codexThread, "", text, more)
+	})
+	t.Run("from the turn in that folder on", func(t *testing.T) {
+		f := newCodexFixture(t)
+		untold := notTold()
+		f.storesFor(untold)
+		one := rollout(codexThread, codexThread, created, "/one", 1) + codexTurn("/one", "gpt-one") + codexLines("one", 2)
+		two := codexTurn("/two", "gpt-two") + codexLines("two", 2) + codexTurn("/one", "gpt-one") + codexLines("again", 1)
+		path := f.write(codexName("10-00-00", codexThread), one+two)
+		for range 2 {
+			if rep := f.relay(path); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not told") || strings.Contains(rep.Notes[0], "/two") {
+				t.Errorf("notes = %q, want one, without the folder", rep.Notes)
+			}
+			f.same(codexThread, "", one)
+		}
+		delete(untold, "/two")
+		written := f.storesFor(untold)
+		f.clean() // an event of another session
+		f.same(codexThread, "", one, two)
+		if got := written(); !slices.Contains(got, "/one lines of "+codexThread) || !slices.Contains(got, "/two lines of "+codexThread) || !slices.Contains(got, "/two model gpt-two") {
+			t.Errorf("written = %q, want each turn by its folder", got)
+		}
 	})
 	t.Run("the file before it", func(t *testing.T) {
 		f := newCodexFixture(t)

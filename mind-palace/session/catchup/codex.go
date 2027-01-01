@@ -54,10 +54,12 @@ const (
 // the next run.
 type Codex struct {
 	Store session.Store
-	// StoreFor, when set, gives the store for what is sent of a file, and written of its
-	// session, by the folder that the file's first line names: most of the files are not
-	// of the repository that Store is set up for. After an error the file is left for
-	// the next run. The stores have the same sessions as Store, which is used when nil.
+	// StoreFor, when set, gives the store for the lines of a file, and what they say of its
+	// session, by the folder that they were written in (codex.Line.Cwd), and for the
+	// session's record by the one that the file's first line names: most of the files are
+	// not of the repository that Store is set up for. After an error the file is left for
+	// the next run from that line on. The stores have the same sessions as Store, which is
+	// used when nil. Folders with one store give the same one.
 	StoreFor  func(ctx context.Context, cwd string) (session.Store, error)
 	AccountID string
 	Host      *session.HostInfo
@@ -605,6 +607,9 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		Looked: r.loadLooked(id),
 		Left:   r.left,
 	}
+	if r.StoreFor != nil {
+		s.capture.StoreFor = r.storeFor
+	}
 	f, _ := s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
@@ -639,7 +644,7 @@ type codexSession struct {
 type codexSample struct {
 	limits.Input
 	at    time.Time
-	store session.Store // that of the file
+	store session.Store // that of the line
 }
 
 // limit ends the work on the file when the run's time is over.
@@ -668,9 +673,8 @@ func (s *codexSession) End(ctx context.Context, rel string) (int, error) {
 	return f.FirstSeq + f.Lines, nil
 }
 
-// storeOf is the store for what goes out of the file at rel. The error is
-// codex.ErrWait when that cannot be told, which is a note once in a run, and else what
-// is wrong with the file's first line.
+// storeOf is the store for the record of the session of the file at rel. The error is
+// that of storeFor, or what is wrong with the file's first line.
 func (r *codexRun) storeOf(ctx context.Context, rel string) (session.Store, error) {
 	if r.StoreFor == nil {
 		return r.Store, nil
@@ -679,7 +683,12 @@ func (r *codexRun) storeOf(ctx context.Context, rel string) (session.Store, erro
 	if err != nil {
 		return nil, err
 	}
-	st, err := r.StoreFor(ctx, m.Cwd)
+	return r.storeFor(ctx, m.Cwd)
+}
+
+// storeFor is StoreFor. Its error is codex.ErrWait, which is a note once in a run.
+func (r *codexRun) storeFor(ctx context.Context, cwd string) (session.Store, error) {
+	st, err := r.StoreFor(ctx, cwd)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.note("a rollout file of Codex waits: %v", err)
@@ -691,8 +700,8 @@ func (r *codexRun) storeOf(ctx context.Context, rel string) (session.Store, erro
 
 // pull sends what the file has more than the server, and keeps what is to be
 // known of it at the next look. The size and the time are of before the read,
-// so that what is written during it is a change. Of a file that has no store now
-// (storeOf) nothing is kept: the next run finds it as it was.
+// so that what is written during it is a change. Of a file that has no store now for
+// its record (storeOf) nothing is kept: the next run finds it as it was.
 func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error) {
 	info, err := os.Lstat(filepath.Join(string(s.run.Root), rel))
 	if err != nil {

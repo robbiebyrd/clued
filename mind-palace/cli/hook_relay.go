@@ -86,6 +86,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	problems := &problems{}
 	svc, excluded := relayService(cfg, configDir, store, problems)
 	a.storeByFolder(svc)
+	svc.Session, svc.Folder = sid, callFolder(ev)
 	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
@@ -98,7 +99,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
-			Exclusion: excluded,
+			Exclusion: excluded, StoreFor: svc.StoreFor,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.
@@ -147,7 +148,8 @@ func (a *App) holdCapture(cfg session.Config, ev *agenthook.Event, event session
 	if !session.SafeID(ev.Session.ID) {
 		return unsafeSession(ev)
 	}
-	svc := &ingest.Service{AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath}
+	svc := &ingest.Service{AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath,
+		Session: ev.Session.ID, Folder: callFolder(ev)}
 	if err := svc.Hold(event); err != nil {
 		return fmt.Errorf("%s session=%s: the event is lost, it cannot be put into the write-ahead log: %w", ev.NativeName, ev.Session.ID, err)
 	}
@@ -162,9 +164,19 @@ func unsafeSession(ev *agenthook.Event) error {
 	return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", ev.NativeName, ev.Session.ID)
 }
 
+// callFolder is the folder of the event: the one it names, and else that in which the
+// agent ran the hook. It is "" when that is not known either.
+func callFolder(ev *agenthook.Event) string {
+	if ev.Session.CWD != "" {
+		return ev.Session.CWD
+	}
+	dir, _ := os.Getwd()
+	return dir
+}
+
 // storeByFolder has what svc sends beside the hook's own event, the waiting events and
-// the lines of Codex's files, go out under the settings of its own repository. Without
-// an identity of the server nothing is set for any.
+// the lines of the transcripts and of Codex's files, go out under the settings of its own
+// repository. Without an identity of the server nothing is set for any.
 func (a *App) storeByFolder(svc *ingest.Service) {
 	if _, linked := reposettings.IdentityOf(a.sessionConfig()); linked {
 		svc.StoreFor, svc.LinksFor = a.storeFor, a.linksFor

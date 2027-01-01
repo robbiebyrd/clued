@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -924,4 +925,55 @@ type endingTouch struct {
 func (s endingTouch) TouchSession(ctx context.Context, account, id string, at time.Time) error {
 	s.end()
 	return s.Store.TouchSession(ctx, account, id, at)
+}
+
+// Without a folder in the event it is that of the hook, which the log has, and without that
+// what belongs to the session of the present event goes the way of this one.
+func TestAWaitingEventWithoutAFolder(t *testing.T) {
+	event := func(id string) session.Doc { return session.Doc{"session_id": id, "hook_event_name": "Notification"} }
+	f := newFixture(t)
+	s := f.storesFor()
+	f.svc.Folder, f.svc.Session = "/call", "held"
+	if err := f.svc.Hold(event("held")); err != nil {
+		t.Fatal(err)
+	}
+	own := f.svc.Store
+	f.svc.Store, f.svc.Session = failingInserts{f.store}, "buffered"
+	f.svc.Logger = slog.New(slog.DiscardHandler)
+	if _, err := f.svc.Handle(context.Background(), event("buffered")); !errors.Is(err, ErrBuffered) {
+		t.Fatal(err)
+	}
+	f.svc.Store, f.svc.Session = own, "named"
+	named := event("named")
+	named["cwd"] = "/a"
+	if err := f.svc.Hold(named); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Hold(event("another")); err != nil { // as a limits sample of another session
+		t.Fatal(err)
+	}
+	lines, _ := f.waiting(t)
+	if len(lines) != 4 || strings.Contains(lines[3], FolderField) || !strings.Contains(lines[0], `"`+FolderField+`":"/call"`) || !strings.Contains(lines[1], FolderField) || strings.Contains(lines[2], FolderField) {
+		t.Fatalf("waiting = %q, want the folder with those of the call's session that name none", lines)
+	}
+	f.wait(t, event("present"), time.Now().Add(-time.Minute)) // as an older version wrote it
+	s.written = map[string][]string{}
+	f.svc.Session = "present"
+	f.svc.MayStore = func(_ context.Context, ev session.Doc) error {
+		if _, has := ev[FolderField]; has {
+			t.Errorf("the field of the log is taken for one of the event: %v", ev)
+		}
+		return nil
+	}
+	f.flush(t)
+	for id, want := range map[string]string{"held": "[/call] event", "buffered": "[/call] event", "named": "[/a] event", "present": "own event", "another": "[] event"} {
+		if !slices.Contains(s.written[id], want) {
+			t.Errorf("%s: written = %q, want %q", id, s.written[id], want)
+		}
+	}
+	for _, ev := range hookEvents(t, f.store) {
+		if _, has := ev[FolderField]; has || ev["cwd"] != nil && ev["cwd"] != "/a" {
+			t.Errorf("stored = %v, want the event as it came", ev)
+		}
+	}
 }

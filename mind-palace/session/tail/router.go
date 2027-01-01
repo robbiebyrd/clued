@@ -1,0 +1,129 @@
+package tail
+
+import (
+	"bytes"
+	"context"
+	"os"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+// StoreFor gives the store for what came from the folder cwd. Folders whose data is
+// treated alike have one store, which can be compared. After an error what came from
+// there has to wait.
+type StoreFor func(ctx context.Context, cwd string) (session.Store, error)
+
+// Router tells through which store each line of one transcript of Claude Code goes: that
+// of the folder that the line names (its cwd). A line that names none is of the folder of
+// the line before it, and of the session's own store when there is none.
+type Router struct {
+	own    session.Store
+	stores StoreFor
+	path   string
+	offset int64
+	// cwd and store are those of the last line that Next gave, once begun.
+	begun bool
+	cwd   string
+	store session.Store
+}
+
+// NewRouter is the router for the lines of the file at path from offset on. Without
+// stores all go to own.
+func NewRouter(own session.Store, stores StoreFor, path string, offset int64) *Router {
+	return &Router{own: own, stores: stores, path: path, offset: offset}
+}
+
+// Next is the store of the first of the lines, and those from it on that go there too.
+// lines are the next ones of the file, at least one. The error means that the first has
+// to wait.
+func Next[T session.TranscriptLine | session.SubagentLine](ctx context.Context, r *Router, lines []T) (session.Store, []T, error) {
+	if r.stores == nil {
+		return r.own, lines, nil
+	}
+	var store session.Store
+	for i, l := range lines {
+		cwd, to, err := r.of(ctx, lineOf(l))
+		if i > 0 && (err != nil || to != store) {
+			return store, lines[:i:i], nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		r.begun, r.cwd, r.store, store = true, cwd, to, to
+	}
+	return store, lines, nil
+}
+
+// of is the folder and the store of the line after the last one.
+func (r *Router) of(ctx context.Context, line any) (cwd string, to session.Store, err error) {
+	if cwd = folderOf(line); cwd == "" {
+		cwd = r.cwd
+		if !r.begun {
+			if cwd, err = folderBefore(r.path, r.offset); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	switch {
+	case cwd == "":
+		return "", r.own, nil
+	case r.begun && cwd == r.cwd:
+		return cwd, r.store, nil
+	}
+	to, err = r.stores(ctx, cwd)
+	return cwd, to, err
+}
+
+func lineOf[T session.TranscriptLine | session.SubagentLine](line T) any {
+	switch l := any(line).(type) {
+	case session.TranscriptLine:
+		return l.Line
+	case session.SubagentLine:
+		return l.Line
+	}
+	panic("unreachable: a line is one of the two")
+}
+
+func folderOf(line any) string {
+	fields, _ := line.(map[string]any)
+	cwd, _ := fields["cwd"].(string)
+	return cwd
+}
+
+// folderTail is how much of a file folderBefore reads first.
+const folderTail = 256 << 10
+
+// folderBefore is the folder of the last line before offset that names one, "" without
+// one. Nearly every line does, so the end of that part is mostly enough.
+func folderBefore(path string, offset int64) (string, error) {
+	if offset <= 0 {
+		return "", nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	for size := int64(folderTail); ; size *= 4 {
+		part := make([]byte, min(size, offset))
+		if _, err := f.ReadAt(part, offset-int64(len(part))); err != nil {
+			return "", err
+		}
+		whole := int64(len(part)) == offset
+		for len(part) > 0 {
+			at := bytes.LastIndexByte(bytes.TrimSuffix(part, []byte("\n")), '\n') + 1
+			if at == 0 && !whole {
+				break // a part of a line
+			}
+			if line := part[at:]; bytes.Contains(line, []byte(`cwd`)) {
+				if cwd := folderOf(DecodeLine(string(line))); cwd != "" {
+					return cwd, nil
+				}
+			}
+			part = part[:at]
+		}
+		if whole {
+			return "", nil
+		}
+	}
+}

@@ -38,6 +38,11 @@ type Paths struct {
 	ProjectsDir    string
 	FileHistoryDir string
 	Host           *session.HostInfo
+	// StoreFor, when set, gives the store for the lines that were written in the folder
+	// cwd, which each line of a transcript names, by the rules of tail.Router. All else
+	// of the session, and the lines before the first that names a folder, go to the store
+	// of Run.
+	StoreFor tail.StoreFor
 	// Exclusion, when set, is asked before anything is sent.
 	Exclusion *Exclusion
 }
@@ -132,6 +137,15 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 			return rep, errors.Join(err, s.save())
 		}
 		store = leaving{store, e, p.AccountID, sid}
+		if stores := p.StoreFor; stores != nil {
+			p.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
+				to, err := stores(ctx, cwd)
+				if err != nil {
+					return nil, err
+				}
+				return leaving{to, e, p.AccountID, sid}, nil
+			}
+		}
 	}
 	from := st.Offset
 	if err := pushTranscript(ctx, store, p, transcript, s, &rep); err != nil {
@@ -148,7 +162,9 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 
 // pushTranscript upserts the complete lines after the saved offset in
 // batches, advancing the offset and seq after each batch so a failure keeps
-// what was stored.
+// what was stored. Each line, and the model and the fields of the session that it
+// names, goes to the store of its folder (Paths.StoreFor). It ends before a line that
+// has none now.
 func pushTranscript(ctx context.Context, store session.Store, p Paths, transcript string, s *saver, rep *Report) error {
 	st := s.st
 	info, err := os.Stat(transcript)
@@ -166,6 +182,7 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 	if err != nil {
 		return err
 	}
+	route := tail.NewRouter(store, p.StoreFor, transcript, st.Offset)
 	// Decoded part by part: a transcript can be long.
 	for part := range slices.Chunk(lines, linebatch.MaxLines) {
 		decoded := make([]session.TranscriptLine, len(part))
@@ -174,24 +191,31 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 				SessionID: p.SessionID, Seq: st.Seq + i, Line: tail.DecodeLine(l.Text), AccountID: p.AccountID, Host: p.Host,
 			}
 		}
-		for _, batch := range linebatch.Split(decoded) {
-			tooLarge, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, batch))
+		for len(decoded) > 0 {
+			to, run, err := tail.Next(ctx, route, decoded)
 			if err != nil {
-				return err
+				return fmt.Errorf("a line of the transcript waits: %w", err)
 			}
-			st.Seq += len(batch)
-			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
-			rep.Lines += len(batch) - len(tooLarge)
-			rep.TooLarge += len(tooLarge)
-			if st.Model, err = modeltrack.Lines(ctx, store, p.AccountID, batch, st.Model); err != nil {
-				return err
+			decoded = decoded[len(run):]
+			for _, batch := range linebatch.Split(run) {
+				tooLarge, err := linebatch.Refused(to.UpsertTranscriptLines(ctx, batch))
+				if err != nil {
+					return err
+				}
+				st.Seq += len(batch)
+				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+				rep.Lines += len(batch) - len(tooLarge)
+				rep.TooLarge += len(tooLarge)
+				if st.Model, err = modeltrack.Lines(ctx, to, p.AccountID, batch, st.Model); err != nil {
+					return err
+				}
+				meta := &sidecar.Tracker{Known: st.Meta}
+				if err := meta.Lines(ctx, to, p.AccountID, p.SessionID, batch); err != nil {
+					return err
+				}
+				st.Meta = meta.Known
+				s.saveDue()
 			}
-			meta := &sidecar.Tracker{Known: st.Meta}
-			if err := meta.Lines(ctx, store, p.AccountID, p.SessionID, batch); err != nil {
-				return err
-			}
-			st.Meta = meta.Known
-			s.saveDue()
 		}
 	}
 	if end > st.Offset {
@@ -210,7 +234,7 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir, fileHistory string, s *saver, rep *Report) error {
 	st, before := s.st, s.st.Artifacts
 	st.Artifacts = maps.Clone(before)
-	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
+	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, p.StoreFor, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
 		st.Artifacts[key] = stamp
 		if !refused {
 			delete(st.Refused, key)

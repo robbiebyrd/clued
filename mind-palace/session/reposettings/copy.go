@@ -154,19 +154,32 @@ func (s Store) Path(slug string) string {
 // Read is the copy for slug. One that cannot be read counts as missing, and the next
 // fetch writes it again.
 func (s Store) Read(slug string) (Copy, bool) {
-	if !session.SafeID(slug) || s.checkDir() != nil {
-		return Copy{}, false
-	}
-	data, err := os.ReadFile(s.Path(slug))
-	if err != nil {
-		return Copy{}, false
-	}
+	c, err := s.read(slug)
+	return c, err == nil
+}
+
+func decodeCopy(data []byte) (Copy, error) {
 	var c Copy
 	// Each copy that was written names its identity.
 	if json.Unmarshal(data, &c) != nil || c.Identity == (Identity{}) {
-		return Copy{}, false
+		return Copy{}, errors.New("the copy is damaged")
 	}
-	return c, true
+	return c, nil
+}
+
+// Unanswered reports whether a client of the login id has to ask the server for the
+// settings of a repository before it takes the copy, if has, for what is set there: no
+// answer for id is in it, and the server has not said lately that there is none.
+func (c Copy) Unanswered(has bool, now time.Time, id Identity) bool {
+	switch {
+	case !has || c.Identity != id || c.Checked.After(now):
+		return true
+	case !c.LastAnswered.IsZero():
+		return false
+	case c.Told(id): // a refusal, or that it knows no such project
+		return c.Stale(now, id)
+	}
+	return !now.Before(c.NotFoundUntil)
 }
 
 // Begin is the number of a fetch that starts now: one more than the last one's.

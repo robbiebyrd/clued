@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -105,6 +106,8 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 		return err // no insert begins any more
 	}
 	s := r.s
+	folder, _ := ev.String(FolderField)
+	delete(ev, FolderField)
 	if s.MayStore != nil {
 		if err := s.MayStore(ctx, ev); errors.Is(err, codex.ErrExcluded) {
 			return nil
@@ -135,7 +138,7 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	if err != nil {
 		decoded = nil // as Handle has it
 	}
-	st, scanner, err := r.storeOf(ctx, account, seen)
+	st, scanner, err := r.storeOf(ctx, account, seen, folder)
 	if err != nil {
 		return err
 	}
@@ -195,16 +198,20 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	return nil
 }
 
-// storeOf is the store and the scanner for what goes out of an event of the session.
+// storeOf is the store and the scanner for what goes out of an event of the session,
+// which has folder in its FolderField.
 // A folder that is only in the session's record is read by Store: any of the stores
 // has the same records. After an error the event waits, and the first one that has no
 // store in this replay is a line in the log.
-func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen) (session.Store, *links.Scanner, error) {
+func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen, folder string) (session.Store, *links.Scanner, error) {
 	s := r.s
 	if s.StoreFor == nil {
 		return s.Store, s.Links, nil
 	}
-	cwd := seen.cwd
+	cwd := cmp.Or(seen.cwd, folder)
+	if cwd == "" && seen.id != "" && seen.id == s.Session {
+		return s.Store, s.Links, nil
+	}
 	if cwd == "" && trackable(seen.id) {
 		ref := session.SessionRef{AccountID: account, SessionID: seen.id}
 		if cwd = r.folders[ref]; cwd == "" {

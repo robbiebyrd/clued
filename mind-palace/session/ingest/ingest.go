@@ -63,10 +63,19 @@ type Service struct {
 	// StoreFor, when set, gives the store for what FlushWAL stores of an event that
 	// came from the folder cwd, and of its session: a waiting event can be of another
 	// repository than the one Store is set up for. An event that names no folder goes
-	// by the one in its session's record, and by "" when there is none. After an error
+	// by its FolderField, without one by Store when it is of Session, and else by the
+	// folder in its session's record, and by "" when there is none. After an error
 	// the event stays in the WAL as it is, and the replay goes on with the next. The
 	// stores read and write the same sessions as Store, which is used when nil.
 	StoreFor func(ctx context.Context, cwd string) (session.Store, error)
+
+	// Session is the session of the hook call that the caller is, "" for none. A waiting
+	// event of it that names no folder goes through Store.
+	Session string
+
+	// Folder is the folder that the agent ran the hook in. An event of Session that names
+	// none goes into the WAL with it, in FolderField.
+	Folder string
 
 	// LinksFor is Links for an event that goes through a store of StoreFor.
 	LinksFor func(ctx context.Context, cwd string) *links.Scanner
@@ -211,11 +220,20 @@ func (s *Service) buffer(ev session.Doc, err error) error {
 	return fmt.Errorf("%w: %w", ErrBuffered, err)
 }
 
-// append puts a stamped event into the WAL, which holds its time as text.
+// append puts a stamped event into the WAL, which holds its time as text, and the
+// folder of the call when the event names none.
 func (s *Service) append(ev session.Doc) error {
+	cwd, _ := ev.String("cwd")
+	if id, _ := ev.String("session_id"); cwd == "" && s.Folder != "" && id == s.Session {
+		ev[FolderField] = s.Folder
+	}
 	ev["created_at"] = ev["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
 	return s.AppendWAL(ev)
 }
+
+// FolderField is clued's own field of an event in the WAL that names no folder: the one
+// that StoreFor gets for it. It is never stored.
+const FolderField = "clued_folder"
 
 // Hold puts an event into the WAL with the stamps that Handle gives one that came now,
 // and stores nothing: FlushWAL takes it once it may go out.

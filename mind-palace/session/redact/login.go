@@ -325,6 +325,12 @@ func hexByte(s string, from int) (byte, bool) {
 // mark is what masking leaves: [REDACTED:<rule>] or [PRIVATE].
 var mark = regexp.MustCompile(`^\[(?:REDACTED:[a-z0-9-]{1,40}|PRIVATE)\]`)
 
+// Marked reports whether something in s was masked, also when the mark is cut. Such a
+// path names no folder.
+func Marked(s string) bool {
+	return strings.Contains(s, "[REDACTED:") || strings.Contains(s, privateMark)
+}
+
 // markLen is the length of the mark that s begins with, 0 for none.
 func markLen(s string) int {
 	if s[0] != '[' {

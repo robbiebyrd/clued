@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -47,6 +45,9 @@ type repoState struct {
 	applied   reposettings.Applied
 	// foldersErr is that of sessionState, for the configuration of applied.
 	foldersErr error
+	// strictest is set when nothing tells the repository: applied has only the
+	// configuration of reposettings.Strictest then, and the rest is empty.
+	strictest bool
 }
 
 // repoPlace is the repository that the folder dir is in.
@@ -59,6 +60,7 @@ type repoPlace struct {
 // configuration stays, and the problems for hook.log.
 type repoOutcome struct {
 	state    *repoState
+	asked    string // the slug for which the server was asked
 	problems []error
 }
 
@@ -108,6 +110,9 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 		}
 		a.repoProblem(problem)
 	}
+	if o.asked != "" {
+		a.sess.repos.asked = map[string]error{o.asked: nil}
+	}
 	if o.state != nil {
 		a.sess.repo, a.sess.cfg, a.sess.foldersErr = o.state, &o.state.applied.Config, o.state.foldersErr
 	}
@@ -124,14 +129,28 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 // that the agent waits for, and in the background run when the copy is missing or
 // stale. It may go on after beforeListeners has left, beside the listeners, so it must
 // change nothing of a, and read only what is set before the hook run.
+//
+// The folder can be gone, as a worktree that was removed. In a checkout it has the
+// settings of that one, and else the strictest ones, since git would take it for a
+// project that only has its name.
 func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) (o repoOutcome) {
-	dir := ev.Session.CWD
-	if dir == "" {
-		dir, _ = os.Getwd()
-	}
+	dir := callFolder(ev)
 	if dir == "" {
 		o.problems = append(o.problems, errors.New("the event names no folder, and there is no working directory"))
 		return o
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		f, err := a.lookAtFolder(ctx, dir)
+		if err == nil && f.gone {
+			o.state, err = a.strictest(dir, id)
+		}
+		if err != nil {
+			o.problems = append(o.problems, err)
+		}
+		if err != nil || f.gone {
+			return o
+		}
+		dir = f.dir
 	}
 	place, err := a.repoPlace(ctx, dir)
 	if err != nil {
@@ -145,6 +164,7 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		renew = !has || c.Stale(time.Now(), id)
 	}
 	if renew && !session.NoCapture() {
+		o.asked = place.project.Slug
 		if _, err := a.renewPlace(ctx, place); err != nil {
 			o.problems = append(o.problems, err)
 		}
@@ -155,6 +175,15 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		o.problems = append(o.problems, err)
 	}
 	return o
+}
+
+// strictest is the state for a folder of which nothing tells the repository.
+func (a *App) strictest(dir string, id reposettings.Identity) (*repoState, error) {
+	cfg, err := a.repoStore().Strictest(a.sess.configPath, id)
+	if err != nil {
+		return nil, err
+	}
+	return &repoState{dir: dir, id: id, strictest: true, applied: reposettings.Applied{Config: cfg, Own: a.ownSessionConfig()}}, nil
 }
 
 // repoStore keeps the copies beside the config file. It gets the folder as it is: a
@@ -325,9 +354,10 @@ const (
 type repoStores struct {
 	mu      sync.Mutex
 	folders map[string]repoAnswered
-	repos   []*repoStored // those that were found, the event's own first
-	took    time.Duration // for the looks, of repoFoldersTimeout
-	moved   bool          // the list of the excluded folders is another one than this process has
+	repos   []*repoStored    // those that were found, the event's own first
+	took    time.Duration    // for the looks, of repoFoldersTimeout
+	asked   map[string]error // by the slugs that this process has asked the server for, what askForRepo gave
+	moved   bool             // the list of the excluded folders is another one than this process has
 }
 
 // repoAnswered is what was found for a folder.
@@ -338,7 +368,7 @@ type repoAnswered struct {
 
 // repoStored is the store for the data of a repository.
 type repoStored struct {
-	state *repoState // nil for data that names no folder
+	state *repoState
 	cfg   session.Config
 	store session.Store // over the open one, nil until it is asked for
 	links *links.Scanner
@@ -346,10 +376,12 @@ type repoStored struct {
 
 // storeFor is the store for data that came from the folder cwd: that of the hook's own
 // event inside the top folder of its repository, and else the open one with what the
-// settings of the folder's repository say of redaction, content and excluded folders.
-// Without a folder, or of one that is on another machine, those are the machine's own
-// configuration with the folders that Clued Cloud excludes. So it is for a folder in no
-// repository. The error is errRepoUntold, and never one of a context.
+// settings of the folder's repository say of redaction, content and excluded folders. A
+// repository without an answer of the server is asked for first. For a folder in no
+// repository those are the machine's own configuration with the folders that Clued Cloud
+// excludes. Where nothing will ever tell the repository, without a folder or of one that is
+// gone, masked or of another system, they are the strictest of all (reposettings.Strictest).
+// The error is errRepoUntold, and never one of a context.
 func (a *App) storeFor(ctx context.Context, cwd string) (session.Store, error) {
 	a.sess.repos.mu.Lock()
 	defer a.sess.repos.mu.Unlock()
@@ -361,7 +393,7 @@ func (a *App) storeFor(ctx context.Context, cwd string) (session.Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: the store is not open", errRepoUntold)
 	}
-	if r.state != nil && r.state == a.sess.repo {
+	if r.state == a.sess.repo {
 		return own, nil
 	}
 	if r.store == nil {
@@ -429,18 +461,24 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	if now, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked || now != id {
 		return nil, errors.New("the login changed during the call")
 	}
-	dir, here := value.Folder(cwd)
-	switch {
-	case !here:
-		return nil, errors.New("its folder cannot be read")
-	case dir == "" || !filepath.IsAbs(dir) && wholeElsewhere(dir):
-		cfg, err := a.machineConfig()
+	// The one for all that no repository can be told for.
+	strictest := func() (*repoStored, error) {
+		for _, r := range known.repos {
+			if r.state.strictest {
+				return r, nil
+			}
+		}
+		state, err := a.strictest("", id)
 		if err != nil {
 			return nil, err
 		}
-		return &repoStored{cfg: cfg}, nil
-	case !filepath.IsAbs(dir):
-		return nil, errors.New("its folder is no whole path")
+		r := &repoStored{state: state, cfg: state.applied.Config}
+		known.repos = append(known.repos, r)
+		return r, nil
+	}
+	dir, readable := value.Folder(cwd)
+	if !readable || !filepath.IsAbs(dir) || redact.Marked(dir) {
+		return strictest()
 	}
 	left := func() time.Duration { return min(repoFolderTimeout, repoFoldersTimeout-known.took) }
 	began := time.Now()
@@ -448,24 +486,39 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	if err != nil {
 		return nil, err
 	}
+	if f.gone {
+		return strictest()
+	}
 	for _, r := range known.repos {
 		if r.state.holds(f) {
 			return r, nil
 		}
 	}
+	errUsedUp := errors.New("the time for other repositories is used up")
 	limit := left() - time.Since(began)
 	if limit <= 0 {
-		return nil, errors.New("the time for other repositories is used up")
+		return nil, errUsedUp
+	}
+	place, err := within(ctx, limit, func(ctx context.Context) (repoPlace, error) { return a.repoPlace(ctx, f.dir) })
+	if err != nil {
+		return nil, err
+	}
+	// The request has a limit of its own, and takes nothing from the time of the looks.
+	asking := time.Now()
+	err = a.askForRepo(ctx, place, id)
+	took := time.Since(asking)
+	known.took -= took
+	if err != nil {
+		return nil, err
+	}
+	if limit = left() - (time.Since(began) - took); limit <= 0 {
+		return nil, errUsedUp
 	}
 	type outcome struct {
 		state   *repoState
 		problem error
 	}
 	o, err := within(ctx, limit, func(ctx context.Context) (outcome, error) {
-		place, err := a.repoPlace(ctx, f.dir)
-		if err != nil {
-			return outcome{}, err
-		}
 		state, problem := a.repoAt(ctx, place, id, reposettings.Use{Now: time.Now()})
 		if err := a.unread(state, problem); err != nil {
 			return outcome{}, err
@@ -488,6 +541,44 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	return r, nil
 }
 
+// askForRepo asks the server for the settings of another repository than the event's,
+// once in a process, when no answer for the login id is there (Copy.Unanswered): a
+// session can have begun there while the server was away. It is the request, with the
+// limit, by which lookUpRepo asks for the event's own. That the server gives no answer is
+// no error, and the machine's own configuration applies. A copy that cannot be read is
+// left to unread: a request that fails would put one without settings in its place. The
+// error is for a request that could not be sent or its outcome not kept, and for a
+// capture whose time is over.
+func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.Identity) error {
+	known, slug := &a.sess.repos, place.project.Slug
+	c, has := a.repoStore().Read(slug)
+	if !c.Unanswered(has, time.Now(), id) || !has && a.copyThere(slug) {
+		return nil
+	}
+	if err, done := known.asked[slug]; done {
+		return err
+	}
+	_, err := within(ctx, repoRenewTimeout, func(ctx context.Context) (bool, error) {
+		ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout-repoApplyReserve)
+		defer cancel()
+		return a.renewPlace(ctx, place)
+	})
+	if err == nil && ctx.Err() != nil {
+		err = errors.New("the time of the capture is over")
+	}
+	if known.asked == nil {
+		known.asked = map[string]error{}
+	}
+	known.asked[slug] = err
+	return err
+}
+
+// copyThere reports whether there is a file of a copy for slug, or that cannot be told.
+func (a *App) copyThere(slug string) bool {
+	_, err := os.Lstat(a.repoStore().Path(slug))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // unread is why the state of another repository cannot be taken for what is set there:
 // something that is there could not be read. problem is the error of repoAt.
 func (a *App) unread(r *repoState, problem error) error {
@@ -496,10 +587,7 @@ func (a *App) unread(r *repoState, problem error) error {
 		return r.foldersErr
 	case problem != nil && r.applied.State == reposettings.StateUndecided:
 		return errors.New("the decisions about checkouts cannot be read")
-	case r.has:
-		return nil
-	}
-	if _, err := os.Lstat(a.repoStore().Path(r.project.Slug)); !errors.Is(err, fs.ErrNotExist) {
+	case !r.has && a.copyThere(r.project.Slug):
 		return errors.New("the copy of its settings cannot be read")
 	}
 	return nil
@@ -511,6 +599,7 @@ type repoFolder struct {
 	top string // the nearest one from it up that has a .git, without symlinks; itself when none has
 	// slug is that of remote.project in the configuration for dir, "" without one.
 	slug string
+	gone bool // it is not there, and no folder above it has a .git
 }
 
 // lookAtFolder tells the repository of dir without git.
@@ -539,6 +628,7 @@ func (a *App) lookAtFolder(ctx context.Context, dir string) (repoFolder, error) 
 			break
 		}
 		if filepath.Dir(at) == at {
+			f.gone = there != real
 			break
 		}
 	}
@@ -573,12 +663,6 @@ func (r *repoState) holds(f repoFolder) bool {
 		return f.slug == "" && (r.has || projects.Slug(filepath.Base(f.dir)) == r.project.Slug)
 	}
 	return f.slug == ""
-}
-
-// wholeElsewhere reports whether dir, which is no whole path here, is one on a machine
-// with another system. There is no repository for it here.
-func wholeElsewhere(dir string) bool {
-	return path.IsAbs(dir) || strings.HasPrefix(dir, `\\`) || len(dir) > 2 && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/')
 }
 
 // within is look, left alone after limit: it can hang where no context reaches, and
