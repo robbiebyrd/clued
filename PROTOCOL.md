@@ -5063,12 +5063,13 @@ absolute path or begins with `~`.
 
 A request can carry `If-None-Match: "<revision>"`, the revision in double
 quotes. While the answer still has that revision, the server answers 304
-without a body. What a client does with each status:
+without a body. A client sends the revision it holds only when the same version
+of the client and the same login stored it. What a client does with each status:
 
 | Status | The client |
 |---|---|
 | 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` or no `settings` object, or is over 1 MiB counts as a failure |
-| 304 | keeps the answer it has, as confirmed now. It sends a revision only when it got that answer from the same server with the same credential |
+| 304 | keeps the answer it has, as confirmed now |
 | 401, 403 | drops the answer it has; also when the exchange of an environment key (section 7.11) is refused so |
 | 404 | drops the answer it has and asks again after an hour |
 | any other, or no answer in time | keeps the answer it has, as not confirmed |

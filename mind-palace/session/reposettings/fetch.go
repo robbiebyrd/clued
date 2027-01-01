@@ -90,9 +90,10 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 		return Copy{}, false
 	}
 	// A 304 to the revision of another identity's copy would renew nothing, and this
-	// identity would never get its answer.
+	// identity would never get its answer. Another version of the client may have left
+	// out of its copy what this one reads, and a 304 would not bring that.
 	var revision string
-	if stored, ok := s.Read(slug); ok && stored.Identity == started {
+	if stored, ok := s.Read(slug); ok && stored.Identity == started && stored.Client == s.client() {
 		revision = stored.Answer.Revision
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.

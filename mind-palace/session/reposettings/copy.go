@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
@@ -67,7 +68,8 @@ type Mark struct {
 
 // Copy is what a client keeps of a repository's settings.
 type Copy struct {
-	Answer        Answer    `json:"answer"` // empty when the server refused one
+	Answer        Answer    `json:"answer"`           // empty when the server refused one
+	Client        string    `json:"client,omitempty"` // the version of the client that wrote Answer
 	Identity      Identity  `json:"identity"`
 	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch that wrote
 	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
@@ -112,6 +114,7 @@ type Store struct {
 	Dir      string           // the folder of config.json
 	Now      func() time.Time // nil is time.Now
 	LockWait time.Duration    // 0 is 500 ms
+	Client   string           // the version of this client; empty is remote.Version
 }
 
 // Path is the file of the copy for slug.
@@ -196,7 +199,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	if id, linked := current(); !linked || id != started || stored.Fetch >= n {
 		return stored, false, nil
 	}
-	next := stored.after(o, started, s.now())
+	next := stored.after(o, started, s.client(), s.now())
 	next.Fetch = n
 	if err := s.write(slug, next); err != nil {
 		return stored, false, err
@@ -204,12 +207,13 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	return next, true, nil
 }
 
-// after is c, the zero Copy for none, once a fetch for id ended with o at now.
-func (c Copy) after(o Outcome, id Identity, now time.Time) Copy {
+// after is c, the zero Copy for none, once a fetch for id by this version of the client
+// ended with o at now.
+func (c Copy) after(o Outcome, id Identity, client string, now time.Time) Copy {
 	same := c.Identity == id
 	switch o.Kind {
 	case Fresh:
-		next := Copy{Answer: o.Answer, Identity: id, LastAnswered: now, Checked: now}
+		next := Copy{Answer: o.Answer, Client: client, Identity: id, LastAnswered: now, Checked: now}
 		if same {
 			for _, m := range c.Announced {
 				if o.Answer.holds(m) {
@@ -327,6 +331,13 @@ func (s Store) write(slug string, c Copy) error {
 		return err
 	}
 	return statefile.WriteFile(path, data)
+}
+
+func (s Store) client() string {
+	if s.Client == "" {
+		return remote.Version
+	}
+	return s.Client
 }
 
 func (s Store) now() time.Time {

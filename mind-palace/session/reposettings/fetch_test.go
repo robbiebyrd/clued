@@ -185,7 +185,7 @@ func TestRenewWritesThroughCommit(t *testing.T) {
 	a := answer("true", "project")
 	c := settingsServer(t, a)
 
-	want := reposettings.Copy{Answer: a, Identity: dana, Fetch: n + 1, LastAnswered: *now, Checked: *now}
+	want := reposettings.Copy{Answer: a, Client: remote.Version, Identity: dana, Fetch: n + 1, LastAnswered: *now, Checked: *now}
 	renew := func() {
 		t.Helper()
 		got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana))
@@ -212,6 +212,33 @@ func TestRenewSendsNoRevisionOfAnotherLogin(t *testing.T) {
 	got, ok := s.Renew(t.Context(), settingsServer(t, a), slug, dana, linkedTo(&dana))
 	if !ok || got.Identity != dana || !reflect.DeepEqual(got.Answer, a) {
 		t.Errorf("Renew = %+v, %v; want the answer for the new login", got, ok)
+	}
+}
+
+// A copy holds only what the client that wrote it reads of an answer, so another version
+// gets the whole answer again.
+func TestRenewSendsNoRevisionOfAnotherClientVersion(t *testing.T) {
+	a := answer("true", "project")
+	s, _ := clock(t)
+	s.Client = "1.0.0"
+	commit(t, s, 1, dana, fresh(a))
+
+	var sent []string
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Header.Get("If-None-Match"))
+		result(quoted(t, a))(w, r)
+	})
+	s.Client = "1.0.1"
+	for range 2 { // the second one is of the version that wrote
+		if got, ok := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !ok || got.Client != "1.0.1" {
+			t.Errorf("Renew = %+v, %v; want a copy of client 1.0.1", got, ok)
+		}
+		if stored := read(t, s); stored.Client != "1.0.1" {
+			t.Errorf("the stored copy is of client %q, want 1.0.1", stored.Client)
+		}
+	}
+	if want := []string{"", `"` + a.Revision + `"`}; !reflect.DeepEqual(sent, want) {
+		t.Errorf("If-None-Match was %q, want %q", sent, want)
 	}
 }
 

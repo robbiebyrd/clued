@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
@@ -422,6 +423,37 @@ func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	want.Fetch, want.Checked = 3, *now
 	if got := commit(t, s, 3, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestACopyNamesTheClientThatWroteItsAnswer(t *testing.T) {
+	a := answer("true", "project")
+	for name, tc := range map[string]struct {
+		then reposettings.Outcome
+		want string
+	}{
+		"fresh":     {fresh(a), "1.0.1"},
+		"same":      {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, "1.0.0"},
+		"failed":    {reposettings.Outcome{Kind: reposettings.Failed}, "1.0.0"},
+		"gone":      {reposettings.Outcome{Kind: reposettings.Gone}, ""},
+		"not found": {reposettings.Outcome{Kind: reposettings.NotFound}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			s.Client = "1.0.0"
+			if got := commit(t, s, 1, dana, fresh(a)).Client; got != "1.0.0" {
+				t.Fatalf("the first answer is of client %q, want 1.0.0", got)
+			}
+			s.Client = "1.0.1"
+			if got := commit(t, s, 2, dana, tc.then).Client; got != tc.want {
+				t.Errorf("the copy is of client %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	s, _ := clock(t)
+	if got := commit(t, s, 1, dana, fresh(a)).Client; got != remote.Version {
+		t.Errorf("a Store without a Client wrote %q, want %q", got, remote.Version)
 	}
 }
 
