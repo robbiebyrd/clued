@@ -2881,6 +2881,42 @@ func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
 		r.waiting(0)
 		r.sentMasked("with git", "sid-b", 1, customer)
 	})
+	// Git can go away between two questions, or be too old for the second one.
+	const noOrigin = "git does not say whether the repository has an origin"
+	half := fmt.Sprintf(`case "$2" in '%s'*) case "$3" in remote) echo 'usage: git remote' >&2; exit 129;; esac;; esac; exec %%s "$@"`, blog)
+	t.Run("git names the top folder and then fails, for the hook's own event", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+		back := gitThat(t, half)
+		r.line(blog, "line "+customer)
+		r.heldBack(1, noOrigin, func() { r.event("PostToolUse", blog, "words "+customer) })
+		back()
+		r.event("PostToolUse", blog, "ls")
+		r.waiting(0)
+		r.sentMasked("with git", claudeSession, 2, customer)
+	})
+	t.Run("git names the top folder and then fails, for a waiting event of another repository", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
+		r.wait("sid-b", blog, map[string]any{"prompt": customer})
+		back := gitThat(t, half)
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(1)
+		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], noOrigin) || strings.Contains(lines[0], blog) {
+			t.Errorf("hook.log = %q, want one line without the folder", lines)
+		}
+		back()
+		r.event("PostToolUse", shop, "ls")
+		r.waiting(0)
+		r.sentMasked("with git", "sid-b", 1, customer)
+	})
+	t.Run("git works, and there is no remote", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		r.event("PostToolUse", checkout(t, ""), customer)
+		if events, _ := r.eventsOf(claudeSession); !strings.Contains(events, customer) {
+			t.Errorf("sent = %s, want it by the machine's own configuration", events)
+		}
+	})
 	t.Run("in no repository", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		gitThat(t, "exit 128")

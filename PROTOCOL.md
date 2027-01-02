@@ -478,8 +478,8 @@ copy or the excluded folders cannot be read or written) is one `hook.log` line `
 panic there is logged without its value, and the listeners run.
 
 **A call that cannot tell its repository** is one in which these steps ended without the
-repository of the event: git did not answer in time, git fails in a folder that has a `.git` in it
-or above it (see below), the repository's
+repository of the event: git did not answer in time, git fails in a repository (see
+below), the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
 strictest settings cannot be told. So is a background run that was due to ask for the settings
@@ -505,12 +505,23 @@ does not answer are no such case. In such a call, and in one in which
 The next call that can tell its repository sends its event and the new lines of its
 session, and then what waits (section 4.2.1). In local mode nothing is held back.
 
-**When git fails.** A folder without a `.git` in it or above it is in no repository, whatever git says. With one, and
-neither a top folder nor an origin from git (there is no git on the hook's `PATH`, git refuses the owner of
-the folder), the project is known in one case only: `remote.project` in the repository's `mind-palace.config.yaml` names it, and
-`repositories-allowed.json` has a yes or a no for it in that top folder and for this login. In every other case the repository cannot
-be told, and the data waits: `git does not name the repository of the folder`. The folder's name does not
+**When git fails.** Only git's own word that there is no remote `origin` makes a repository one without an origin.
+After any other failure in a repository it cannot be told whether there is one, and the data waits, as when git does not answer in time:
+
+- there is no git on the hook's `PATH`, or git refuses the owner of the folder;
+- git does not accept the `.git`: an empty folder, or the broken link of a worktree or of a submodule;
+- git names the top folder and then fails on the origin, as one that went away in between, or one too old for
+  `git remote get-url` (before 2.7). The line is then `git does not say whether the repository has an origin`.
+
+In the other cases it is `git does not name the repository of the folder`. So it is for a folder with a `.git` that git reads and
+that has neither a working tree nor an origin, as the one above the worktrees of a bare repository without a remote.
+
+In one case the project is known all the same: `remote.project` in the repository's `mind-palace.config.yaml` names it, and
+`repositories-allowed.json` has a yes or a no for it in that top folder and for this login. The folder's name does not
 count, whatever was decided for it, and neither do the folders in `repositories-folders.json`, since an origin can have been added or changed since.
+
+A folder is in no repository when neither it nor one above it has a `.git` or is a bare repository. git need not work there, but
+while it does not answer in time the data of such a folder waits too. In a bare repository the project is that of its origin.
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -1460,7 +1471,7 @@ append is an error and a replay does nothing.
   was none. For a repository that has no answer of the server the server is asked first
   (section 8). The event stays in the log as it is, and the replay goes on with
   the next one, when that time is over, git or the file system of the folder does not answer, git fails
-  beside a `.git` (section 2.6, "When git fails"), the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
+  in a repository (section 2.6, "When git fails"), the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
   excluded folders cannot be read; for the strictest settings, when any copy cannot be read.
   When another folder turns out to be excluded than this call knew of, or the login changed during the call,
   all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for each

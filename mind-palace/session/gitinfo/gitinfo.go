@@ -41,17 +41,23 @@ func Origin(ctx context.Context, dir string) string {
 	return origin
 }
 
-// LookupOrigin is Origin with an error when git did not answer in time, or
-// ctx ended first: there may be an origin, and a later call may return it.
+// LookupOrigin is Origin with an error when it cannot be told whether there is an
+// origin, so that a later call may return it. Only git's own word that there is no such
+// remote says that there is none, and that no repository is in the folder or above it. Any
+// other failure is an error: git did not answer in time, it is not there or too old for
+// the question, or it does not accept the repository.
 func LookupOrigin(ctx context.Context, dir string) (string, error) {
-	out, err := output(ctx, dir, "remote", "get-url", "origin")
+	// In English, so that its word can be read: the exit code for it is newer.
+	out, err := outputWith(ctx, dir, append(FolderEnv(), "LC_ALL=C"), "remote", "get-url", "origin")
 	switch {
+	case err == nil:
+		return WithoutLogin(strings.TrimSpace(string(out))), nil
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "", err
-	case err != nil:
+	case strings.Contains(err.Error(), "No such remote 'origin'"), inNoRepository(dir):
 		return "", nil
 	}
-	return WithoutLogin(strings.TrimSpace(string(out))), nil
+	return "", err
 }
 
 // WithoutLogin is a repository's address without the user name and password
@@ -218,9 +224,12 @@ func unnamedRemotes(ctx context.Context, dir string) ([]string, error) {
 // it nor a parent has a .git, and the environment names none, which could be
 // the one that tracks dir's files (dotfiles of a home folder).
 func outsideRepository(dir string) bool {
-	if os.Getenv("GIT_DIR") != "" {
-		return false
-	}
+	return os.Getenv("GIT_DIR") == "" && inNoRepository(dir)
+}
+
+// inNoRepository reports that neither dir nor a parent has a .git or is a bare
+// repository. It is false when that cannot be told.
+func inNoRepository(dir string) bool {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return false
@@ -229,7 +238,7 @@ func outsideRepository(dir string) bool {
 		return false
 	}
 	for {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) || isBare(dir) {
 			return false
 		}
 		parent := filepath.Dir(dir)
@@ -238,6 +247,16 @@ func outsideRepository(dir string) bool {
 		}
 		dir = parent
 	}
+}
+
+// isBare reports whether dir has what git takes for a repository without a .git.
+func isBare(dir string) bool {
+	for _, name := range []string{"HEAD", "objects", "refs"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Branch returns the checked-out branch of the repository at dir, or ""
@@ -473,10 +492,15 @@ func FolderEnv() []string {
 }
 
 func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return outputWith(ctx, dir, FolderEnv(), args...)
+}
+
+// outputWith is output with the environment env.
+func outputWith(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = FolderEnv()
+	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

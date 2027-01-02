@@ -61,8 +61,8 @@ type Project struct {
 	Source string
 	// Origin is the git origin the slug was derived from (ProjectFromOrigin).
 	Origin string
-	// OriginErr says that git did not answer in time (ProjectFromDirectory):
-	// the repository may have an origin, so the slug is a guess.
+	// OriginErr says that git did not tell whether there is an origin
+	// (ProjectFromDirectory, gitinfo.LookupOrigin), so the slug is a guess.
 	OriginErr error
 }
 

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -156,6 +157,70 @@ func TestOriginEmptyForMissingPath(t *testing.T) {
 	if got := Origin(context.Background(), missing); got != "" {
 		t.Fatalf("Origin = %q, want empty", got)
 	}
+}
+
+// Only git's own word that there is no such remote, and no repository at all, say that
+// there is no origin. After anything else there may be one.
+func TestLookupOriginTellsNoOriginFromAFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	with := newRepo(t)
+	runGit(t, with, "remote", "add", "origin", "https://example.com/a.git")
+	without, plain, bare := newRepo(t), t.TempDir(), filepath.Join(t.TempDir(), "bare.git")
+	runGit(t, without, "init", "-q", "--bare", bare)
+	refused, gone := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(refused, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gone, ".git"), []byte("gitdir: /nowhere/worktrees/x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(with, "inner")
+	if err := os.Mkdir(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		dir, git string // git is a stand-in, "" for the real one
+		origin   string
+		told     bool
+	}{
+		"an origin":                          {with, "", "https://example.com/a.git", true},
+		"no remote":                          {without, "", "", true},
+		"no remote, by an older git":         {without, "echo \"fatal: No such remote 'origin'\" >&2; exit 128", "", true},
+		"a bare repository without a remote": {bare, "", "", true},
+		"no repository":                      {plain, "", "", true},
+		"no repository, and git fails":       {plain, "exit 128", "", true},
+		"a .git that git does not accept":    {refused, "", "", false},
+		"a broken link of a worktree":        {gone, "", "", false},
+		"git fails":                          {with, "exit 128", "", false},
+		"git fails in a subfolder":           {inner, "exit 128", "", false},
+		"git fails in a bare repository":     {bare, "exit 128", "", false},
+		"a git too old for the question":     {with, "echo 'usage: git remote [-v | --verbose]' >&2; exit 129", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.git != "" {
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+tc.git+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			origin, err := LookupOrigin(context.Background(), tc.dir)
+			if origin != tc.origin || (err == nil) != tc.told {
+				t.Errorf("LookupOrigin = %q, %v; want %q, told %v", origin, err, tc.origin, tc.told)
+			}
+		})
+	}
+	t.Run("git is not there", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		if _, err := LookupOrigin(context.Background(), with); err == nil {
+			t.Error("no error")
+		}
+		if _, err := LookupOrigin(context.Background(), plain); err != nil {
+			t.Errorf("in no repository: %v", err)
+		}
+	})
 }
 
 func TestBranchReturnsName(t *testing.T) {

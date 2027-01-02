@@ -391,11 +391,14 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.I
 // errLoginChanged is for a call that began with another login than the machine has now.
 var errLoginChanged = errors.New("the login changed during the call")
 
+var errUnnamed = errors.New("git does not name the repository of the folder")
+
 var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
 
 // repoPlace finds the repository that dir is in and the slug of its project. It is an
-// error when git did not answer in time, since the slug would be a guess. So is one where
-// git fails beside a .git, but for a project that needs no git (knownPlace).
+// error when git did not say whether there is an origin (gitinfo.LookupOrigin), since the
+// slug would be a guess. So is one where git names no top folder beside a .git, but for a
+// project that needs no git (knownPlace).
 func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	repo, err := a.loadConfigIn(dir)
 	if err != nil {
@@ -404,8 +407,13 @@ func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	}
 	root, named := reposettings.Top(ctx, dir)
 	p := repoPlace{dir: dir, root: root, project: clientcfg.ResolveProject(ctx, dir, repo.Remote.Project)}
-	if p.project.OriginErr != nil || ctx.Err() != nil {
+	switch err := p.project.OriginErr; {
+	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return repoPlace{}, errors.New("git did not answer in time")
+	case err != nil && named: // without its text, which can have a path
+		return repoPlace{}, errors.New("git does not say whether the repository has an origin")
+	case err != nil:
+		return repoPlace{}, errUnnamed
 	}
 	if !named && p.project.Source != clientcfg.ProjectFromOrigin {
 		return a.knownPlace(ctx, p)
@@ -431,7 +439,7 @@ func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 	}
 	id, _ := reposettings.IdentityOf(a.ownSessionConfig())
 	if p.project.Source != clientcfg.ProjectFromConfig || !a.repoStore().HasDecision(id, f.top, p.project.Slug) {
-		return repoPlace{}, errors.New("git does not name the repository of the folder")
+		return repoPlace{}, errUnnamed
 	}
 	p.root = f.top
 	return p, nil
