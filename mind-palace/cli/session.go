@@ -94,8 +94,9 @@ var stdioTransport = func() mcp.Transport { return &mcp.StdioTransport{} }
 // --config path, the loaded config and the connected store.
 type sessionState struct {
 	configPath string
-	cfg        *session.Config
-	store      session.Store
+	// cfg is set in a hook, and by settle.
+	cfg   *session.Config
+	store session.Store
 	// opened is store without what capturing wraps around it.
 	opened session.Store
 	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
@@ -109,6 +110,13 @@ type sessionState struct {
 	untold bool
 	// repos is the stores for data of other repositories than the event's (storeFor).
 	repos repoStores
+	// command is the configuration of a process that is no hook, until settle sets cfg.
+	command commandRepo
+	// refresh is shared by the calls of an MCP server.
+	refresh *repoRefresh
+	// noRefresh keeps this process from starting the refresh of a stale copy: it is that
+	// refresh (startRepoRefresh).
+	noRefresh bool
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -123,15 +131,15 @@ type sessionState struct {
 	fwd   *events.HTTPPublisher
 }
 
-// sessionConfig loads the capture configuration once. In a hook run it is that
-// of the event's repository (beforeListeners).
+// sessionConfig is the capture configuration. In a hook run it is that of the event's
+// repository (beforeListeners), in a command that stores that of the repository it stores
+// for (settle), and in every other process that of the working directory's, as it is now
+// (commandConfig).
 func (a *App) sessionConfig() session.Config {
-	if a.sess.cfg == nil {
-		if a.loadMachineConfig(); a.sess.foldersErr != nil {
-			a.repoProblem(a.sess.foldersErr)
-		}
+	if a.sess.cfg != nil {
+		return *a.sess.cfg
 	}
-	return *a.sess.cfg
+	return a.commandConfig()
 }
 
 // loadMachineConfig sets the configuration of a process that has no repository: the
@@ -286,15 +294,34 @@ func readingStore(ctx context.Context, cfg session.Config) (session.Store, error
 // first tool call, so serving them never needs the database to be reachable.
 func (a *App) sessionTools() *sessionmcp.Tools {
 	cfg := a.sessionConfig()
+	var mu sync.Mutex
+	var opened session.Store
 	connect := func(ctx context.Context) (session.Store, error) {
 		store, err := openSessionStore(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		opened = store
 		return a.capturing(store, cfg), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
+	tools.Current = a.sessionConfig
 	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
+	if id, linked := reposettings.IdentityOf(cfg); linked {
+		tools.Storing = a.storingCalls(id, func() session.Store {
+			mu.Lock()
+			defer mu.Unlock()
+			return opened
+		})
+		tools.MayStore = func(ctx context.Context, event session.Doc) error {
+			if may := a.mayStore(a.sessionConfig(), nil); may != nil {
+				return may(ctx, event)
+			}
+			return nil
+		}
+	}
 	if a.sess.configPath != "" {
 		tools.ConfigPath = absPath(a.sess.configPath)
 	}
@@ -359,7 +386,7 @@ func (a *App) sessionCmd() *cobra.Command {
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
 		a.sessionDaemonCmd(), a.sessionStatusCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(), a.sessionOTLPTrustCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
-		a.sessionMigrateCmd(), a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
+		a.sessionMigrateCmd(), a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionRepoSettingsCmd(), a.sessionCodeSyncCmd(),
 	)
 	return c
 }
@@ -657,7 +684,7 @@ older sessions or resends after an outage. Spans sent before are skipped
 (the state is under <config dir>/otel).`,
 		Args: cobra.NoArgs,
 	}
-	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+	run := a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
 		exp := otel.New(cfg)
 		if exp == nil {
@@ -735,16 +762,18 @@ import stops, and not_tried counts the sessions that are left. In both cases
 the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+			return a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 				// Imported hook events can hold memory records: the memory is
 				// marked stale once for the import, also when it fails part way.
 				var mu sync.Mutex
 				var wrote, deleted bool
-				watched := memory.Watch(store, func(d bool) {
-					mu.Lock()
-					wrote, deleted = true, deleted || d
-					mu.Unlock()
-				})
+				watch := func(store session.Store) session.Store {
+					return memory.Watch(store, func(d bool) {
+						mu.Lock()
+						wrote, deleted = true, deleted || d
+						mu.Unlock()
+					})
+				}
 				defer func() {
 					if wrote {
 						a.memoryChanged(deleted)
@@ -754,7 +783,8 @@ the result has "ok": false, and the exit code is 10.`,
 				if k := a.knownExcluded(); k != nil {
 					known = append(known, k)
 				}
-				got, err := export.Import(ctx, watched, svc.AccountID, args[0], known...)
+				stores, _ := a.storesByFolder()
+				got, err := export.ImportByFolder(ctx, watch(store), watchedStores(stores, watch), svc.AccountID, args[0], known...)
 				if got.LeftOut > 0 {
 					warnings(a.Stderr).Warn("import left out sessions that are excluded or stored under another account", "sessions", got.LeftOut, "first_session_id", got.FirstLeftOut)
 				}
@@ -1022,8 +1052,9 @@ each folder that cannot be read, with the reason. too_large, unfinished
 the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
 		Args: cobra.NoArgs,
-		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		RunE: a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			cfg := a.sessionConfig()
+			stores, refused := a.storesByFolder()
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 			}
@@ -1040,20 +1071,20 @@ is refused before anything is sent.`,
 				}
 				host := hostinfo.Read()
 				stats, err := backfill.RunCodex(ctx, &codex.Capture{
-					Store: store, AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
+					Store: store, StoreFor: stoppedStores(stores), AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
 					Git: git, Excluded: redact.FolderRule(cfg.ExcludePaths),
 					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
-				return struct {
+				return a.loaded(struct {
 					SessionsDir string `json:"sessions_dir"`
 					backfill.CodexStats
-				}{cfg.CodexSessionsDir, stats}, err
+				}{cfg.CodexSessionsDir, stats}, err, refused)
 			}
 			var known []backfill.Known
 			if e := a.claudeExclusion(); e != nil {
 				known = append(known, e.Known)
 			}
-			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
+			stats, err := backfill.RunByFolder(ctx, store, stores, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
 			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
 			if stats.TooLarge > 0 {
 				counts["too_large"] = stats.TooLarge
@@ -1061,7 +1092,7 @@ is refused before anything is sent.`,
 			if stats.Untold > 0 {
 				counts["untold"] = stats.Untold
 			}
-			return counts, err
+			return a.loaded(counts, err, refused)
 		}),
 	}
 	c.Flags().BoolVar(&fromCodex, "codex", false, "load Codex's sessions (codexSessionsDir) instead of Claude Code's")
@@ -1133,6 +1164,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer a.closeSessionStore()
 			cfg := a.sessionConfig()
+			if _, linked := reposettings.IdentityOf(cfg); linked {
+				// It would send what it finds of every folder under the settings of one.
+				return a.sessionBadRequest("the daemon does not run on a machine that is linked to a clued server: there the hooks send the sessions")
+			}
 			if addr == "" {
 				addr = fmt.Sprintf("127.0.0.1:%d", cfg.Port)
 			}

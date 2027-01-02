@@ -61,7 +61,9 @@ status line: problems are notes on stderr and the exit code is 0.`,
 			if err != nil {
 				return fmt.Errorf("hook status: read stdin: %w", err)
 			}
-			cfg := a.sessionConfig()
+			// The line waits for nothing, so this is the machine's own; postSample finds the
+			// repository's.
+			cfg := a.ownSessionConfig()
 			if then == "" {
 				then = statusThen(cfg)
 			}
@@ -135,6 +137,14 @@ func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Do
 	if !cfg.Remote() {
 		return postToDaemon(ctx, cfg.DaemonEndpoint(), cfg.WalPath, doc)
 	}
+	dir, _ := doc.String("cwd")
+	if dir == "" {
+		dir = workingDir()
+	}
+	if err := a.settle(ctx, dir); err != nil {
+		return err
+	}
+	cfg = a.sessionConfig()
 	store, err := a.sessionStore(ctx)
 	if err != nil {
 		return err

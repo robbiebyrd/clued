@@ -108,6 +108,7 @@ type App struct {
 func New() *App {
 	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All(), reviewers: planreview.All}
 	a.terminalSecret = a.stdinSecret
+	a.sess.refresh = &repoRefresh{}
 	return a
 }
 
@@ -382,6 +383,13 @@ run those groups directly). <plan>/<story> arguments accept an id (0002-a3f)
 or the path to the file.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// A command finds the copies beside a relative --config too. A hook refuses that
+		// folder, which would be one of the repository (repoStore).
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			if a.sess.configPath != "" && !(cmd.Name() == "run" && cmd.HasParent() && cmd.Parent().Name() == "hook") {
+				a.sess.configPath = absPath(a.sess.configPath)
+			}
+		},
 	}
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)

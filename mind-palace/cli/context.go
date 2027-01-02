@@ -336,7 +336,7 @@ func (a *App) passthroughCmd(name, short string, fn func(ctx context.Context, ar
 				a.ctx.root = root
 			}
 			if configPath != "" {
-				a.sess.configPath = configPath
+				a.sess.configPath = absPath(configPath)
 			}
 			limit := a.ctx.limit
 			if limitStr != "" {
@@ -500,6 +500,10 @@ func (a *App) postSnapshot(ctx context.Context, root string, result prime.Result
 	if !prime.ServerHealthy(ctx, client) {
 		return nil
 	}
+	if err := a.settle(ctx, root); err != nil {
+		return err
+	}
+	cfg = a.sessionConfig()
 	defer a.closeSessionStore()
 	store, err := a.sessionStore(ctx)
 	if err != nil {

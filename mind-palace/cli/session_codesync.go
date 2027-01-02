@@ -38,13 +38,17 @@ out or has no origin, the result says why it skipped. ` + "`code-sync status`" +
 shows the local state only.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg := a.sessionConfig()
-			if !cfg.Remote() {
+			if !a.ownSessionConfig().Remote() {
 				return a.sessionBadRequest("code sync needs remote mode: no serverUrl in " + a.sess.configPath + " (or CLUED_SERVER_URL)")
 			}
 			cwd, err := codeSyncDir(dir)
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
+			}
+			if !dryRun {
+				if err := a.settle(cmd.Context(), cwd); err != nil {
+					return a.sessionFail(err)
+				}
 			}
 			req := codesync.Request{
 				Cwd: cwd,
@@ -55,7 +59,7 @@ shows the local state only.`,
 				Budget:   -1,
 				MaxBytes: -1,
 				DryRun:   dryRun,
-				Config:   cfg,
+				Config:   a.sessionConfig(),
 				StateDir: codesync.StateDir(filepath.Dir(a.sess.configPath)),
 				Log:      func(msg string) { fmt.Fprintln(a.Stderr, "clued: "+msg) },
 			}

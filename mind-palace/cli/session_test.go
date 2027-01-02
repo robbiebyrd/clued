@@ -421,6 +421,7 @@ func TestSessionBackfillCodex(t *testing.T) {
 // A server that does not keep Codex's lines is asked for its capabilities and
 // then sent nothing.
 func TestSessionBackfillCodexNeedsTheCapability(t *testing.T) {
+	startIn(t, t.TempDir()) // in a repository its settings are asked for first
 	open := openSessionStore
 	for _, keeps := range []bool{false, true} {
 		sessionEnv(t, nil)
@@ -600,7 +601,7 @@ func TestRootGainsOnlySessionGroup(t *testing.T) {
 	if !reflect.DeepEqual(groups["story"], wantStory) {
 		t.Errorf("story group = %v", groups["story"])
 	}
-	wantSession := []string{"activities", "backfill", "code-sync", "config-pull", "context", "daemon", "digest", "export", "find", "forget", "full", "import", "limits", "links", "login", "logout", "mcp", "memory", "memory-ingest", "migrate", "otel-export", "otlp-env", "otlp-trust", "report", "restore", "search", "search-commands", "search-memory", "status", "transcript", "usage", "whoami"}
+	wantSession := []string{"activities", "backfill", "code-sync", "config-pull", "context", "daemon", "digest", "export", "find", "forget", "full", "import", "limits", "links", "login", "logout", "mcp", "memory", "memory-ingest", "migrate", "otel-export", "otlp-env", "otlp-trust", "repo-settings", "report", "restore", "search", "search-commands", "search-memory", "status", "transcript", "usage", "whoami"}
 	if !reflect.DeepEqual(groups["session"], wantSession) {
 		t.Errorf("session group = %v, want %v", groups["session"], wantSession)
 	}
@@ -1279,6 +1280,7 @@ func TestSessionImportStopsWhenEverySessionWouldFail(t *testing.T) {
 		check(t, "refused")
 	})
 	t.Run("a refused token", func(t *testing.T) {
+		startIn(t, t.TempDir()) // in a repository its settings are asked for first
 		requests := remoteEnv(t, memsession.New())
 		t.Setenv("CLUED_SERVER_TOKEN", "revoked")
 		check(t, "unauthorized")

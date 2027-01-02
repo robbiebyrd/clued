@@ -30,11 +30,7 @@ func judge(ctx context.Context, store session.Store, accountID string, b bundle,
 	if rule.SessionExcluded(accountID, id) {
 		return codex.ErrExcluded
 	}
-	if ofThisMachine(b.session) {
-		ctx = redact.NetworkByName(ctx)
-	} else {
-		ctx = redact.ByName(ctx)
-	}
+	ctx = asking(ctx, b)
 	s := exclusion.Whole{ID: id,
 		RecordCwd: func(ctx context.Context) (string, error) {
 			doc, err := store.GetSession(ctx, accountID, id)
@@ -58,6 +54,15 @@ func judge(ctx context.Context, store session.Store, accountID string, b bundle,
 		rule.ExcludeSession(accountID, id)
 	}
 	return err
+}
+
+// asking is ctx for a look at the folders of the session: the file system is not asked for
+// those of another machine, nor for any on the network.
+func asking(ctx context.Context, b bundle) context.Context {
+	if ofThisMachine(b.session) {
+		return redact.NetworkByName(ctx)
+	}
+	return redact.ByName(ctx)
 }
 
 // names reports whether a line or a hook event of the session excludes it, in one read.

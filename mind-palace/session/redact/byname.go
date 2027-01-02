@@ -34,6 +34,10 @@ func NetworkByName(ctx context.Context) context.Context {
 	return context.WithValue(ctx, fromFileKey{}, localFolders)
 }
 
+// OnlyByName reports whether ctx lets the file system be asked for dir no more, for what
+// else looks at the folders of a file.
+func OnlyByName(ctx context.Context, dir string) bool { return byName(ctx, dir) }
+
 // byName reports whether the file system must not be asked for dir.
 func byName(ctx context.Context, dir string) bool {
 	how, _ := ctx.Value(fromFileKey{}).(fromFile)

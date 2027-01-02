@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 const concurrency = 5
@@ -52,6 +54,14 @@ type transcript struct {
 // cancelled. Every write is made under session.WithReplay: backfill replays
 // history, so it publishes no events, however often it runs.
 func Run(ctx context.Context, store session.Store, projectsDir, accountID string, git GitInfo, logger *slog.Logger, known ...Known) (Stats, error) {
+	return RunByFolder(ctx, store, nil, projectsDir, accountID, git, logger, known...)
+}
+
+// RunByFolder is Run with the store that stores gives for the folder of each line
+// (tail.Router); a session's record goes to the store of its first. While stores has none
+// for one of a session's folders nothing of the session is stored, and it counts as Untold.
+// store judges the excluded folders, and everything goes to it when stores is nil.
+func RunByFolder(ctx context.Context, store session.Store, stores tail.StoreFor, projectsDir, accountID string, git GitInfo, logger *slog.Logger, known ...Known) (Stats, error) {
 	ctx = session.WithReplay(ctx)
 	if logger == nil {
 		logger = slog.Default()
@@ -72,7 +82,7 @@ func Run(ctx context.Context, store session.Store, projectsDir, accountID string
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			stored, large, err := processSession(ctx, store, gate, t, accountID, git)
+			stored, large, err := processSession(ctx, store, stores, gate, t, accountID, git)
 			if errors.Is(err, errNotTaken) {
 				leftOut[i] = true
 				return
@@ -134,7 +144,7 @@ func findTranscripts(projectsDir string) []transcript {
 
 // processSession stores one session and returns how many of its lines are
 // stored and how many are too large for that.
-func processSession(ctx context.Context, store session.Store, gate *gate, t transcript, accountID string, git GitInfo) (stored, tooLarge int, err error) {
+func processSession(ctx context.Context, store session.Store, stores tail.StoreFor, gate *gate, t transcript, accountID string, git GitInfo) (stored, tooLarge int, err error) {
 	info, err := os.Stat(t.filePath)
 	if err != nil {
 		return 0, 0, gate.unread(err)
@@ -158,6 +168,11 @@ func processSession(ctx context.Context, store session.Store, gate *gate, t tran
 	if err := gate.judge(ctx, t, batch); err != nil {
 		return 0, 0, err
 	}
+	parts, err := split(ctx, store, stores, t.filePath, batch)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%w: %w", errUntold, err)
+	}
+	store = parts[0].store
 	// The session starts at its first line and was last seen at its last
 	// (the file's modification time when no line is dated): a new session's
 	// started_at is the LastSeen it is upserted with.
@@ -193,12 +208,14 @@ func processSession(ctx context.Context, store session.Store, gate *gate, t tran
 	if len(batch) == 0 {
 		return 0, 0, nil
 	}
-	for _, part := range linebatch.Split(batch) {
-		refused, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, part))
-		if err != nil {
-			return 0, 0, err
+	for _, p := range parts {
+		for _, part := range linebatch.Split(p.lines) {
+			refused, err := linebatch.Refused(p.store.UpsertTranscriptLines(ctx, part))
+			if err != nil {
+				return 0, 0, err
+			}
+			tooLarge += len(refused)
 		}
-		tooLarge += len(refused)
 	}
 	// The whole transcript is replayed, so the model is tracked only for a
 	// session whose model is not known yet; a later run would otherwise
@@ -210,14 +227,52 @@ func processSession(ctx context.Context, store session.Store, gate *gate, t tran
 		}
 	}
 	if model, _ := known.String("model"); model == "" {
-		if _, err := modeltrack.Lines(ctx, store, accountID, batch, ""); err != nil {
+		for _, p := range parts {
+			if model, err = modeltrack.Lines(ctx, p.store, accountID, p.lines, model); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	meta := &sidecar.Tracker{}
+	for _, p := range parts {
+		if err := meta.Lines(ctx, p.store, accountID, t.sessionID, p.lines); err != nil {
 			return 0, 0, err
 		}
 	}
-	if err := (&sidecar.Tracker{}).Lines(ctx, store, accountID, t.sessionID, batch); err != nil {
-		return 0, 0, err
-	}
 	return len(batch) - tooLarge, tooLarge, nil
+}
+
+// part is lines of a transcript that follow each other and go to one store.
+type part struct {
+	store session.Store
+	lines []session.TranscriptLine
+}
+
+// split gives the lines of the transcript at path by their stores, at least one part. A
+// transcript that names no folder goes to the store for that.
+func split(ctx context.Context, store session.Store, stores tail.StoreFor, path string, lines []session.TranscriptLine) ([]part, error) {
+	if stores == nil {
+		return []part{{store, lines}}, nil
+	}
+	var parts []part
+	for route := tail.NewRouter(nil, stores, path, 0); len(lines) > 0; {
+		to, run, err := tail.Next(ctx, route, lines)
+		if err != nil {
+			return nil, err
+		}
+		parts, lines = append(parts, part{to, run}), lines[len(run):]
+	}
+	if len(parts) == 0 {
+		parts = []part{{}}
+	}
+	if parts[0].store == nil { // then no line names one
+		to, err := stores(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		parts[0].store = to
+	}
+	return parts, nil
 }
 
 // parseLine decodes a transcript line, keeping undecodable text as {"raw": line}.

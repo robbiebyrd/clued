@@ -270,7 +270,7 @@ serverInsecure and the server's captureContent hint from the config file, which 
 mode. --keep-config revokes only.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg := a.sessionConfig()
+			cfg := a.ownSessionConfig() // this is about the machine, in whatever repository
 			client, err := remote.FromConfigE(cfg)
 			if err != nil {
 				return a.sessionFail(err)
@@ -321,7 +321,7 @@ plain clued server (no such route), nothing changes and the command
 succeeds; the session-start hook runs it with --quiet.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg := a.sessionConfig()
+			cfg := a.ownSessionConfig() // this is about the machine, in whatever repository
 			client, err := remote.FromConfigE(cfg)
 			if err != nil {
 				return a.sessionFail(err)
@@ -361,7 +361,7 @@ succeeds; the session-start hook runs it with --quiet.`,
 						}
 					}
 					remove := []string{}
-					if _, ok := set[captureContentKey]; !ok && a.sessionConfig().CaptureContent != nil {
+					if _, ok := set[captureContentKey]; !ok && a.ownSessionConfig().CaptureContent != nil {
 						remove = []string{captureContentKey}
 					}
 					if len(set) > 0 || len(remove) > 0 {

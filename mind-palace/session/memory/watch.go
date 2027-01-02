@@ -14,7 +14,7 @@ import (
 // reported as writes: what they remove is no text the user deleted. A dry
 // run or a write that failed with nothing done reports nothing.
 func Watch(st session.Store, changed func(deleted bool)) session.Store {
-	return watched{Store: st, changed: changed}
+	return &watched{Store: st, changed: changed}
 }
 
 type watched struct {
@@ -23,9 +23,9 @@ type watched struct {
 }
 
 // Unwrap is for session.ExcluderOf and redact.For.
-func (w watched) Unwrap() session.Store { return w.Store }
+func (w *watched) Unwrap() session.Store { return w.Store }
 
-func (w watched) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+func (w *watched) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	err := w.Store.InsertHookEvent(ctx, ev)
 	if err == nil {
 		w.changed(false)
@@ -33,7 +33,7 @@ func (w watched) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	return err
 }
 
-func (w watched) DeleteMemory(ctx context.Context, d session.MemoryDelete) (int, error) {
+func (w *watched) DeleteMemory(ctx context.Context, d session.MemoryDelete) (int, error) {
 	n, err := w.Store.DeleteMemory(ctx, d)
 	if n > 0 {
 		w.changed(!isRun(ctx))
@@ -41,7 +41,7 @@ func (w watched) DeleteMemory(ctx context.Context, d session.MemoryDelete) (int,
 	return n, err
 }
 
-func (w watched) DeleteSessions(ctx context.Context, q session.ForgetQuery) (session.Forgotten, error) {
+func (w *watched) DeleteSessions(ctx context.Context, q session.ForgetQuery) (session.Forgotten, error) {
 	f, err := w.Store.DeleteSessions(ctx, q)
 	// Sessions lists the ids asked for even when nothing was stored.
 	if f.Documents > 0 {

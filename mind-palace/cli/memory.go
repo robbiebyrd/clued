@@ -88,6 +88,18 @@ func (p *projectFlags) resolve(ctx context.Context) (string, error) {
 	return memory.ProjectKey(gitinfo.Origin(ctx, abs), abs), nil
 }
 
+// settle is App.settle for the directory of --cwd, or the working directory.
+func (p *projectFlags) settle(ctx context.Context, a *App) error {
+	dir := workingDir()
+	if p.cwd != "" {
+		dir = absPath(p.cwd)
+	}
+	if err := a.settle(ctx, dir); err != nil {
+		return a.sessionFail(err)
+	}
+	return nil
+}
+
 // memoryDir holds the memory state (run lock, run counts) and prompt
 // overrides: memory/ next to the config file.
 func (a *App) memoryDir() string {
@@ -200,6 +212,12 @@ allowance, then extract) or off (nothing runs).`,
 		Args: cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if checkpoint && sessionID == "" {
+			return a.sessionBadRequest("--checkpoint needs --session")
+		}
+		if err := pf.settle(cmd.Context(), a); err != nil {
+			return err
+		}
 		cfg := a.sessionConfig()
 		if engineName == "" {
 			engineName = cfg.Memory.Engine
@@ -207,9 +225,6 @@ allowance, then extract) or off (nothing runs).`,
 		engine, err := a.memoryEngine(engineName)
 		if err != nil {
 			return a.sessionBadRequest(err.Error())
-		}
-		if checkpoint && sessionID == "" {
-			return a.sessionBadRequest("--checkpoint needs --session")
 		}
 		if model == "" && engineName == session.MemoryEngineClaude {
 			model = cfg.Memory.Model
@@ -383,6 +398,9 @@ func (a *App) memoryEditCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := pf.settle(cmd.Context(), a); err != nil {
+			return err
+		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {
 			project, err := pf.resolve(ctx)
@@ -467,6 +485,9 @@ func (a *App) memoryRememberCmd() *cobra.Command {
 				return a.sessionBadRequest(err.Error())
 			}
 			text = string(raw)
+		}
+		if err := pf.settle(cmd.Context(), a); err != nil {
+			return err
 		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {
@@ -584,6 +605,9 @@ func (a *App) memoryImportCmd() *cobra.Command {
 			}
 			defer f.Close()
 			r = f
+		}
+		if err := (&projectFlags{}).settle(cmd.Context(), a); err != nil {
+			return err
 		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {

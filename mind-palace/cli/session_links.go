@@ -31,7 +31,7 @@ The session is $CLAUDE_SESSION_ID when none is given, else the newest one
 captured in the working directory.`,
 		Args: cobra.MaximumNArgs(1),
 	}
-	run := a.sessionAction(func(ctx context.Context, _ session.Store, svc *query.Service) (any, error) {
+	change := func(ctx context.Context, _ session.Store, svc *query.Service) (any, error) {
 		if args.SessionID == "" {
 			args.SessionID = currentSession("")()
 		}
@@ -46,7 +46,7 @@ captured in the working directory.`,
 			args.SessionID, _ = docs[0].String("session_id")
 		}
 		return svc.Links(ctx, args)
-	})
+	}
 	c.RunE = func(cmd *cobra.Command, positional []string) error {
 		if (kind != "" || title != "") && len(add) != 1 {
 			return a.sessionBadRequest("--kind and --title go with exactly one --add")
@@ -57,7 +57,10 @@ captured in the working directory.`,
 		if len(positional) == 1 {
 			args.SessionID = positional[0]
 		}
-		return run(cmd, positional)
+		if len(add)+len(args.Remove) > 0 {
+			return a.storingAction(change)(cmd, positional)
+		}
+		return a.sessionAction(change)(cmd, positional)
 	}
 	f := c.Flags()
 	f.StringArrayVar(&add, "add", nil, "link the session to this ref")

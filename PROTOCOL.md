@@ -1063,7 +1063,9 @@ Worth keeping: the first sample of the session, a change of a point in the
 context's used percentage, any change of a usage window's percentage or
 reset time, or five minutes since the last one, never within fifteen
 seconds of it; the last kept sample of each session lives under
-`~/.claude/plugins/data/clued/limits/`. It never fails the status line:
+`~/.claude/plugins/data/clued/limits/`. On a linked machine the sample goes out under
+the settings of the repository of the input's `cwd`, after the line is printed, and is
+not sent where a command refuses (section 9, "The settings of the repository"). It never fails the status line:
 problems are notes on stderr and the exit code is 0. `register-hooks`
 installs it as the status line when the config sets `statusLine: true` or
 `CLUED_STATUS_LINE` is `1`, `true`, `yes` or `on` (section 11.1) and puts the
@@ -1134,7 +1136,8 @@ launcher's `plugin-root` (6.5).
 
 ### 4.1 HTTP API
 
-`mind-palace session daemon [--addr host:port]` listens on three endpoints:
+`mind-palace session daemon [--addr host:port]` listens on three endpoints
+(on a machine that is linked to a server it does not start: section 9):
 
 - **The Unix socket** `socketPath` (section 11.1; default
   `<config dir>/daemon.sock`), where local clients send capture data (the
@@ -1780,6 +1783,7 @@ a minute, and at one that does not every ten minutes.
 | `other-lines` | Other lines are stored where this file's would go: an import from another machine, or a file that grew after the next one of its thread was begun |
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
+| `settings-unknown` | Only from `session backfill --codex` on a linked machine: the settings of the repository of a folder in the file cannot be told now (section 9, "The settings of the repository") |
 | `store-error` | The store has failed for this file for 3 minutes |
 | `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session, or when the file system of a folder that the session names does not answer (section 4.3, "Symlinks") |
 
@@ -5294,6 +5298,10 @@ capture is over, the data waits. A copy that
 cannot be read is not asked for again here, and what goes by it waits until a hook in that
 repository has had an answer (below). One with an answer, however old, is used as it is.
 
+Commands and MCP servers ask for the repository of their working directory (section 9, "The settings of the repository"):
+in a detached process of its own when the copy is missing or the last request ended more than 10
+minutes ago, and, before they store or send what sessions hold, in the process itself, by the rule of the paragraph above.
+
 A request, with the exchange of an environment key before it (section 7.11), has
 what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
 asked:
@@ -5371,17 +5379,16 @@ in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
   does a copy about which the server has said nothing yet. A checkout that is not there any
   more keeps its entries. Those of another server or login count for nothing, and a write drops them.
 - In remote mode every hook, command and MCP server reads it with the config file, a hook
-  again after it found its repository; one that goes on running keeps what it read, as it
-  does with the config file. `excludePaths` is then the machine's own entries in their order,
+  again after it found its repository; one that goes on running reads it again when it has changed. `excludePaths` is then the machine's own entries in their order,
   followed by the folders of all entries, retired or not, sorted, without those that the machine's
   entries hold. The list, and the hash of it that the capture keeps with what it knows of a
   session (section 4.4), is therefore the same in every repository. A change of this list
   is a change of `excludePaths`.
 - When it cannot be written, the hook still excludes the folders of its own checkout.
 - When it is there and cannot be read, or any part of it is damaged, the excluded folders of other
-  repositories are not known. Each process then goes on with the machine's own list, a hook
-  also with the folders of its own checkout, and writes one line to `hook.log` that names the
-  file. A hook sends nothing of any session then, because it could be one that was in such a
+  repositories are not known. Each process then goes on with the machine's own list, in a
+  repository also with the folders of its own checkout, and writes one line to `hook.log` that names the
+  file. A command or MCP tool that stores or sends what sessions hold refuses (section 9, "The settings of the repository"). A hook sends nothing of any session then, because it could be one that was in such a
   folder: its event goes into the write-ahead log, and what waits there and in the files of
   the sessions stays (section 2.6, "A call that cannot tell its repository"). Nothing writes over it, so this lasts until the file can be read again or is removed.
   Without the file there are no such folders.
@@ -5762,9 +5769,63 @@ backfill [--codex]                        status
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
+repo-settings [--cwd dir] [--refresh]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
 otlp-env      otlp-trust [--check | --remove] [--dry-run]
 ```
+
+**The settings of the repository.** On a machine that is linked to a server (section 8) every command, and both
+MCP servers, go by the configuration of the repository of their working directory: the machine's own, with what
+the copy of the settings of that repository says on top, and with the excluded folders of every repository. Git
+and the file system get a second for it. A command that only reads goes on without the
+repository when that is not enough or something cannot be read, with the machine's own configuration and the
+folders, and never waits for the server. An MCP server looks at the files at each call, and again at the repository
+when one of them changed, and after 10 minutes at the latest (a minute where no repository was found).
+
+When the copy is missing or older than 10 minutes, the process starts `session repo-settings --refresh --cwd <dir>
+--config <file>` detached, without output and at most once in 10 minutes, and does not wait for it. It starts none for a
+folder in no repository, one that the machine's own `excludePaths` cover, a checkout without an
+origin that nobody has allowed, and with `CLUED_NO_CAPTURE=1`.
+
+A command that stores or sends what sessions hold goes by the rule of the hooks (section 8, "When the data
+waits"): without an answer of the server it asks first, for at most 1.8 s, and where the data of a hook would wait it stores and sends nothing and
+fails with `StorageError`, exit 10, and a message `nothing was stored or sent: <reason>`. The reasons are
+those of section 2.6, "A call that cannot tell its repository", and `repositories-folders.json` that cannot be read, also in
+a folder in no repository. The message then names the file, and removing it is the repair.
+
+| Goes by this rule | The folder |
+|---|---|
+| `session import`, `backfill`, `otel-export`, `digest` (not with `--show` or `--engine none`), `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
+| `session memory run`, `edit` and `remember`; `memory import` | `--cwd`, else the working directory; the working directory |
+| `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
+| the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
+| the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1). The reason is the tool's error; for the snapshot it is in the server's log |
+
+`session import` and `session backfill` also find the settings of each folder that the sessions name, as a hook does for the data of
+another repository. In a backfill of Claude Code's transcripts and of rollout files each line goes by those of its folder, and the session's record by
+those of its first. An imported session goes as a whole by those of its folders, and by the strictest settings (section 8) when these differ,
+when it names none, and when it is from another machine or names a folder on the network. A session with a
+folder whose settings cannot be told is left out: a zip has it in `failed`, a backfill counts it in `untold`, and with `--codex` has the file in
+`stopped` as `settings-unknown`. The result is then printed with `"ok": false`, the first reason is the
+error on stderr, and the exit code is 10. Run the command again.
+
+`session daemon` is a `BadRequest` (exit 2) on a linked machine, where the hooks send the sessions. In local mode none of this
+applies. A folder in no repository has the machine's own configuration with the excluded folders, without a request. `session logout` and `config-pull` always go by the machine's own.
+
+`session repo-settings [--cwd dir] [--refresh]` prints what this machine has for the repository of `--cwd` (the working
+directory by default):
+
+```json
+{"ok": true, "result": {"project": "github.com__acme__shop", "state": "fresh", "last_answered": "<RFC3339>", "refresh": "the server answered"}}
+```
+
+`project` is the slug, left out where there is no repository to tell. `state` is `none` (no answer), `other` (the answer is for another
+server or login), `undecided` (only a yes for the checkout would make it count), `fresh` or `expired` (older than 24
+hours). `last_answered` is when the server last gave or confirmed the answer, `null` for never. `refresh` is there only with `--refresh`, which asks the
+server first, for at most 10 seconds, and says what came of it, or why nothing was asked: local mode, a
+machine that is not linked, a folder in no repository or in the machine's own `excludePaths`, a checkout without an origin that nobody has allowed.
+`problem`, else left out, is what could not be read or told; with `--refresh` it is in `hook.log` too. The
+exit code is 0 in all these cases. Neither holds the token, a text of the answer or the path of a folder.
 
 `session otlp-env` makes the daemon's OTLP receiver certificate ready under
 `<config dir>/otlp-tls/` (the rules of section 4.1; a symlinked or foreign
@@ -6097,7 +6158,7 @@ its record included: by the folder of its transcript, by a line of the transcrip
 its subagents, and by `<session_id>-excluded.json` and an event that
 waits in the write-ahead log (sections 4.3 and 4.4). A session that was outside at first and entered the
 folder later is left out as a whole; what the daemon, the hooks or an earlier run stored of it stays. When a
-file that has to be read for this cannot be, the session is not stored in this run: stderr has
+file that has to be read for this cannot be, or the settings of one of its folders cannot be told ("The settings of the repository" above), the session is not stored in this run: stderr has
 the reason, and `untold`, there only when it is not zero, counts it, not `sessions` or `left_out`.
 
 `session backfill --codex` stores Codex's rollout files under
@@ -6123,7 +6184,7 @@ in `file` and the reason `unreadable`, and is not in `files`. `too_large` is as
 above, `unfinished` counts the files whose first line has no end yet, and
 `not_tried` those that were left when the store did not answer; the three are
 there only when they are not zero. An error of the file system or the store is on
-stderr too. The exit code is 0 in all these cases.
+stderr too. The exit code is 0 in all these cases, but for a file in `stopped` as `settings-unknown`.
 
 In remote mode the command asks `GET /capabilities` first. A server without
 `transcriptLines: 1` is `StorageError`, exit 10, and nothing is sent to it. So is a

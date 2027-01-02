@@ -155,6 +155,12 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	if err := kc.checkSessionConfig(); err != nil {
 		return kc.badRequest(err.Error())
 	}
+	if !dry {
+		// What is sent is masked by the repository's patterns too.
+		if err := kc.settle(ctx, workingDir()); err != nil {
+			return kc.sessionFail(err)
+		}
+	}
 	cfg := kc.sessionConfig()
 	all := kc.reviewers(reviewSettings(cfg))
 	if len(specs) == 0 && !dry {

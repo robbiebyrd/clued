@@ -132,6 +132,11 @@ is built from its days' digests, generating the missing ones first.
 			return a.sessionBadRequest(err.Error())
 		}
 		opts.Kinds = splitKinds(include)
+		if !show && engine != "none" {
+			if err := a.settle(cmd.Context(), workingDir()); err != nil {
+				return a.sessionFail(err)
+			}
+		}
 		defer a.closeSessionStore()
 		store, err := a.sessionStore(cmd.Context())
 		if err != nil {

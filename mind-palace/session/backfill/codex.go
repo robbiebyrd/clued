@@ -168,7 +168,12 @@ func (r *codexRun) End(ctx context.Context, rel string) (int, error) {
 		return e.seq, e.err
 	}
 	f := codex.NewRollout(rel)
-	err := r.pull(ctx, f)
+	own := r.Store
+	err := r.inFolder(ctx, f)
+	defer func() { r.Store = own }()
+	if err == nil {
+		err = r.pull(ctx, f)
+	}
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
@@ -181,6 +186,25 @@ func (r *codexRun) End(ctx context.Context, rel string) (int, error) {
 	}
 	r.ends[rel] = codexEnd{f.FirstSeq + f.Lines, err}
 	return f.FirstSeq + f.Lines, err
+}
+
+// inFolder makes Store that of the folder in which the file's session began, since Pull
+// begins with the session's record. What the first line lacks is left to Pull to report.
+func (r *codexRun) inFolder(ctx context.Context, f *codex.Rollout) error {
+	if r.StoreFor == nil {
+		return nil
+	}
+	m, err := r.Root.Meta(f.Rel)
+	if err != nil {
+		return nil
+	}
+	to, err := r.StoreFor(ctx, m.Cwd)
+	if err != nil {
+		f.Meta = m // the report names the session
+		return err
+	}
+	r.Store = to
+	return nil
 }
 
 // pull stores the file. The daemon can store files of the same session at the
