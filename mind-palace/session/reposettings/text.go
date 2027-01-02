@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -170,28 +171,37 @@ func SettingsLine(a Applied) string {
 }
 
 // FreedNotice is the line that says which of retired, the folders that Clued Cloud no
-// longer excludes, are captured again once the user was told. shown is the entries of the
-// folders that it names, for FreeFolders. It names ten at most and counts the others, which
-// stay excluded until a later one names them. One that another copy still excludes is not free.
-func FreedNotice(retired []RetiredFolder) (text string, shown []RetiredFolder) {
-	var folders []string // each once, as two projects can have excluded the same
+// longer excludes, are captured again. excludes, of StillExcludes, reports whether
+// something else excludes a folder. free is the entries for FreeFolders: those of the
+// folders that the line names, and those that something else excludes, for which nothing
+// changes and which it does not name. It names ten at most and counts the others, which
+// stay excluded until a later line names them.
+func FreedNotice(retired []RetiredFolder, excludes func(folder string) bool) (text string, free []RetiredFolder) {
+	still := map[string]bool{}
+	var folders []string // to name, each once, as two projects can have excluded the same
 	for _, r := range retired {
-		if !r.StillExcluded && !slices.Contains(folders, r.Folder) {
+		if _, asked := still[r.Folder]; asked {
+			continue
+		}
+		still[r.Folder] = r.StillExcluded || excludes(r.Folder)
+		if !still[r.Folder] {
 			folders = append(folders, r.Folder)
 		}
 	}
-	if len(folders) == 0 {
-		return "", nil
-	}
+	// A folder comes before those below it: while it is left for later they are excluded too.
+	slices.Sort(folders)
 	told := folders[:min(len(folders), maxFreed)]
 	for _, r := range retired {
-		if !r.StillExcluded && slices.Contains(told, r.Folder) {
-			shown = append(shown, r)
+		if still[r.Folder] || slices.Contains(told, r.Folder) {
+			free = append(free, r)
 		}
+	}
+	if len(told) == 0 {
+		return "", free
 	}
 	var names []string
 	for _, folder := range told {
-		names = append(names, `"`+oneLine(withoutQuotes(folder))+`"`)
+		names = append(names, strconv.Quote(folder)) // exactly, so that no two look the same
 	}
 	them := "it"
 	if len(told) > 1 {
@@ -206,7 +216,7 @@ func FreedNotice(retired []RetiredFolder) (text string, shown []RetiredFolder) {
 	default:
 		text += fmt.Sprintf(" %d more are named at the next session start.", more)
 	}
-	return text, shown
+	return text, free
 }
 
 // personal reports whether a is of the user's own project and names no workspace.

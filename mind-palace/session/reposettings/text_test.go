@@ -332,7 +332,8 @@ func TestFreedNotice(t *testing.T) {
 	folder := func(path string) reposettings.RetiredFolder {
 		return reposettings.RetiredFolder{Root: "/src/shop", Slug: slug, Folder: path, Since: start}
 	}
-	var twelve []reposettings.RetiredFolder // /src/a to /src/l
+	type folders = []reposettings.RetiredFolder
+	var twelve folders // /src/a to /src/l
 	for c := 'a'; c <= 'l'; c++ {
 		twelve = append(twelve, folder("/src/"+string(c)))
 	}
@@ -343,15 +344,17 @@ func TestFreedNotice(t *testing.T) {
 		r.Slug = "other"
 		return r
 	}
-	long, evil := folder("/src/"+strings.Repeat("x", 120)), folder("/src/a\".\nb\u202e”")
+	long, evil := folder("/src/"+strings.Repeat("x", 120)), folder("/src/a\".\nb\u202e")
+	// What excludes reports, below, is every folder in /src/own.
+	own := folders{folder("/src/own/1"), folder("/src/own/2"), folder("/src/own/3")}
+	double, single, unseen, plain := folder("/src/My  Docs"), folder("/src/My Docs"), folder("/src/a\u200bb"), folder("/src/ab")
 
 	const one, more = ` on this machine; sessions there are captured from now on, also those that were in it before.`,
 		` on this machine; sessions there are captured from now on, also those that were in them before.`
 	const ten = `"/src/a", "/src/b", "/src/c", "/src/d", "/src/e", "/src/f", "/src/g", "/src/h", "/src/i" and "/src/j"` + more
-	type folders = []reposettings.RetiredFolder
 	for name, tc := range map[string]struct {
-		retired, shown folders
-		want           string
+		retired, free folders
+		want          string
 	}{
 		"none":                       {nil, nil, ""},
 		"one":                        {folders{a}, folders{a}, `"/src/a"` + one},
@@ -360,25 +363,40 @@ func TestFreedNotice(t *testing.T) {
 		"ten":                        {twelve[:10], twelve[:10], ten},
 		"eleven":                     {twelve[:11], twelve[:10], ten + " 1 more is named at the next session start."},
 		"twelve":                     {twelve, twelve[:10], ten + " 2 more are named at the next session start."},
-		"one is still excluded":      {folders{still, a}, folders{a}, `"/src/a"` + one},
-		"all are still excluded":     {folders{still}, nil, ""},
-		"one folder of two projects": {folders{a, again(a)}, folders{a, again(a)}, `"/src/a"` + one},
+		"one is still excluded":      {folders{still, a}, folders{still, a}, `"/src/a"` + one},
+		"all are still excluded":     {folders{still}, folders{still}, ""},
+		"all are excluded elsewhere": {own, own, ""},
+		"eleven, and three that are excluded elsewhere": {
+			slices.Concat(twelve[:11], own), slices.Concat(twelve[:10], own), ten + " 1 more is named at the next session start.",
+		},
+		"eleven, and one of them still excluded": {
+			slices.Concat(folders{still}, twelve[:10]), slices.Concat(folders{still}, twelve[:10]), ten,
+		},
+		// One that is left for later is still excluded, and with it all below it.
+		"a folder after one below it": {
+			slices.Concat(folders{folder("/src/a/x")}, twelve[1:10], folders{a}), slices.Concat(folders{folder("/src/a/x")}, twelve[1:9], folders{a}),
+			strings.NewReplacer(`"/src/a",`, `"/src/a", "/src/a/x",`, `"/src/h", "/src/i" and "/src/j"`, `"/src/h" and "/src/i"`).Replace(ten) +
+				" 1 more is named at the next session start.",
+		},
+		"two with spaces":             {folders{single, double}, folders{single, double}, `"/src/My  Docs" and "/src/My Docs"` + more},
+		"two, one with a hidden sign": {folders{plain, unseen}, folders{plain, unseen}, `"/src/ab" and "/src/a\u200bb"` + more},
+		"one folder of two projects":  {folders{a, again(a)}, folders{a, again(a)}, `"/src/a"` + one},
 		"the second entry of a folder comes after the ten": {
 			append(slices.Clone(twelve), again(a), again(twelve[11])), append(slices.Clone(twelve[:10]), again(a)),
 			ten + " 2 more are named at the next session start.",
 		},
 		"a long path":                        {folders{long}, folders{long}, `"` + long.Folder + `"` + one},
-		"a path that would end the sentence": {folders{evil}, folders{evil}, `"/src/a'. b'"` + one},
+		"a path that would end the sentence": {folders{evil}, folders{evil}, `"/src/a\".\nb\u202e"` + one},
 	} {
 		t.Run(name, func(t *testing.T) {
-			text, shown := reposettings.FreedNotice(tc.retired)
+			text, free := reposettings.FreedNotice(tc.retired, func(folder string) bool { return strings.HasPrefix(folder, "/src/own/") })
 			want := tc.want
 			if want != "" {
 				want = "clued cloud no longer excludes " + want
 			}
 			wantText(t, text, want)
-			if !reflect.DeepEqual(shown, tc.shown) {
-				t.Errorf("shown = %+v\nwant %+v", shown, tc.shown)
+			if !reflect.DeepEqual(free, tc.free) {
+				t.Errorf("free = %+v\nwant %+v", free, tc.free)
 			}
 		})
 	}

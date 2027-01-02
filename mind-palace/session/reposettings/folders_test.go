@@ -437,6 +437,98 @@ func TestARetiredFolderSaysWhetherItIsStillExcluded(t *testing.T) {
 	}
 }
 
+// A folder is named as captured again only when neither the machine nor another copy
+// excludes it, by whatever entry; else it is freed without a word.
+func TestWhatStillExcludesAFolder(t *testing.T) {
+	const notice = `clued cloud no longer excludes "%s" on this machine; ` +
+		"sessions there are captured from now on, also those that were in it before."
+	link := filepath.Join(t.TempDir(), "link")
+	real := t.TempDir()
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	for name, tc := range map[string]struct {
+		folder string
+		own    []string // the machine's
+		others []string // another copy's
+		still  bool
+	}{
+		"nothing":                        {folder: "/src/shop/fixtures"},
+		"other folders":                  {folder: "/src/shop/fixtures", own: []string{"/src/shop/fix", "/srv"}, others: []string{"/src/blog"}},
+		"an entry below it":              {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures/a"}},
+		"the same entry":                 {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures"}, still: true},
+		"the same entry, written anew":   {folder: "/src/shop/fixtures", own: []string{" /src/shop//fixtures/ "}, still: true},
+		"an entry above it":              {folder: "/src/shop/fixtures", own: []string{"/src/*"}, still: true},
+		"an entry of the home folder":    {folder: filepath.Join(home(t), "x", "y"), own: []string{"~/x"}, still: true},
+		"a symlink to it":                {folder: filepath.Join(real, "x"), own: []string{link}, still: true},
+		"the same entry of another copy": {folder: "/src/shop/fixtures", others: []string{"/src/shop/fixtures"}, still: true},
+		"an entry of another copy above": {folder: "/src/shop/fixtures", others: []string{"/src/shop"}, still: true},
+		"the same glob":                  {folder: "/src/shop/fix[ab]*", own: []string{"/src/shop/fix[ab]*"}, still: true},
+		"an entry above a glob":          {folder: "/src/shop/fix*/a", own: []string{"/src/shop"}, still: true},
+		"a narrower glob":                {folder: "/src/shop/*", own: []string{"/src/shop/?"}},
+		"a sign of a glob in a name":     {folder: "/src/[[]a]/[*]x/fixtures", own: []string{"/src/[[]a]/?x"}, still: true},
+		"a name that the glob is not of": {folder: "/src/[[]a]/fixtures", own: []string{"/src/a"}},
+		"an entry that cannot be read":   {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures["}},
+		"a folder that is not readable":  {folder: "/src/shop/[", own: []string{"/src"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			keepFolders(t, s, dana, "/src/shop", tc.folder)
+			keepFolders(t, s, dana, "/src/other", tc.others...)
+			keepFolders(t, s, dana, "/src/shop") // retired
+			retired, err := s.Retired(dana)
+			if err != nil || len(retired) != 1 {
+				t.Fatalf("Retired = %+v, %v", retired, err)
+			}
+			excludes, err := s.StillExcludes(t.Context(), dana, tc.own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := excludes(tc.folder); got != tc.still {
+				t.Errorf("still excluded: %v, want %v", got, tc.still)
+			}
+			want := ""
+			if !tc.still {
+				want = strings.Replace(notice, "%s", tc.folder, 1)
+			}
+			text, free := reposettings.FreedNotice(retired, excludes)
+			if text != want || !slices.Equal(free, retired) {
+				t.Errorf("FreedNotice = %q, %+v\nwant %q, %+v", text, free, want, retired)
+			}
+		})
+	}
+}
+
+func home(t *testing.T) string {
+	t.Helper()
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	return dir
+}
+
+// Another login's folders and the retired ones exclude nothing, and the machine's own
+// entries count also when the file cannot be read.
+func TestStillExcludesGoesByTheFoldersOfTheLogin(t *testing.T) {
+	s, _ := clock(t)
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/old")
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/new")
+	for id, want := range map[reposettings.Identity]bool{dana: true, erin: false} {
+		excludes, err := s.StillExcludes(t.Context(), id, nil)
+		if err != nil || excludes("/src/shop/old") || excludes("/src/shop/new") != want {
+			t.Errorf("for %s: %v; want /src/shop/new excluded: %v, and /src/shop/old not", id.Credential, err, want)
+		}
+	}
+	if err := os.WriteFile(foldersFile(s), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	excludes, err := s.StillExcludes(t.Context(), dana, []string{"/own"})
+	if !errors.Is(err, reposettings.ErrFoldersUnknown) || !excludes("/own/x") || excludes("/src") {
+		t.Errorf("with a damaged file: %v; want ErrFoldersUnknown and the machine's own entries", err)
+	}
+}
+
 // A yes that could not be read is not a no.
 func TestAllowedTellsDecisionsThatCannotBeRead(t *testing.T) {
 	s, _ := clock(t)

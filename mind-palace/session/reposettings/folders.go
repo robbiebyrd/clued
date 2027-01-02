@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
@@ -198,6 +199,44 @@ func (s Store) Retired(id Identity) ([]RetiredFolder, error) {
 		return cmp.Or(cmp.Compare(a.Root, b.Root), cmp.Compare(a.Slug, b.Slug), cmp.Compare(a.Folder, b.Folder))
 	})
 	return folders, err
+}
+
+// StillExcludes gives what tells of a folder of Retired whether it is excluded all the
+// same: by own, the machine's own excludePaths, or by a folder that a copy of the login id
+// excludes now. It goes by the rule for the folder of a session, so an entry for a folder
+// above counts, and so does a symlink, for which it asks the file system. Without an answer
+// of that, and for a glob that only a wider glob covers, it says no. The error is that of
+// Folders; what it tells is then of own alone.
+func (s Store) StillExcludes(ctx context.Context, id Identity, own []string) (func(folder string) bool, error) {
+	list, err := s.known()
+	entries := slices.Clone(own)
+	for _, p := range list {
+		if p.Identity == id {
+			entries = append(entries, p.Folders...)
+		}
+	}
+	written, _ := redact.NewPaths(entries)
+	rule := redact.FolderRule(entries)
+	return func(folder string) bool {
+		read, _ := redact.NewPaths([]string{folder})
+		if rule == nil || len(read) != 1 {
+			return false
+		}
+		if slices.Contains(written, read[0]) {
+			return true
+		}
+		// A folder is a glob as the matcher reads it, and only one without a sign names
+		// a place that can be judged: itself, or what it is below.
+		for glob := read[0]; ; glob = filepath.Dir(glob) {
+			if path, ok := unglob(glob); ok {
+				excluded, err := rule.Judge(ctx, path)
+				return err == nil && excluded
+			}
+			if glob == filepath.Dir(glob) {
+				return false
+			}
+		}
+	}, err
 }
 
 // KeepFolders makes folders those that the copy for the project slug excludes in the

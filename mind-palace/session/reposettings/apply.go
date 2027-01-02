@@ -294,6 +294,27 @@ func literal(path string) string {
 	return strings.NewReplacer(signs...).Replace(path)
 }
 
+// unglob is the one path that glob matches, as literal wrote it, and false when it can
+// match another.
+func unglob(glob string) (string, bool) {
+	var path strings.Builder
+	for i := 0; i < len(glob); i++ {
+		switch c := glob[i]; {
+		case c == '[' && i+2 < len(glob) && strings.IndexByte("*?[", glob[i+1]) >= 0 && glob[i+2] == ']':
+			path.WriteByte(glob[i+1])
+			i += 2
+		case c == '\\' && filepath.Separator != '\\' && i+1 < len(glob):
+			path.WriteByte(glob[i+1])
+			i++
+		case strings.IndexByte("*?[", c) >= 0 || c == '\\' && filepath.Separator != '\\':
+			return "", false
+		default:
+			path.WriteByte(c)
+		}
+	}
+	return path.String(), true
+}
+
 // layer lays settings over a configuration, for LoadConfigWith.
 func layer(settings []setting) func(*session.Config) {
 	return func(cfg *session.Config) {
