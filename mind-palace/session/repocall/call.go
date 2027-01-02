@@ -119,7 +119,7 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 			o.Problems = append(o.Problems, ErrLoginChanged)
 		}
 	}()
-	dir := p.host.Folder(ev)
+	dir := CallFolder(ev)
 	if dir == "" {
 		o.Problems = append(o.Problems, errors.New("the event names no folder, and there is no working directory"))
 		return o
@@ -209,7 +209,7 @@ func (p *Process) NowhereToWait(ev *agenthook.Event, lost error) error {
 		return lost
 	}
 	id, _ := reposettings.IdentityOf(p.Config())
-	state, err := p.strictest(p.host.Folder(ev), id)
+	state, err := p.strictest(CallFolder(ev), id)
 	if err == nil && !state.isFor(id) {
 		err = ErrLoginChanged
 	}

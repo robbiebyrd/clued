@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/digest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
@@ -45,8 +44,6 @@ type Host struct {
 	RunSettings func() (string, bool)
 	// WorkingDir is the working directory, a relative one when it cannot be told.
 	WorkingDir func() string
-	// Folder is the folder of a hook's event, "" when it is not known.
-	Folder func(ev *agenthook.Event) string
 	// Now is the clock.
 	Now func() time.Time
 	// Sender is the client for the server of own, false when no requests can be sent with it.
@@ -77,27 +74,31 @@ type Sender interface {
 	Authenticate(ctx context.Context) error
 }
 
-// Process is what one process knows of the settings of repositories. The exported fields are
-// for the entrypoint to read, and for what it knows itself (HookSession, NoRefresh); the rules
-// here set the others.
+// Process is what one process knows of the settings of repositories. Of the exported fields
+// only NoRefresh is the entrypoint's to set. The rules here set the others, which are exported
+// for the tests of cli alone: code there may read them and must not set them, since waiting
+// data could go out then, or data under other settings than its repository's.
 type Process struct {
 	host Host
-	// Cfg is set in a hook, and by Settle.
+	// Cfg is set in a hook, and by Settle; not by cli. Config reads it.
 	Cfg *session.Config
 	// Repo is what Clued Cloud sets for the repository that Cfg is for, nil when
-	// Cfg is the machine's (LoadMachine).
+	// Cfg is the machine's (LoadMachine). Not for cli to set.
 	Repo *State
 	// FoldersErr is reposettings.ErrFoldersUnknown when Cfg lacks the folders that Clued
-	// Cloud excludes in other repositories, because their file cannot be read.
+	// Cloud excludes in other repositories, because their file cannot be read. Not for cli
+	// to set: without it the data that waits for them goes out (HoldsBack).
 	FoldersErr error
 	// Untold says that the step before the listeners could not tell the repository of a
-	// hook's event, on a linked machine (BeforeListeners).
+	// hook's event, on a linked machine (BeforeListeners). Not for cli to set: without it
+	// the data that waits for the repository goes out (HoldsBack).
 	Untold bool
 	// HookSession is the session of the hook that this process is, "" for none (Problem).
+	// BeforeListeners sets it, not cli.
 	HookSession string
 	// NoRefresh keeps this process from starting the refresh of a stale copy: it is that
 	// refresh (Host.Refresh), or a command that is documented to contact nobody or to
-	// read only what is on this machine.
+	// read only what is on this machine. The entrypoint sets it.
 	NoRefresh bool
 	// unkept is the answers of the server that could not be written (Copies).
 	unkept reposettings.Unkept

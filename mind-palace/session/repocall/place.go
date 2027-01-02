@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -22,6 +23,16 @@ import (
 type Place struct {
 	Dir, Root string // Root is the top folder, as reposettings.Top has it
 	Project   clientcfg.Project
+}
+
+// CallFolder is the folder of the event: the one it names, and else that in which the
+// agent ran the hook. It is "" when that is not known either.
+func CallFolder(ev *agenthook.Event) string {
+	if ev.Session.CWD != "" {
+		return ev.Session.CWD
+	}
+	dir, _ := os.Getwd()
+	return dir
 }
 
 var errGitLate = errors.New("git did not answer in time")

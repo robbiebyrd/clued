@@ -28,7 +28,6 @@ func (a *App) repoHost() repocall.Host {
 		NoCapture:   session.NoCapture,
 		RunSettings: runSettingsEnv,
 		WorkingDir:  workingDir,
-		Folder:      callFolder,
 		Now:         time.Now,
 		Sender: func(own session.Config) (repocall.Sender, bool) {
 			client, ok := remote.FromConfig(own)

@@ -79,6 +79,9 @@ func TestDataGoesOutUnderTheStrictestSettingsForAReasonThatLasts(t *testing.T) {
 		"git names no repository": {func(t *testing.T, _ *machine) func() {
 			return gitThat(t, `echo "fatal: not a git repository" >&2; exit 128`)
 		}, "git does not"},
+		"git does not say whether there is an origin": {func(t *testing.T, _ *machine) func() {
+			return gitThat(t, `case "$3" in remote) echo "usage: git remote" >&2; exit 129;; esac; PATH=${PATH#*:} exec git "$@"`)
+		}, "git does not say whether the repository has an origin"},
 		"nothing can be fetched, since its file cannot be written": {func(t *testing.T, m *machine) func() {
 			path := filepath.Join(m.folder(), "repositories.seq")
 			remove(t, path)

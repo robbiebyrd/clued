@@ -29,7 +29,6 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
-	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
@@ -86,8 +85,8 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 
 	problems := a.relayProblems()
 	svc, excluded := relayService(cfg, configDir, store, problems)
-	a.storeByFolder(svc)
-	svc.Session, svc.Folder = sid, callFolder(ev)
+	a.proc.SendByFolder(svc)
+	svc.Session, svc.Folder = sid, repocall.CallFolder(ev)
 	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
@@ -119,7 +118,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		if svc.MayStore == nil {
 			return false
 		}
-		if errors.Is(svc.MayStore(ctx, wal.From(event, callFolder(ev))), codex.ErrExcluded) || excluded.Excluded(sid) {
+		if errors.Is(svc.MayStore(ctx, wal.From(event, repocall.CallFolder(ev))), codex.ErrExcluded) || excluded.Excluded(sid) {
 			return true
 		}
 		// An event that names the folder itself waits when that cannot be kept, and
@@ -152,7 +151,7 @@ func (a *App) holdCapture(cfg session.Config, ev *agenthook.Event, event session
 		return unsafeSession(ev)
 	}
 	svc := &ingest.Service{AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath,
-		Session: ev.Session.ID, Folder: callFolder(ev)}
+		Session: ev.Session.ID, Folder: repocall.CallFolder(ev)}
 	if err := svc.Hold(event); err != nil {
 		return fmt.Errorf("%s session=%s: the event is lost, it cannot be put into the write-ahead log: %w", ev.NativeName, ev.Session.ID, err)
 	}
@@ -165,25 +164,6 @@ func (a *App) holdCapture(cfg session.Config, ev *agenthook.Event, event session
 // refusal on every hook.
 func unsafeSession(ev *agenthook.Event) error {
 	return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", ev.NativeName, ev.Session.ID)
-}
-
-// callFolder is the folder of the event: the one it names, and else that in which the
-// agent ran the hook. It is "" when that is not known either.
-func callFolder(ev *agenthook.Event) string {
-	if ev.Session.CWD != "" {
-		return ev.Session.CWD
-	}
-	dir, _ := os.Getwd()
-	return dir
-}
-
-// storeByFolder has what svc sends beside the hook's own event, the waiting events and
-// the lines of the transcripts and of Codex's files, go out under the settings of its own
-// repository. Without an identity of the server nothing is set for any.
-func (a *App) storeByFolder(svc *ingest.Service) {
-	if _, linked := reposettings.IdentityOf(a.sessionConfig()); linked {
-		svc.StoreFor, svc.LinksFor, svc.Over = a.proc.StoreFor, a.proc.LinksFor, a.proc.NothingMore
-	}
 }
 
 // relayService stores events on the clued server, or else in the write-ahead
@@ -308,7 +288,7 @@ func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir 
 		return
 	}
 	svc, _ := relayService(cfg, configDir, store, problems)
-	a.storeByFolder(svc)
+	a.proc.SendByFolder(svc)
 	c := relayCatchup(cfg, configDir, svc, problems)
 	c.Budget = codexLongBudget
 	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))

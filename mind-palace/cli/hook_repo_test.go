@@ -1876,7 +1876,7 @@ func TestDataWaitsWhenTheSettingsOfItsRepositoryCannotBeRead(t *testing.T) {
 			}
 			st, err := app.proc.StoreFor(t.Context(), tc.dir)
 			if untold := errors.Is(err, repocall.ErrUntold); untold != tc.untold || (st == nil) != tc.untold || err != nil && !untold {
-				t.Errorf("storeFor = %v, %v; want it untold: %v", st, err, tc.untold)
+				t.Errorf("StoreFor = %v, %v; want it untold: %v", st, err, tc.untold)
 			}
 			if err != nil && tc.dir != "" && strings.Contains(err.Error(), tc.dir) {
 				t.Errorf("the error names the folder: %v", err)
@@ -2624,7 +2624,7 @@ func TestHowARenewalEnded(t *testing.T) {
 			}
 			how, _, err := app.proc.Renew(ctx, place, id)
 			if n := len(r.requests()); how != tc.how || n != tc.requests {
-				t.Errorf("renewPlace = %v, %v after %d requests, want %v after %d", how, err, n, tc.how, tc.requests)
+				t.Errorf("Renew = %v, %v after %d requests, want %v after %d", how, err, n, tc.how, tc.requests)
 			}
 		})
 	}

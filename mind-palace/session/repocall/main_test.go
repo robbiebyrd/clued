@@ -153,7 +153,6 @@ func (m *machine) call() *Process {
 		NoCapture:   func() bool { return m.noCapture },
 		RunSettings: func() (string, bool) { return m.settings, m.settings != "" },
 		WorkingDir:  func() string { return m.dir },
-		Folder:      func(ev *agenthook.Event) string { return ev.Session.CWD },
 		Now:         time.Now,
 		Sender:      func(session.Config) (Sender, bool) { return m, true },
 		Log: func(problem string) {

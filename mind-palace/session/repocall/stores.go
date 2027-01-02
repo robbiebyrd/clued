@@ -11,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
@@ -55,6 +56,15 @@ type stored struct {
 	cfg   session.Config
 	store session.Store // over the open one, nil until it is asked for
 	links *links.Scanner
+}
+
+// SendByFolder has what svc sends beside the hook's own event, the waiting events and
+// the lines of the transcripts and of Codex's files, go out under the settings of its own
+// repository. Without an identity of the server nothing is set for any.
+func (p *Process) SendByFolder(svc *ingest.Service) {
+	if _, linked := reposettings.IdentityOf(p.Config()); linked {
+		svc.StoreFor, svc.LinksFor, svc.Over = p.StoreFor, p.LinksFor, p.NothingMore
+	}
 }
 
 // StoreFor is the store for data that came from the folder cwd: that of the hook's own
@@ -142,7 +152,8 @@ func (p *Process) storedFor(ctx context.Context, cwd string) (*stored, error) {
 	return r, err
 }
 
-// ConfigFor is the configuration that the store of StoreFor goes by.
+// ConfigFor is the configuration that the store of StoreFor goes by. Only tests call it: what
+// is stored or sent goes through StoreFor, which also holds back what has to wait.
 func (p *Process) ConfigFor(ctx context.Context, cwd string) (session.Config, error) {
 	p.repos.mu.Lock()
 	defer p.repos.mu.Unlock()
@@ -287,6 +298,8 @@ func (p *Process) findStored(ctx context.Context, cwd string) (*stored, error) {
 //
 // Only what came of a request that was sent, or may have been, is remembered. A checkout
 // about which nothing is asked sends none, and another one of the project still does.
+//
+// It is exported for the tests of cli alone. StoreFor asks by itself, and judges what came of it.
 func (p *Process) AskFor(ctx context.Context, place Place, id reposettings.Identity) error {
 	known, slug := &p.repos, place.Project.Slug
 	c, has := p.Copies().Read(slug)
