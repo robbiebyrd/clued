@@ -1,95 +1,78 @@
-package cli
+package repocall
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"os"
-	"slices"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
-// settleStrictest is settle for data of any repository, on a machine linked as id: it goes
-// by the strictest settings of all copies here (reposettings.Strictest), as such data does in a
-// hook. It asks nothing.
-func (a *App) settleStrictest(id reposettings.Identity) error {
-	state, err := a.strictest("", id)
-	if err == nil && !state.isFor(id) {
-		err = errLoginChanged
+// StoresByFolder gives a command that loads the sessions of many folders the store for each
+// of them (StoreFor), nil when Settle found no repository: in local mode, and on a machine
+// that is not linked. Then all go to the command's own. Data of which
+// nothing tells the repository goes to a strictestStore, the same one for all. refused is
+// why data was left out, the first reason, or nil.
+func (p *Process) StoresByFolder() (stores tail.StoreFor, refused func() error) {
+	if p.Repo == nil {
+		return nil, func() error { return nil }
 	}
-	if err != nil {
-		return a.refused(err)
-	}
-	a.sess.repo, a.sess.cfg = state, &state.applied.Config
-	return nil
-}
-
-// runSettings is what says how a text is stored. The run of an engine is told that of its
-// parent (session.RunSettingsEnv), where all of it has to be there.
-type runSettings struct {
-	RedactAtCapture *bool     `json:"redactAtCapture"`
-	CaptureContent  *bool     `json:"captureContent"`
-	CaptureLinks    *bool     `json:"captureLinks"`
-	RedactPatterns  *[]string `json:"redactPatterns"`
-}
-
-// textSettings is what cfg says of how a text is stored.
-func textSettings(cfg session.Config) runSettings {
-	links, patterns := cfg.CaptureLinks == nil || *cfg.CaptureLinks, append([]string{}, cfg.RedactPatterns...)
-	return runSettings{new(cfg.RedactsAtCapture()), new(cfg.CapturesContent()), &links, &patterns}
-}
-
-// engineEnv is the environment that an engine's own run gets beside that of this process:
-// what its agent remembers is masked as what this process writes is, wherever the agent runs
-// and without a request. settle or one like it has to come first. It is nil where no
-// repository has settings. It holds no credential.
-func (a *App) engineEnv() []string {
-	cfg := a.sessionConfig()
-	if _, linked := reposettings.IdentityOf(cfg); !linked {
-		return nil
-	}
-	raw, err := json.Marshal(textSettings(cfg))
-	if err != nil {
-		raw = nil // the run then refuses to store
-	}
-	return []string{session.RunSettingsEnv + "=" + string(raw)}
-}
-
-// settleToRemember is settle for a text that an agent writes itself. In an engine's own run
-// that goes by the machine's configuration with the settings of engineEnv: the switches as
-// the parent has them, and its patterns beside those of the machine, since no variable may
-// take a pattern away. When they cannot be read it cannot be told how the parent masks.
-func (a *App) settleToRemember(ctx context.Context, dir string) error {
-	text, told := os.LookupEnv(session.RunSettingsEnv)
-	if _, linked := reposettings.IdentityOf(a.ownSessionConfig()); !told || !linked || !session.NoCapture() {
-		return a.settle(ctx, dir)
-	}
-	cfg, err := a.machineConfig()
-	if err != nil {
-		return a.refused(err)
-	}
-	var s runSettings
-	if err := json.Unmarshal([]byte(text), &s); err != nil || s.RedactAtCapture == nil || s.CaptureContent == nil || s.CaptureLinks == nil || s.RedactPatterns == nil {
-		return a.refused(errors.New("the settings in " + session.RunSettingsEnv + ", of the run that started this one, cannot be read"))
-	}
-	cfg.RedactAtCapture, cfg.CaptureContent, cfg.CaptureLinks = s.RedactAtCapture, s.CaptureContent, s.CaptureLinks
-	for _, p := range *s.RedactPatterns {
-		if !slices.Contains(cfg.RedactPatterns, p) {
-			cfg.RedactPatterns = append(slices.Clip(cfg.RedactPatterns), p)
+	var mu sync.Mutex
+	var first error
+	leftOut := func(ctx context.Context, err error) error {
+		err = errors.New(p.Plainly(err))
+		mu.Lock()
+		defer mu.Unlock()
+		if first == nil && ctx.Err() == nil {
+			first = err
 		}
+		return settingsUntold{err}
 	}
-	a.sess.repo, a.sess.cfg = nil, &cfg
-	return nil
+	known, now := &p.repos, p.strictestNow(p.Repo.ID)
+	var strictest *strictestStore
+	stores = func(ctx context.Context, cwd string) (session.Store, error) {
+		known.mu.Lock()
+		known.took = 0 // the time for all folders together is for a hook, which an agent waits for
+		known.mu.Unlock()
+		to, err := p.StoreFor(ctx, cwd)
+		if err != nil {
+			return nil, leftOut(ctx, err)
+		}
+		known.mu.Lock()
+		defer known.mu.Unlock()
+		if !known.folders[cwd].repo.state.strictest {
+			return to, nil
+		}
+		if strictest == nil {
+			strictest = &strictestStore{to, func(ctx context.Context) (session.Store, error) {
+				to, err := now(ctx)
+				if err != nil {
+					return nil, leftOut(ctx, err)
+				}
+				return to, nil
+			}}
+		}
+		return strictest, nil
+	}
+	return stores, func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if first == nil {
+			return nil
+		}
+		return fmt.Errorf("sessions were left out, run the command again: %w", first)
+	}
 }
 
-// settingsUnknown is the reason in stopped for a rollout file of a folder whose settings
+// SettingsUnknown is the reason in stopped for a rollout file of a folder whose settings
 // cannot be told. The others are those of the packages codex and backfill.
-const settingsUnknown = "settings-unknown"
+const SettingsUnknown = "settings-unknown"
 
 // settingsUntold is why a load leaves out data of a folder. A backfill of Codex reports it
 // for the file and goes on with the next one, and one of Claude Code's counts the session as
@@ -97,13 +80,13 @@ const settingsUnknown = "settings-unknown"
 type settingsUntold struct{ error }
 
 func (e settingsUntold) Unwrap() []error {
-	return []error{e.error, &codex.Stopped{Reason: settingsUnknown}, exclusion.ErrUntold}
+	return []error{e.error, &codex.Stopped{Reason: SettingsUnknown}, exclusion.ErrUntold}
 }
 
 // strictestStore is the store of a load for data of which nothing tells the repository. A
 // load learns of more repositories as it goes on, also in the sessions that it handles at
 // the same time, so each write looks up the strictest settings of then: under the lock of
-// repoStores, which a request for a copy holds until the copy is there. Reads go to the
+// folderStores, which a request for a copy holds until the copy is there. Reads go to the
 // store that it was made with.
 type strictestStore struct {
 	session.Store
@@ -111,9 +94,9 @@ type strictestStore struct {
 }
 
 // strictestNow is now of a strictestStore, for a command that settled for the login id. An
-// error is the whole process's (repoStores.over), or that of reposettings.Strictest.
-func (a *App) strictestNow(id reposettings.Identity) func(context.Context) (session.Store, error) {
-	known := &a.sess.repos
+// error is the whole process's (folderStores.over), or that of reposettings.Strictest.
+func (p *Process) strictestNow(id reposettings.Identity) func(context.Context) (session.Store, error) {
+	known := &p.repos
 	var store session.Store
 	looks := 0 // the folders that were looked at when store was made
 	return func(context.Context) (session.Store, error) {
@@ -126,19 +109,19 @@ func (a *App) strictestNow(id reposettings.Identity) func(context.Context) (sess
 		if store != nil && looks == len(known.folders) {
 			return store, nil
 		}
-		state, err := a.strictest("", id)
+		state, err := p.strictest("", id)
 		switch {
 		case err != nil:
 			return nil, err
 		case !state.isFor(id):
 			known.over = errLoginOver
-		case !containsAll(a.sessionConfig().ExcludePaths, state.applied.Config.ExcludePaths):
+		case !containsAll(p.Config().ExcludePaths, state.Applied.Config.ExcludePaths):
 			known.over = errFoldersMoved
 		}
 		if known.over != nil {
 			return nil, known.over
 		}
-		store, looks = a.capturing(a.sess.opened, state.applied.Config), len(known.folders)
+		store, looks = p.host.Capturing(p.host.Opened(), state.Applied.Config), len(known.folders)
 		return store, nil
 	}
 }

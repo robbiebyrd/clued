@@ -21,7 +21,7 @@ import (
 )
 
 // The timeouts of the synchronous listeners. For one Codex event they add up
-// (the dispatcher runs them one after the other), with the repoRenewTimeout of
+// (the dispatcher runs them one after the other), with the repocall.RenewTimeout of
 // the step before them, and must stay within codex.EntryTimeout;
 // TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
 const (
@@ -203,7 +203,7 @@ func (a *App) listenStopGuard(_ context.Context, ev *agenthook.Event) (agenthook
 // log) in local mode, on the clued server with the transcript delta in
 // remote mode. The body is the agent's own payload plus clued_agent; the
 // store it goes through redacts it, and the projection (agent_event) is
-// made there, outside the redactor. In a call that holds back (holdsBack) it only goes
+// made there, outside the redactor. In a call that holds back (HoldsBack) it only goes
 // into the write-ahead log, and no memory run starts.
 func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 	cfg := a.sessionConfig()
@@ -220,12 +220,12 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 	if os.Getenv(session.MemoryOffEnv) == "off" {
 		doc["clued_memory"] = "off"
 	}
-	if cfg.Remote() && a.holdsBack() {
+	if cfg.Remote() && a.proc.HoldsBack() {
 		lost := a.holdCapture(cfg, ev, doc)
 		if lost == nil {
 			return nil
 		}
-		if err := a.nowhereToWait(ev, lost); err != nil {
+		if err := a.proc.NowhereToWait(ev, lost); err != nil {
 			return err
 		}
 		cfg = a.sessionConfig()
@@ -258,9 +258,9 @@ func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error 
 // listenOldMarkers removes the markers of excluded sessions that cannot come back, in
 // remote mode; the daemon does it in local mode. What keeps one is no problem to log
 // at each session start. It judges the markers by the list of excluded folders, so a call
-// that may not know all of them leaves them alone (holdsBack).
+// that may not know all of them leaves them alone (HoldsBack).
 func (a *App) listenOldMarkers(ctx context.Context, _ *agenthook.Event) error {
-	if a.holdsBack() {
+	if a.proc.HoldsBack() {
 		return nil
 	}
 	cfg := a.sessionConfig()
@@ -275,7 +275,7 @@ func (a *App) listenOldMarkers(ctx context.Context, _ *agenthook.Event) error {
 // capture back.
 func (a *App) listenCodexLongTry(ctx context.Context, ev *agenthook.Event) error {
 	cfg := a.sessionConfig()
-	if a.holdsBack() || !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
+	if a.proc.HoldsBack() || !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
 		return nil
 	}
 	p := a.relayProblems()
@@ -332,7 +332,7 @@ var warmingTools = map[agenthook.ToolKind]bool{agenthook.ToolFileWrite: true, ag
 // (remote mode; in local mode the daemon's own warming does it). A call that holds its
 // capture back asks the server nothing, and git only once.
 func (a *App) listenContextWarm(ctx context.Context, ev *agenthook.Event) error {
-	if a.holdsBack() || !a.sessionConfig().Remote() {
+	if a.proc.HoldsBack() || !a.sessionConfig().Remote() {
 		return nil
 	}
 	if ev.Kind == agenthook.KindToolPost && (ev.Tool == nil || !warmingTools[ev.Tool.Kind]) {

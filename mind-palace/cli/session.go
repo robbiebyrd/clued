@@ -91,37 +91,12 @@ var openServerSessionStore = func(ctx context.Context, cfg session.Config) (sess
 var stdioTransport = func() mcp.Transport { return &mcp.StdioTransport{} }
 
 // sessionState is what the session commands share within one process: the
-// --config path, the loaded config and the connected store.
+// --config path and the connected store.
 type sessionState struct {
 	configPath string
-	// cfg is set in a hook, and by settle.
-	cfg   *session.Config
-	store session.Store
+	store      session.Store
 	// opened is store without what capturing wraps around it.
 	opened session.Store
-	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
-	// cfg is the machine's (loadMachineConfig).
-	repo *repoState
-	// foldersErr is reposettings.ErrFoldersUnknown when cfg lacks the folders that Clued
-	// Cloud excludes in other repositories, because their file cannot be read.
-	foldersErr error
-	// untold says that the step before the listeners could not tell the repository of a
-	// hook's event, on a linked machine (beforeListeners).
-	untold bool
-	// hookSession is the session of the hook that this process is, "" for none (repoProblem).
-	hookSession string
-	// unkept is the answers of the server that could not be written (repoStore).
-	unkept reposettings.Unkept
-	// repos is the stores for data of other repositories than the event's (storeFor).
-	repos repoStores
-	// command is the configuration of a process that is no hook, until settle sets cfg.
-	command commandRepo
-	// refresh is shared by the calls of an MCP server.
-	refresh *repoRefresh
-	// noRefresh keeps this process from starting the refresh of a stale copy: it is that
-	// refresh (startRepoRefresh), or a command that is documented to contact nobody or to
-	// read only what is on this machine.
-	noRefresh bool
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -136,36 +111,9 @@ type sessionState struct {
 	fwd   *events.HTTPPublisher
 }
 
-// sessionConfig is the capture configuration. In a hook run it is that of the event's
-// repository (beforeListeners), in a command that stores that of the repository it stores
-// for (settle), and in every other process that of the working directory's, as it is now
-// (commandConfig).
-func (a *App) sessionConfig() session.Config {
-	if a.sess.cfg != nil {
-		return *a.sess.cfg
-	}
-	return a.commandConfig()
-}
-
-// loadMachineConfig sets the configuration of a process that has no repository: the
-// machine's own, on a linked machine with the folders that Clued Cloud excludes in any
-// of its checkouts. Without these foldersErr is set, which the caller tells.
-func (a *App) loadMachineConfig() {
-	cfg, err := a.machineConfig()
-	a.sess.cfg, a.sess.foldersErr = &cfg, err
-}
-
-// machineConfig is the configuration of loadMachineConfig. The error is foldersErr.
-func (a *App) machineConfig() (session.Config, error) {
-	cfg := a.ownSessionConfig()
-	id, linked := reposettings.IdentityOf(cfg)
-	if !linked {
-		return cfg, nil
-	}
-	folders, err := a.repoStore().Folders(id)
-	cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, folders)
-	return cfg, err
-}
+// sessionConfig is the capture configuration of this process, by the settings of the
+// repository that it works for (repocall.Process.Config).
+func (a *App) sessionConfig() session.Config { return a.proc.Config() }
 
 // ownSessionConfig is the machine's own configuration as it is now, without anything
 // that Clued Cloud sets for a repository.
@@ -362,13 +310,7 @@ func (a *App) closeSessionStore() {
 	if a.sess.store != nil {
 		_ = a.sess.store.Close(context.Background())
 		a.sess.store, a.sess.opened = nil, nil
-		a.sess.repos.mu.Lock()
-		defer a.sess.repos.mu.Unlock()
-		for _, r := range a.sess.repos.folders {
-			if r.repo != nil {
-				r.repo.store = nil // it is over the one that is closed
-			}
-		}
+		a.proc.CloseStores()
 	}
 }
 
@@ -689,13 +631,7 @@ older sessions or resends after an outage. Spans sent before are skipped
 (the state is under <config dir>/otel).`,
 		Args: cobra.NoArgs,
 	}
-	strictest := func(context.Context) error { // the sessions can be of every project
-		id, linked := reposettings.IdentityOf(a.ownSessionConfig())
-		if !linked {
-			return nil
-		}
-		return a.settleStrictest(id)
-	}
+	strictest := func(context.Context) error { return a.proc.SettleStrictest() } // the sessions can be of every project
 	run := a.storingAction(strictest, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
 		exp := otel.New(cfg)
@@ -774,7 +710,7 @@ import stops, and not_tried counts the sessions that are left. In both cases
 the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+			return a.storingAction(a.proc.SettleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 				// Imported hook events can hold memory records: the memory is
 				// marked stale once for the import, also when it fails part way.
 				var mu sync.Mutex
@@ -795,7 +731,7 @@ the result has "ok": false, and the exit code is 10.`,
 				if k := a.knownExcluded(); k != nil {
 					known = append(known, k)
 				}
-				stores, _ := a.storesByFolder()
+				stores, _ := a.proc.StoresByFolder()
 				got, err := export.ImportByFolder(ctx, watch(store), watchedStores(stores, watch), svc.AccountID, args[0], known...)
 				if got.LeftOut > 0 {
 					warnings(a.Stderr).Warn("import left out sessions that are excluded or stored under another account", "sessions", got.LeftOut, "first_session_id", got.FirstLeftOut)
@@ -1064,9 +1000,9 @@ each folder that cannot be read, with the reason. too_large, unfinished
 the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
 		Args: cobra.NoArgs,
-		RunE: a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		RunE: a.storingAction(a.proc.SettleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			cfg := a.sessionConfig()
-			stores, refused := a.storesByFolder()
+			stores, refused := a.proc.StoresByFolder()
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 			}
@@ -1258,7 +1194,7 @@ func (a *App) sessionStatusCmd() *cobra.Command {
 		Short: "Show how the daemon's capture of Codex sessions goes: sessions without hook events and files not stored further",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a.sess.noRefresh = true // it asks the daemon alone
+			a.proc.NoRefresh = true // it asks the daemon alone
 			cfg := a.sessionConfig()
 			report, err := cfg.DaemonEndpoint().Report(cmd.Context())
 			down := errors.Is(err, daemonsock.ErrDown)

@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 )
 
 // codexRun runs `hook run --agent codex` with the payload on stdin.
@@ -160,7 +161,7 @@ func worstSyncDeadline(reg *agenthook.Registry, agent string) (time.Duration, st
 	var worst time.Duration
 	var at string
 	check := func(ev *agenthook.Event, label string) {
-		sum := repoRenewTimeout
+		sum := repocall.RenewTimeout
 		for _, l := range reg.Select(ev, agenthook.Sync, false) {
 			sum += l.Timeout
 		}
@@ -195,7 +196,7 @@ func TestCodexSyncDeadlinesFitTheEntryTimeout(t *testing.T) {
 	if worst > codex.EntryTimeout {
 		t.Errorf("the synchronous listeners of %s add up to %v, over Codex's %v entry timeout", at, worst, codex.EntryTimeout)
 	}
-	if worst <= repoRenewTimeout {
+	if worst <= repocall.RenewTimeout {
 		t.Error("no synchronous listener found: the check looks at nothing")
 	}
 	t.Logf("longest synchronous total for a Codex event: %v (%s)", worst, at)

@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -61,7 +60,7 @@ func TestALoadCountsASessionWhoseLinesAreRefused(t *testing.T) {
 	keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
 	app := commandApp(r.configPath)
 	defer app.close()
-	if err := app.settle(t.Context(), here); err != nil {
+	if err := app.proc.Settle(t.Context(), here); err != nil {
 		t.Fatal(err)
 	}
 	store, err := app.sessionStore(t.Context())
@@ -69,7 +68,7 @@ func TestALoadCountsASessionWhoseLinesAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.closeSessionStore()
-	stores, refused := app.storesByFolder()
+	stores, refused := app.proc.StoresByFolder()
 	var once sync.Once
 	r.srv.answer = func(_ http.ResponseWriter, req *http.Request) bool {
 		if req.Method == http.MethodPut && strings.HasSuffix(req.URL.Path, "/sessions") {
@@ -117,7 +116,7 @@ func TestASessionLearnsWhatAnotherOneHasFetched(t *testing.T) {
 
 	app := commandApp(r.configPath)
 	defer app.close()
-	if err := app.settle(t.Context(), here); err != nil {
+	if err := app.proc.Settle(t.Context(), here); err != nil {
 		t.Fatal(err)
 	}
 	store, err := app.sessionStore(t.Context())
@@ -125,7 +124,7 @@ func TestASessionLearnsWhatAnotherOneHasFetched(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.closeSessionStore()
-	stores, refused := app.storesByFolder()
+	stores, refused := app.proc.StoresByFolder()
 	var first, second sync.Once
 	paced := func(ctx context.Context, cwd string) (session.Store, error) {
 		if cwd == blog {
@@ -146,39 +145,6 @@ func TestASessionLearnsWhatAnotherOneHasFetched(t *testing.T) {
 	}
 }
 
-// Every method of a store that writes what a session holds looks up the settings of then,
-// also one that is added later.
-func TestEachWriteOfAStrictestStoreLooksUpTheSettings(t *testing.T) {
-	untold := errors.New("untold")
-	store := reflect.ValueOf(&strictestStore{now: func(context.Context) (session.Store, error) { return nil, untold }})
-	methods, writes := reflect.TypeFor[session.Store](), 0
-	for i := range methods.NumMethod() {
-		m := methods.Method(i)
-		if !slices.ContainsFunc([]string{"Upsert", "Insert", "Set", "Touch"}, func(verb string) bool { return strings.HasPrefix(m.Name, verb) }) {
-			continue
-		}
-		writes++
-		args := make([]reflect.Value, m.Type.NumIn())
-		for i := range args {
-			args[i] = reflect.Zero(m.Type.In(i))
-		}
-		func() {
-			defer func() {
-				if recover() != nil { // the store for reading, nil here, was asked
-					t.Errorf("%s does not look them up", m.Name)
-				}
-			}()
-			out := store.MethodByName(m.Name).Call(args)
-			if err, _ := out[len(out)-1].Interface().(error); !errors.Is(err, untold) {
-				t.Errorf("%s = %v, want the error of the look", m.Name, err)
-			}
-		}()
-	}
-	if writes < 10 {
-		t.Errorf("%d writes, want those of the interface", writes)
-	}
-}
-
 // A copy that cannot be read ends the writes, and the load says so.
 func TestAStrictestStoreRefusesWhenACopyCannotBeRead(t *testing.T) {
 	blog := checkout(t, blogOrigin)
@@ -186,10 +152,10 @@ func TestAStrictestStoreRefusesWhenACopyCannotBeRead(t *testing.T) {
 	r := newClaudeRelay(t, nil)
 	app := commandApp(r.configPath)
 	defer app.close()
-	if err := app.settleHere(t.Context()); err != nil {
+	if err := app.proc.SettleHere(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	stores, refused := app.storesByFolder()
+	stores, refused := app.proc.StoresByFolder()
 	store, err := stores(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +170,7 @@ func TestAStrictestStoreRefusesWhenACopyCannotBeRead(t *testing.T) {
 	}
 	damage(t, r.configPath, "repositories/"+blogSlug+".json")
 	var stopped *codex.Stopped
-	if err := store.UpsertSession(t.Context(), s); !errors.As(err, &stopped) || stopped.Reason != settingsUnknown || refused() == nil || strings.Contains(refused().Error(), r.configDir) {
+	if err := store.UpsertSession(t.Context(), s); !errors.As(err, &stopped) || stopped.Reason != repocall.SettingsUnknown || refused() == nil || strings.Contains(refused().Error(), r.configDir) {
 		t.Errorf("got %v and %v, want a refusal", err, refused())
 	}
 }

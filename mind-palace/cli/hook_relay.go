@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
@@ -99,7 +100,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
-			Exclusion: excluded, StoreFor: svc.StoreFor, Over: a.nothingMore, Last: ev.Kind == agenthook.KindSessionEnd,
+			Exclusion: excluded, StoreFor: svc.StoreFor, Over: a.proc.NothingMore, Last: ev.Kind == agenthook.KindSessionEnd,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.
@@ -126,7 +127,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return ev.Agent == session.AgentCodex &&
 			errors.Is(svc.MayStore(ctx, session.Doc{"session_id": sid, "clued_agent": ev.Agent}), codex.ErrExcluded)
 	}
-	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && a.nothingMore() == nil && !left() {
+	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" && a.proc.NothingMore() == nil && !left() {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
 			problems.add("OpenTelemetry: " + err.Error())
@@ -135,7 +136,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 	// Code sync runs last, with what is left of the budget; the cache
 	// warming is its own listener (context-warm), after this one.
-	if a.nothingMore() == nil {
+	if a.proc.NothingMore() == nil {
 		a.relayCodeSync(ctx, cfg, configDir, ev, problems)
 	}
 	if msg := problems.String(); msg != "" {
@@ -144,7 +145,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	return nil
 }
 
-// holdCapture is captureRemote in a call that holds back (holdsBack): the event goes into
+// holdCapture is captureRemote in a call that holds back (HoldsBack): the event goes into
 // the write-ahead log, and nothing else is done. beforeListeners has said why.
 func (a *App) holdCapture(cfg session.Config, ev *agenthook.Event, event session.Doc) error {
 	if !session.SafeID(ev.Session.ID) {
@@ -181,7 +182,7 @@ func callFolder(ev *agenthook.Event) string {
 // repository. Without an identity of the server nothing is set for any.
 func (a *App) storeByFolder(svc *ingest.Service) {
 	if _, linked := reposettings.IdentityOf(a.sessionConfig()); linked {
-		svc.StoreFor, svc.LinksFor, svc.Over = a.storeFor, a.linksFor, a.nothingMore
+		svc.StoreFor, svc.LinksFor, svc.Over = a.proc.StoreFor, a.proc.LinksFor, a.proc.NothingMore
 	}
 }
 
@@ -574,11 +575,11 @@ type problems struct {
 
 // relayProblems is the problems of a hook.
 func (a *App) relayProblems() *problems {
-	return &problems{once: func(note string) { a.repoProblem(errors.New(note)) }}
+	return &problems{once: func(note string) { a.proc.Problem(errors.New(note)) }}
 }
 
 func (p *problems) add(note string) {
-	if p.once != nil && strings.Contains(note, errRepoUntold.Error()) {
+	if p.once != nil && strings.Contains(note, repocall.ErrUntold.Error()) {
 		p.once(note)
 		return
 	}

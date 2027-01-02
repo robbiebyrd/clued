@@ -70,7 +70,7 @@ func (a *App) preparePrime(ctx context.Context, ev *agenthook.Event) (any, error
 	defer closeAll()
 	// The health probe and the store lookups have deadlines shorter than the
 	// exchange of an environment key may take. The step before the listeners has
-	// made it (renewPlace), and the token cache shares it with their clients; without
+	// made it (repocall.Process.Renew), and the token cache shares it with their clients; without
 	// a token each lookup asks again and says why it has none. That step has not when it
 	// asked nothing: for an excluded folder, when git did not answer, or when the
 	// repository's configuration does not load.

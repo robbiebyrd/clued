@@ -12,6 +12,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 )
 
 // claudeStatics are the plugin's own bash hooks that hooks.json registers
@@ -47,7 +48,7 @@ regenerates the checked-in file; a test fails when it is stale.`,
 			// entry as well, and is counted as one of them.
 			reg := a.hookRegistry()
 			if err := reg.Add(agenthook.Listener{
-				Name: "before-listeners", Kinds: []agenthook.Kind{agenthook.KindSessionStart}, Timeout: repoRenewTimeout,
+				Name: "before-listeners", Kinds: []agenthook.Kind{agenthook.KindSessionStart}, Timeout: repocall.RenewTimeout,
 				Handle: func(context.Context, *agenthook.Event) (agenthook.Response, error) { return agenthook.Response{}, nil },
 			}); err != nil {
 				return fmt.Errorf("hook generate: %w", err)

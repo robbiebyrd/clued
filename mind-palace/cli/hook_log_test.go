@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -92,12 +93,12 @@ func TestALastingProblemIsOneLineForASession(t *testing.T) {
 	for range 3 {
 		r.event("PostToolUse", shop, "ls")
 	}
-	wants(3, errRepoConfig.Error())
+	wants(3, repocall.ErrConfig.Error())
 	app := appFor(r.configPath)
 	for range 2 {
 		for _, id := range []string{"sid-2", "sid-3"} {
-			app.sess.hookSession = id
-			app.repoProblem(errRepoConfig)
+			app.proc.HookSession = id
+			app.proc.Problem(repocall.ErrConfig)
 		}
 	}
 	wants(5, "session=sid-3")
@@ -154,7 +155,7 @@ func TestAProblemInHookLogHasNoPathOfTheConfigFolder(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], "repositories.seq") || strings.Contains(lines[0], r.configDir) {
 		t.Errorf("hook.log = %q, want the name of the file alone", lines)
 	}
-	_, _, err := app.repoStore().Renew(t.Context(), nil, shopSlug, reposettings.Identity{}, nil)
+	_, _, err := app.proc.Copies().Renew(t.Context(), nil, shopSlug, reposettings.Identity{}, nil)
 	if !errors.Is(err, reposettings.ErrAskLater) || strings.Contains(err.Error(), r.configDir) {
 		t.Errorf("Renew = %v, want the name of the file alone", err)
 	}

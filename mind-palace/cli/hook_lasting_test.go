@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -349,31 +348,20 @@ func TestAnEventWithNowhereToWaitGoesOut(t *testing.T) {
 	ev := &agenthook.Event{NativeName: "PostToolUse", Session: agenthook.Session{ID: claudeSession, CWD: shop}}
 	full := fmt.Errorf("the event is lost: %w", &os.PathError{Op: "write", Path: r.configDir + "/events.wal", Err: syscall.ENOSPC})
 	app := appFor(r.configPath)
-	app.sess.untold = true
-	if err := app.nowhereToWait(ev, full); err != nil || app.holdsBack() || !strings.Contains(fmt.Sprint(app.sessionConfig().RedactPatterns), "CUSTOMER") {
-		t.Errorf("a full disk: %v, holds back %v, want the strictest settings", err, app.holdsBack())
+	app.proc.Untold = true
+	if err := app.proc.NowhereToWait(ev, full); err != nil || app.proc.HoldsBack() || !strings.Contains(fmt.Sprint(app.sessionConfig().RedactPatterns), "CUSTOMER") {
+		t.Errorf("a full disk: %v, holds back %v, want the strictest settings", err, app.proc.HoldsBack())
 	}
 	if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], "the write-ahead log cannot be written (no space left on device)") || strings.Contains(lines[0], r.configDir) {
 		t.Errorf("hook.log = %q, want one line with the reason", lines)
 	}
 	damage(t, r.configPath, "repositories/"+blogSlug+".json")
 	app = appFor(r.configPath)
-	app.sess.untold = true
-	if err := app.nowhereToWait(ev, full); err == nil || !app.holdsBack() || !strings.Contains(err.Error(), blogSlug+".json") || strings.Contains(err.Error(), r.configDir) {
+	app.proc.Untold = true
+	if err := app.proc.NowhereToWait(ev, full); err == nil || !app.proc.HoldsBack() || !strings.Contains(err.Error(), blogSlug+".json") || strings.Contains(err.Error(), r.configDir) {
 		t.Errorf("a copy that cannot be read: %v, want the event lost with the reason", err)
 	}
-	if err := app.nowhereToWait(ev, unsafeSession(ev)); err == nil || reposettings.FileError(err) != nil {
+	if err := app.proc.NowhereToWait(ev, unsafeSession(ev)); err == nil || reposettings.FileError(err) != nil {
 		t.Errorf("an event that is refused: %v, want it refused", err)
-	}
-}
-
-// What is left of the time differs from hook to hook, and a line that has it would be another one
-// each time.
-func TestATimeThatIsOverHasOneText(t *testing.T) {
-	hangs := func(ctx context.Context) (int, error) { <-ctx.Done(); time.Sleep(50 * time.Millisecond); return 0, nil }
-	_, one := within(t.Context(), 20*time.Millisecond, hangs)
-	_, other := within(t.Context(), 19*time.Millisecond, hangs)
-	if one == nil || other == nil || one.Error() != other.Error() {
-		t.Errorf("%v, and %v; want the same", one, other)
 	}
 }

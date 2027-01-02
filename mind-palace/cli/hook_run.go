@@ -85,7 +85,7 @@ the write guard runs.`,
 			// The config is loaded, and built for the event's repository
 			// (beforeListeners), before any listener runs: a listener that
 			// outlives its deadline must not race the next one on it.
-			a.loadMachineConfig()
+			a.proc.LoadMachine()
 			logPath := a.hookLogPath()
 			log := hookLog{path: logPath}
 			if len(args) > 0 {

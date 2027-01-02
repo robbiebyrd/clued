@@ -31,6 +31,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
@@ -143,7 +144,7 @@ func repoApp(t *testing.T, keys map[string]any) *App {
 func appFor(path string) *App {
 	app := New()
 	app.sess.configPath = path
-	app.loadMachineConfig()
+	app.proc.LoadMachine()
 	return app
 }
 
@@ -163,7 +164,7 @@ func repoEvent(kind agenthook.Kind, dir string) *agenthook.Event {
 // keep puts answer, fetched at the time at, into the copy that app reads for slug.
 func keep(t *testing.T, app *App, slug string, answer reposettings.Answer, at time.Time) {
 	t.Helper()
-	store := app.repoStore()
+	store := app.proc.Copies()
 	store.Now = func() time.Time { return at }
 	id, linked := reposettings.IdentityOf(app.ownSessionConfig())
 	if !linked {
@@ -184,7 +185,7 @@ func keep(t *testing.T, app *App, slug string, answer reposettings.Answer, at ti
 // the next one may ask.
 func aMinuteLater(t *testing.T, app *App, slug string) {
 	t.Helper()
-	store := app.repoStore()
+	store := app.proc.Copies()
 	path := store.Path(slug)
 	var was any
 	if c, ok := store.Read(slug); ok {
@@ -256,8 +257,8 @@ func TestAToolCallDoesNotAskTheServer(t *testing.T) {
 	if app.sessionConfig().PeerGuardEnabled() {
 		t.Error("the copy on disk does not apply")
 	}
-	if app.sess.repo == nil || app.sess.repo.applied.State != reposettings.StateFresh || app.sess.repo.project.Slug != shopSlug {
-		t.Errorf("repo = %+v", app.sess.repo)
+	if app.proc.Repo == nil || app.proc.Repo.Applied.State != reposettings.StateFresh || app.proc.Repo.Project.Slug != shopSlug {
+		t.Errorf("repo = %+v", app.proc.Repo)
 	}
 	if asked := srv.asked(); len(asked) != 0 {
 		t.Errorf("requests = %q", asked)
@@ -353,19 +354,19 @@ func TestACheckoutWithoutAnOriginNeedsAYes(t *testing.T) {
 	app := repoApp(t, srv.linked(nil))
 	start := repoEvent(agenthook.KindSessionStart, dir)
 	app.beforeListeners(t.Context(), start, false)
-	r := app.sess.repo
-	if r == nil || !r.has || r.applied.State != reposettings.StateUndecided || !app.sessionConfig().PeerGuardEnabled() {
+	r := app.proc.Repo
+	if r == nil || !r.Has || r.Applied.State != reposettings.StateUndecided || !app.sessionConfig().PeerGuardEnabled() {
 		t.Fatalf("without a yes: %+v", r)
 	}
-	err := app.repoStore().Decide(t.Context(), reposettings.Decision{
-		Identity: r.id, Root: r.root, Slug: r.project.Slug, Authority: r.copy.Answer.Authority(), Allowed: true, At: time.Now(),
-	}, func() (reposettings.Identity, bool) { return r.id, true })
+	err := app.proc.Copies().Decide(t.Context(), reposettings.Decision{
+		Identity: r.ID, Root: r.Root, Slug: r.Project.Slug, Authority: r.Copy.Answer.Authority(), Allowed: true, At: time.Now(),
+	}, func() (reposettings.Identity, bool) { return r.ID, true })
 	if err != nil {
 		t.Fatal(err)
 	}
 	app.beforeListeners(t.Context(), start, false)
-	if app.sess.repo.applied.State != reposettings.StateFresh || app.sessionConfig().PeerGuardEnabled() {
-		t.Errorf("with a yes: %+v", app.sess.repo)
+	if app.proc.Repo.Applied.State != reposettings.StateFresh || app.sessionConfig().PeerGuardEnabled() {
+		t.Errorf("with a yes: %+v", app.proc.Repo)
 	}
 }
 
@@ -404,8 +405,8 @@ func TestAServerThatDoesNotAnswerLeavesTheCopy(t *testing.T) {
 	keep(t, app, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now().Add(-time.Hour))
 	began := time.Now()
 	app.beforeListeners(t.Context(), repoEvent(agenthook.KindSessionStart, dir), false)
-	if took := time.Since(began); took > repoRenewTimeout+time.Second {
-		t.Errorf("took %v, want %v at most", took, repoRenewTimeout)
+	if took := time.Since(began); took > repocall.RenewTimeout+time.Second {
+		t.Errorf("took %v, want %v at most", took, repocall.RenewTimeout)
 	}
 	if app.sessionConfig().PeerGuardEnabled() {
 		t.Error("the copy does not apply")
@@ -421,8 +422,8 @@ func TestNoAnswerOfGitLeavesTheMachinesConfiguration(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	app.beforeListeners(ended, repoEvent(agenthook.KindSessionStart, dir), false)
-	if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() || len(srv.asked()) != 0 {
-		t.Errorf("repo = %+v", app.sess.repo)
+	if app.proc.Repo != nil || !app.sessionConfig().PeerGuardEnabled() || len(srv.asked()) != 0 {
+		t.Errorf("repo = %+v", app.proc.Repo)
 	}
 	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "git did not answer") {
 		t.Errorf("hook.log = %q, want one line", lines)
@@ -440,8 +441,8 @@ func TestLocalModeSendsNothingAndReadsNoCopy(t *testing.T) {
 		keep(t, app, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
 		for _, background := range []bool{false, true} {
 			app.beforeListeners(t.Context(), repoEvent(agenthook.KindSessionStart, dir), background)
-			if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() {
-				t.Errorf("%s, background %v: a copy was read: %+v", name, background, app.sess.repo)
+			if app.proc.Repo != nil || !app.sessionConfig().PeerGuardEnabled() {
+				t.Errorf("%s, background %v: a copy was read: %+v", name, background, app.proc.Repo)
 			}
 		}
 		if lines := repoLog(t, app); len(lines) != 0 {
@@ -518,7 +519,7 @@ func TestARefusedKeyClearsTheCopy(t *testing.T) {
 	app, dir := repoApp(t, map[string]any{"serverUrl": srv.URL, "serverKey": "environment-key"}), checkout(t, shopOrigin)
 	keep(t, app, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
 	app.beforeListeners(t.Context(), repoEvent(agenthook.KindSessionStart, dir), false)
-	if r := app.sess.repo; r == nil || !r.copy.LastAnswered.IsZero() || !app.sessionConfig().PeerGuardEnabled() {
+	if r := app.proc.Repo; r == nil || !r.Copy.LastAnswered.IsZero() || !app.sessionConfig().PeerGuardEnabled() {
 		t.Errorf("repo = %+v", r)
 	}
 }
@@ -553,7 +554,7 @@ func TestAStepThatHangsIsAbandoned(t *testing.T) {
 	dir := checkout(t, shopOrigin)
 	release, ended := make(chan struct{}), make(chan struct{}, 2)
 	prev := lookUpRepo
-	lookUpRepo = func(a *App, ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) repoOutcome {
+	lookUpRepo = func(a *repocall.Process, ctx context.Context, id reposettings.Identity, ev *agenthook.Event, background bool) repocall.Outcome {
 		defer func() { ended <- struct{}{} }()
 		<-release
 		return prev(a, context.WithoutCancel(ctx), id, ev, background)
@@ -565,12 +566,12 @@ func TestAStepThatHangsIsAbandoned(t *testing.T) {
 		app := repoApp(t, srv.linked(nil))
 		keep(t, app, shopSlug, repoAnswer(shopSlug, map[string]string{"peerGuard": "false"}), time.Now())
 		apps = append(apps, app)
-		own := app.sess.cfg
+		own := app.proc.Cfg
 		ran := false
 		reg := &agenthook.Registry{}
 		look := func() {
 			ran = true
-			if app.sess.cfg != own || app.sess.repo != nil {
+			if app.proc.Cfg != own || app.proc.Repo != nil {
 				t.Errorf("background %v: not the machine's own configuration", background)
 			}
 		}
@@ -597,16 +598,16 @@ func TestAStepThatHangsIsAbandoned(t *testing.T) {
 			t.Errorf("background %v: hook.log = %q, want one line", background, lines)
 		}
 	}
-	if took := time.Since(began); took > 2*repoRenewTimeout+2*time.Second {
-		t.Errorf("two runs took %v, want %v each at most", took, repoRenewTimeout)
+	if took := time.Since(began); took > 2*repocall.RenewTimeout+2*time.Second {
+		t.Errorf("two runs took %v, want %v each at most", took, repocall.RenewTimeout)
 	}
 	// The abandoned steps end now, and what they found goes nowhere.
 	close(release)
 	<-ended
 	<-ended
 	for _, app := range apps {
-		if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() || len(repoLog(t, app)) != 1 {
-			t.Errorf("an abandoned step changed something: %+v", app.sess.repo)
+		if app.proc.Repo != nil || !app.sessionConfig().PeerGuardEnabled() || len(repoLog(t, app)) != 1 {
+			t.Errorf("an abandoned step changed something: %+v", app.proc.Repo)
 		}
 	}
 }
@@ -638,7 +639,7 @@ func TestAHookAnswersWhileGitHangs(t *testing.T) {
 	})
 	began := time.Now()
 	r := hookRun(t, string(payload), "--config", app.sess.configPath)
-	if took, limit := time.Since(began), repoRenewTimeout+writeGuardTimeout+time.Second; took > limit {
+	if took, limit := time.Since(began), repocall.RenewTimeout+writeGuardTimeout+time.Second; took > limit {
 		t.Errorf("took %v, want %v at most", took, limit)
 	}
 	if r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
@@ -653,36 +654,36 @@ func TestAPanicInTheStepIsOneLine(t *testing.T) {
 	srv := newSettingsServer(t)
 	app := repoApp(t, srv.linked(nil))
 	prev := lookUpRepo
-	lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+	lookUpRepo = func(*repocall.Process, context.Context, reposettings.Identity, *agenthook.Event, bool) repocall.Outcome {
 		panic(repoText)
 	}
 	t.Cleanup(func() { lookUpRepo = prev })
 	app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPre, t.TempDir()), false)
-	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "panic") || app.sess.repo != nil {
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "panic") || app.proc.Repo != nil {
 		t.Errorf("hook.log = %q, want one line without the value", lines)
 	}
 }
 
-// renewRepo and repoFor are the step's two halves for a caller that is no hook.
+// RenewFor and StateFor are the step's two halves for a caller that is no hook.
 func TestTheSettingsOfAFolderOutsideAHook(t *testing.T) {
 	srv := newSettingsServer(t)
 	srv.set(shopSlug, map[string]string{"peerGuard": "false"})
 	app, dir := repoApp(t, srv.linked(nil)), checkout(t, shopOrigin)
 	use := reposettings.Use{Now: time.Now().Add(time.Minute)}
-	if r := app.repoFor(t.Context(), dir, use); r == nil || r.has || r.applied.State != reposettings.StateNone {
+	if r := app.proc.StateFor(t.Context(), dir, use); r == nil || r.Has || r.Applied.State != reposettings.StateNone {
 		t.Errorf("without a copy: %+v", r)
 	}
-	if !app.renewRepo(t.Context(), dir, repoRenewTimeout) || len(srv.asked()) != 1 {
+	if !app.proc.RenewFor(t.Context(), dir, repocall.RenewTimeout) || len(srv.asked()) != 1 {
 		t.Error("not renewed")
 	}
-	if r := app.repoFor(t.Context(), dir, use); r == nil || !r.has || r.applied.Config.PeerGuardEnabled() {
+	if r := app.proc.StateFor(t.Context(), dir, use); r == nil || !r.Has || r.Applied.Config.PeerGuardEnabled() {
 		t.Errorf("with a copy: %+v", r)
 	}
-	if !app.sessionConfig().PeerGuardEnabled() || app.sess.repo != nil {
+	if !app.sessionConfig().PeerGuardEnabled() || app.proc.Repo != nil {
 		t.Error("looking at a repository changed the configuration of the process")
 	}
 	local := repoApp(t, nil)
-	if local.repoFor(t.Context(), dir, use) != nil || local.renewRepo(t.Context(), dir, repoRenewTimeout) {
+	if local.proc.StateFor(t.Context(), dir, use) != nil || local.proc.RenewFor(t.Context(), dir, repocall.RenewTimeout) {
 		t.Error("local mode has settings of a repository")
 	}
 }
@@ -774,7 +775,7 @@ func TestAFolderExcludedInOneRepositoryIsExcludedInAHookOfAnother(t *testing.T) 
 	command.sess.configPath = path
 	wantExcluded(t, command, want...)
 	// What the repository's own copy does is what it did before.
-	for _, c := range inShop.sess.repo.applied.Changes {
+	for _, c := range inShop.proc.Repo.Applied.Changes {
 		if value := slices.Concat(own, []string{drafts}); c.Key == "excludePaths" && !slices.Equal(c.Value.([]string), value) {
 			t.Errorf("the change names %q, want %q", c.Value, value)
 		}
@@ -796,8 +797,8 @@ func TestTheFoldersHoldWhenTheRepositoryCannotBeTold(t *testing.T) {
 
 	check := func(name string, app *App) {
 		t.Helper()
-		if app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() {
-			t.Errorf("%s: the settings of a repository apply: %+v", name, app.sess.repo)
+		if app.proc.Repo != nil || !app.sessionConfig().PeerGuardEnabled() {
+			t.Errorf("%s: the settings of a repository apply: %+v", name, app.proc.Repo)
 		}
 		wantExcluded(t, app, "/own", secrets)
 	}
@@ -809,10 +810,10 @@ func TestTheFoldersHoldWhenTheRepositoryCannotBeTold(t *testing.T) {
 
 	release, prev := make(chan struct{}), lookUpRepo
 	left := make(chan struct{})
-	lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+	lookUpRepo = func(*repocall.Process, context.Context, reposettings.Identity, *agenthook.Event, bool) repocall.Outcome {
 		defer close(left)
 		<-release
-		return repoOutcome{}
+		return repocall.Outcome{}
 	}
 	t.Cleanup(func() { lookUpRepo = prev })
 	check("an abandoned step", hookIn(t, path, shop))
@@ -824,7 +825,7 @@ func TestTheFoldersHoldWhenTheRepositoryCannotBeTold(t *testing.T) {
 func retired(t *testing.T, app *App) []reposettings.RetiredFolder {
 	t.Helper()
 	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
-	list, err := app.repoStore().Retired(id)
+	list, err := app.proc.Copies().Retired(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -839,7 +840,7 @@ func TestAnAnswerWithoutTheFolderKeepsItUntilItIsFreed(t *testing.T) {
 		"another answer": func(t *testing.T, app *App) { keep(t, app, blogSlug, excludingAnswer(blogSlug), time.Now()) },
 		"a cleared copy": func(t *testing.T, app *App) {
 			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
-			store := app.repoStore()
+			store := app.proc.Copies()
 			n, err := store.Begin(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -865,7 +866,7 @@ func TestAnAnswerWithoutTheFolderKeepsItUntilItIsFreed(t *testing.T) {
 			}
 			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
 			current := func() (reposettings.Identity, bool) { return id, true }
-			if err := app.repoStore().FreeFolders(t.Context(), id, shown, current); err != nil {
+			if err := app.proc.Copies().FreeFolders(t.Context(), id, shown, current); err != nil {
 				t.Fatal(err)
 			}
 			wantExcluded(t, hookIn(t, path, blog))
@@ -888,7 +889,7 @@ func TestACheckoutThatIsNotAllowedRetiresItsFolders(t *testing.T) {
 	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
 	decide := func(allowed bool) {
 		t.Helper()
-		err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+		err := app.proc.Copies().Decide(t.Context(), reposettings.Decision{
 			Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: allowed, At: time.Now(),
 		}, func() (reposettings.Identity, bool) { return id, true })
 		if err != nil {
@@ -910,7 +911,7 @@ func TestACheckoutThatIsNotAllowedRetiresItsFolders(t *testing.T) {
 	// It sends nothing, so it goes on with what it has.
 	synchronous := appFor(path)
 	synchronous.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPre, dir), false)
-	if r := synchronous.sess.repo; r == nil || synchronous.sess.untold {
+	if r := synchronous.proc.Repo; r == nil || synchronous.proc.Untold {
 		t.Errorf("the synchronous run has no repository")
 	}
 	decide(false)
@@ -928,7 +929,7 @@ func TestADamagedCopyFreesNoFolder(t *testing.T) {
 	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
 	secrets := folderIn(t, blog, "secrets")
 	app := repoApp(t, map[string]any{"serverUrl": away.URL, "serverToken": repoToken})
-	path, file := app.sess.configPath, app.repoStore().Path(blogSlug)
+	path, file := app.sess.configPath, app.proc.Copies().Path(blogSlug)
 	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
 	hookIn(t, path, blog)
 	for name, damage := range map[string]func() error{
@@ -941,11 +942,11 @@ func TestADamagedCopyFreesNoFolder(t *testing.T) {
 		wantExcluded(t, hookIn(t, path, blog), secrets)
 		background := appFor(path)
 		background.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, blog), true)
-		if r := background.sess.repo; name == "damaged" {
-			if r != nil || !background.holdsBack() {
+		if r := background.proc.Repo; name == "damaged" {
+			if r != nil || !background.proc.HoldsBack() {
 				t.Errorf("the call goes on with %+v, want it to hold back", r)
 			}
-		} else if r == nil || !r.has || !r.copy.LastAnswered.IsZero() {
+		} else if r == nil || !r.Has || !r.Copy.LastAnswered.IsZero() {
 			t.Fatalf("%s: no copy without an answer was written: %+v", name, r)
 		}
 		wantExcluded(t, background, secrets)
@@ -1062,10 +1063,10 @@ func TestASessionThatLeftAFolderCluedCloudExcludesStaysExcluded(t *testing.T) {
 		r := relay(t, true)
 		prev := lookUpRepo
 		release, left := make(chan struct{}), make(chan struct{})
-		lookUpRepo = func(*App, context.Context, reposettings.Identity, *agenthook.Event, bool) repoOutcome {
+		lookUpRepo = func(*repocall.Process, context.Context, reposettings.Identity, *agenthook.Event, bool) repocall.Outcome {
 			defer close(left)
 			<-release
-			return repoOutcome{}
+			return repocall.Outcome{}
 		}
 		t.Cleanup(func() { lookUpRepo = prev })
 		r.line(secrets, "line a")
@@ -1090,7 +1091,7 @@ func TestAHookWithAnOlderCopyKeepsNoFolders(t *testing.T) {
 	blog := checkout(t, blogOrigin)
 	app := repoApp(t, srv.linked(nil))
 	path := app.sess.configPath
-	store := app.repoStore()
+	store := app.proc.Copies()
 	keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
 	release, held, err := statefile.TryLock(filepath.Join(store.Dir, "repositories.lock"))
 	if err != nil || held {
@@ -1145,7 +1146,7 @@ func TestAnotherProjectOfACheckoutFreesNoFolder(t *testing.T) {
 			allow := func(slug string, answer reposettings.Answer) {
 				t.Helper()
 				keep(t, app, slug, answer, time.Now())
-				err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+				err := app.proc.Copies().Decide(t.Context(), reposettings.Decision{
 					Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: true, At: time.Now(),
 				}, func() (reposettings.Identity, bool) { return id, true })
 				if err != nil {
@@ -1157,7 +1158,7 @@ func TestAnotherProjectOfACheckoutFreesNoFolder(t *testing.T) {
 			secrets, drafts := folderIn(t, dir, "secrets"), folderIn(t, dir, "drafts")
 			wantExcluded(t, hookIn(t, path, dir), secrets)
 			in := hookIn(t, path, inner)
-			if r := in.sess.repo; r == nil || r.project.Slug != tc.innerSlug || r.root != reposettings.Root(t.Context(), dir) {
+			if r := in.proc.Repo; r == nil || r.Project.Slug != tc.innerSlug || r.Root != reposettings.Root(t.Context(), dir) {
 				t.Fatalf("repo = %+v, want %q in the same checkout", r, tc.innerSlug)
 			}
 			wantExcluded(t, in, drafts, secrets)
@@ -1197,8 +1198,8 @@ func TestFoldersThatCannotBeReadAreToldOnce(t *testing.T) {
 			path := app.sess.configPath
 			keep(t, app, blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
 			hookIn(t, path, blog)
-			if app.sess.foldersErr != nil {
-				t.Errorf("foldersErr = %v before", app.sess.foldersErr)
+			if app.proc.FoldersErr != nil {
+				t.Errorf("foldersErr = %v before", app.proc.FoldersErr)
 			}
 			if err := spoil(filepath.Join(filepath.Dir(path), "repositories-folders.json")); err != nil {
 				t.Fatal(err)
@@ -1206,8 +1207,8 @@ func TestFoldersThatCannotBeReadAreToldOnce(t *testing.T) {
 			check := func(where string, app *App, want ...string) {
 				t.Helper()
 				wantExcluded(t, app, want...)
-				if !errors.Is(app.sess.foldersErr, reposettings.ErrFoldersUnknown) {
-					t.Errorf("%s: foldersErr = %v, want ErrFoldersUnknown", where, app.sess.foldersErr)
+				if !errors.Is(app.proc.FoldersErr, reposettings.ErrFoldersUnknown) {
+					t.Errorf("%s: foldersErr = %v, want ErrFoldersUnknown", where, app.proc.FoldersErr)
 				}
 				lines := repoLog(t, app)
 				if len(lines) != 1 || !strings.Contains(lines[0], "repositories-folders.json") || !strings.Contains(lines[0], "other repositories are not known") || strings.Contains(lines[0], filepath.Dir(path)) {
@@ -1223,7 +1224,7 @@ func TestFoldersThatCannotBeReadAreToldOnce(t *testing.T) {
 			cancel()
 			noGit := appFor(path)
 			noGit.beforeListeners(ended, repoEvent(agenthook.KindToolPre, shop), false)
-			if noGit.sess.foldersErr == nil {
+			if noGit.proc.FoldersErr == nil {
 				t.Error("git does not answer: foldersErr is not set")
 			}
 			if lines := repoLog(t, noGit); len(lines) != 2 {
@@ -1382,7 +1383,7 @@ func TestAWaitingEventOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 		if events, _ := r.eventsOf("sid-c"); events == "" {
 			t.Error("the event of the hook's repository was not sent")
 		}
-		if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+		if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], repocall.ErrUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
 			t.Errorf("hook.log = %q, want one line without the folder", lines)
 		}
 		back()
@@ -1409,7 +1410,7 @@ func TestARolloutFileOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 	if got := c.stored(codexSubagent, ""); got != "" {
 		t.Errorf("sent while git does not answer: %q", got)
 	}
-	if lines := fileLines(t, c.logPath); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+	if lines := fileLines(t, c.logPath); len(lines) != 1 || strings.Count(lines[0], repocall.ErrUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
 		t.Errorf("hook.log = %q, want one line without the folder", lines)
 	}
 	back()
@@ -1575,7 +1576,7 @@ func TestWhenTheRepositoryOfACallIsUntold(t *testing.T) {
 	}
 	allowed, damaged := checkout(t, ""), func(name string) func(*App) {
 		return func(app *App) {
-			if err := os.WriteFile(filepath.Join(app.repoStore().Dir, name), []byte("["), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(app.proc.Copies().Dir, name), []byte("["), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1606,8 +1607,8 @@ func TestWhenTheRepositoryOfACallIsUntold(t *testing.T) {
 			tc.spoil(app)
 		}
 		app.beforeListeners(tc.ctx, repoEvent(agenthook.KindToolPost, tc.dir), true)
-		if app.sess.untold != tc.untold || app.holdsBack() != tc.untold {
-			t.Errorf("%s: untold %v, holds back %v, want %v", name, app.sess.untold, app.holdsBack(), tc.untold)
+		if app.proc.Untold != tc.untold || app.proc.HoldsBack() != tc.untold {
+			t.Errorf("%s: untold %v, holds back %v, want %v", name, app.proc.Untold, app.proc.HoldsBack(), tc.untold)
 		}
 		waits := strings.Contains(strings.Join(repoLog(t, app), "\n"), "the capture waits")
 		if waits != tc.untold {
@@ -1637,8 +1638,8 @@ func TestTheSynchronousListenersStillRun(t *testing.T) {
 		t.Errorf("hook.log = %q, want one line, and nothing of a capture, which this run has none of", lines)
 	}
 	app := hookIn(t, path, shop)
-	if !app.sess.untold || app.sess.repo != nil || !app.sessionConfig().PeerGuardEnabled() {
-		t.Errorf("untold = %v, repo = %+v, want the machine's own configuration", app.sess.untold, app.sess.repo)
+	if !app.proc.Untold || app.proc.Repo != nil || !app.sessionConfig().PeerGuardEnabled() {
+		t.Errorf("untold = %v, repo = %+v, want the machine's own configuration", app.proc.Untold, app.proc.Repo)
 	}
 	wantExcluded(t, app, "/own", folderIn(t, blog, "secrets"))
 }
@@ -1659,7 +1660,7 @@ func TestLocalModeHoldsNothingBack(t *testing.T) {
 	}
 	app := appFor(configPath)
 	app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, shop), true)
-	if app.sess.untold || app.holdsBack() {
+	if app.proc.Untold || app.proc.HoldsBack() {
 		t.Error("local mode holds something back")
 	}
 }
@@ -1708,7 +1709,7 @@ func TestTheStoreOfARepositoryIsBuiltOnce(t *testing.T) {
 	calls := gitCalls(t)
 	storeOf := func(dir string) session.Store {
 		t.Helper()
-		st, err := app.storeFor(t.Context(), dir)
+		st, err := app.proc.StoreFor(t.Context(), dir)
 		if err != nil {
 			t.Fatalf("%s: %v", dir, err)
 		}
@@ -1762,17 +1763,17 @@ func TestTheTimeForOtherFoldersIsBounded(t *testing.T) {
 	began := time.Now()
 	for range 2 {
 		for _, dir := range others {
-			if _, err := app.storeFor(t.Context(), dir); !errors.Is(err, errRepoUntold) || strings.Contains(err.Error(), dir) ||
+			if _, err := app.proc.StoreFor(t.Context(), dir); !errors.Is(err, repocall.ErrUntold) || strings.Contains(err.Error(), dir) ||
 				errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				t.Errorf("err = %v, want errRepoUntold alone, without the folder", err)
+				t.Errorf("err = %v, want repocall.ErrUntold alone, without the folder", err)
 			}
 		}
 	}
-	if took, limit := time.Since(began), repoFoldersTimeout+repoFoldersTimeout/2; took > limit {
+	if took, limit := time.Since(began), repocall.FoldersTimeout+repocall.FoldersTimeout/2; took > limit {
 		t.Errorf("took %v, want %v at most", took, limit)
 	}
 	back()
-	if st, err := app.storeFor(t.Context(), filepath.Join(shop, "sub")); err != nil || st == nil {
+	if st, err := app.proc.StoreFor(t.Context(), filepath.Join(shop, "sub")); err != nil || st == nil {
 		t.Errorf("the hook's own repository after that: %v", err)
 	}
 }
@@ -1838,7 +1839,7 @@ func TestDataWaitsWhenTheSettingsOfItsRepositoryCannotBeRead(t *testing.T) {
 	path := app.sess.configPath
 	slug := strings.ToLower(filepath.Base(undecided))
 	keep(t, app, slug, repoAnswer(slug, nil), time.Now())
-	store := app.repoStore()
+	store := app.proc.Copies()
 	write := func(t *testing.T, file, text string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
@@ -1873,8 +1874,8 @@ func TestDataWaitsWhenTheSettingsOfItsRepositoryCannotBeRead(t *testing.T) {
 			if tc.spoil != nil {
 				tc.spoil(t)
 			}
-			st, err := app.storeFor(t.Context(), tc.dir)
-			if untold := errors.Is(err, errRepoUntold); untold != tc.untold || (st == nil) != tc.untold || err != nil && !untold {
+			st, err := app.proc.StoreFor(t.Context(), tc.dir)
+			if untold := errors.Is(err, repocall.ErrUntold); untold != tc.untold || (st == nil) != tc.untold || err != nil && !untold {
 				t.Errorf("storeFor = %v, %v; want it untold: %v", st, err, tc.untold)
 			}
 			if err != nil && tc.dir != "" && strings.Contains(err.Error(), tc.dir) {
@@ -1883,8 +1884,8 @@ func TestDataWaitsWhenTheSettingsOfItsRepositoryCannotBeRead(t *testing.T) {
 		})
 	}
 	app = hookIn(t, path, shop)
-	byPath, err := app.storeFor(t.Context(), blog)
-	byAddress, err2 := app.storeFor(t.Context(), "file://"+filepath.ToSlash(blog))
+	byPath, err := app.proc.StoreFor(t.Context(), blog)
+	byAddress, err2 := app.proc.StoreFor(t.Context(), "file://"+filepath.ToSlash(blog))
 	if err != nil || err2 != nil || byPath != byAddress {
 		t.Errorf("a folder and its address have two stores: %v, %v", err, err2)
 	}
@@ -1975,7 +1976,7 @@ func TestALineOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 			if got := r.lines(); got != "0:a" {
 				t.Errorf("lines = %q, want what is before the line", got)
 			}
-			if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+			if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], repocall.ErrUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
 				t.Errorf("hook.log = %q, want a line for the session, without the folder", lines)
 			}
 		}
@@ -2051,7 +2052,7 @@ func TestDataOfNoKnownFolderIsAsStrictAsAnyCopy(t *testing.T) {
 			}
 
 			r = relay(t)
-			file := appFor(r.configPath).repoStore().Path(blogSlug)
+			file := appFor(r.configPath).proc.Copies().Path(blogSlug)
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -2063,7 +2064,7 @@ func TestDataOfNoKnownFolderIsAsStrictAsAnyCopy(t *testing.T) {
 			if events, _ := r.eventsOf("sid-x"); events != "" {
 				t.Errorf("with a damaged copy: sent = %s, want it to wait", events)
 			}
-			if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 {
+			if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], repocall.ErrUntold.Error()) != 1 {
 				t.Errorf("hook.log = %q, want one line", lines)
 			}
 		})
@@ -2097,7 +2098,7 @@ func TestAHookInAFolderThatIsGone(t *testing.T) {
 	}
 	t.Run("a damaged copy", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
-		file := appFor(r.configPath).repoStore().Path(shopSlug)
+		file := appFor(r.configPath).proc.Copies().Path(shopSlug)
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -2156,10 +2157,10 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 	t.Run("a copy of another login", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
-		c, _ := appFor(r.configPath).repoStore().Read(blogSlug)
+		c, _ := appFor(r.configPath).proc.Copies().Read(blogSlug)
 		c.Identity.Credential = "another"
 		raw, _ := json.Marshal(c)
-		if err := statefile.WriteFile(appFor(r.configPath).repoStore().Path(blogSlug), raw); err != nil {
+		if err := statefile.WriteFile(appFor(r.configPath).proc.Copies().Path(blogSlug), raw); err != nil {
 			t.Fatal(err)
 		}
 		asked := r.answers(blogSlug, strict, 0)
@@ -2200,7 +2201,7 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 		answer := r.srv.answer
 		r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
 			if req.URL.Path == reposettings.Path(blogSlug) {
-				time.Sleep(repoFoldersTimeout + 50*time.Millisecond)
+				time.Sleep(repocall.FoldersTimeout + 50*time.Millisecond)
 			}
 			return answer(w, req)
 		}
@@ -2233,7 +2234,7 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 			t.Errorf("sent = %s", got)
 		}
 		app := hookIn(t, r.configPath, shop)
-		if _, err := app.storeFor(t.Context(), blog); err != nil {
+		if _, err := app.proc.StoreFor(t.Context(), blog); err != nil {
 			t.Error(err)
 		}
 		if n := asked(); n != 0 {
@@ -2303,14 +2304,14 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 		asked := r.answers(blogSlug, strict, 0)
 		app := hookIn(t, r.configPath, shop)
 		for _, dir := range []string{blog, clone} {
-			if _, err := app.storeFor(t.Context(), dir); err != nil {
+			if _, err := app.proc.StoreFor(t.Context(), dir); err != nil {
 				t.Error(err)
 			}
 			if n, want := asked(), map[string]int{blog: 0, clone: 1}[dir]; n != want {
 				t.Errorf("%d requests, want %d", n, want)
 			}
 		}
-		if got := app.sess.repos.folders[clone].repo.cfg; got.CapturesContent() {
+		if got, err := app.proc.ConfigFor(t.Context(), clone); err != nil || got.CapturesContent() {
 			t.Error("the settings that the server gave do not apply in the second checkout")
 		}
 	})
@@ -2330,7 +2331,7 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 			}
 			return answer(w, req)
 		}
-		if _, err := hookIn(t, r.configPath, shop).storeFor(t.Context(), blog); !errors.Is(err, errRepoUntold) {
+		if _, err := hookIn(t, r.configPath, shop).proc.StoreFor(t.Context(), blog); !errors.Is(err, repocall.ErrUntold) {
 			t.Errorf("err = %v, want the data to wait", err)
 		}
 	})
@@ -2516,11 +2517,11 @@ func TestACallThatCannotAskNowHoldsItsCaptureBack(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		app := appFor(r.configPath)
 		id, _ := reposettings.IdentityOf(app.ownSessionConfig())
-		place, err := app.repoPlace(t.Context(), plain)
+		place, err := app.proc.Place(t.Context(), plain)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := app.repoStore().Decide(t.Context(), reposettings.Decision{Identity: id, Root: place.root, Slug: place.project.Slug, Authority: "project:x", Allowed: true, At: time.Now()},
+		if err := app.proc.Copies().Decide(t.Context(), reposettings.Decision{Identity: id, Root: place.Root, Slug: place.Project.Slug, Authority: "project:x", Allowed: true, At: time.Now()},
 			func() (reposettings.Identity, bool) { return id, true }); err != nil {
 			t.Fatal(err)
 		}
@@ -2532,8 +2533,8 @@ func TestACallThatCannotAskNowHoldsItsCaptureBack(t *testing.T) {
 		defer holdCopies(t, filepath.Dir(path))()
 		app := appFor(path)
 		app.beforeListeners(t.Context(), repoEvent(agenthook.KindToolPost, blog), true)
-		if lines := fileLines(t, filepath.Join(filepath.Dir(path), "hook.log")); app.holdsBack() || len(lines) != 0 {
-			t.Errorf("holds back: %v, hook.log = %q", app.holdsBack(), lines)
+		if lines := fileLines(t, filepath.Join(filepath.Dir(path), "hook.log")); app.proc.HoldsBack() || len(lines) != 0 {
+			t.Errorf("holds back: %v, hook.log = %q", app.proc.HoldsBack(), lines)
 		}
 	})
 }
@@ -2542,12 +2543,12 @@ func TestACallThatCannotAskNowHoldsItsCaptureBack(t *testing.T) {
 func TestHowARenewalEnded(t *testing.T) {
 	blog := checkout(t, blogOrigin)
 	for name, tc := range map[string]struct {
-		how      renewal
+		how      repocall.Renewal
 		requests int
-		with     func(t *testing.T, r *claudeRelay, place *repoPlace, id *reposettings.Identity) context.Context
+		with     func(t *testing.T, r *claudeRelay, place *repocall.Place, id *reposettings.Identity) context.Context
 	}{
-		"an answer": {asked, 1, nil},
-		"a folder that the machine excludes": {askNothing, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+		"an answer": {repocall.Asked, 1, nil},
+		"a folder that the machine excludes": {repocall.AskNothing, 0, func(t *testing.T, r *claudeRelay, place *repocall.Place, _ *reposettings.Identity) context.Context {
 			raw, _ := os.ReadFile(r.configPath)
 			raw = bytes.Replace(raw, []byte("{"), []byte(`{"excludePaths":["`+blog+`"],`), 1)
 			if err := os.WriteFile(r.configPath, raw, 0o600); err != nil {
@@ -2555,52 +2556,52 @@ func TestHowARenewalEnded(t *testing.T) {
 			}
 			return t.Context()
 		}},
-		"no slug": {askNothing, 0, func(t *testing.T, _ *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
-			place.project.Slug = ""
+		"no slug": {repocall.AskNothing, 0, func(t *testing.T, _ *claudeRelay, place *repocall.Place, _ *reposettings.Identity) context.Context {
+			place.Project.Slug = ""
 			return t.Context()
 		}},
-		"the lock is held": {askLater, 0, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"the lock is held": {repocall.AskLater, 0, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			t.Cleanup(holdCopies(t, r.configDir))
 			return t.Context()
 		}},
-		"no time is left": {askLater, 0, func(t *testing.T, _ *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"no time is left": {repocall.AskLater, 0, func(t *testing.T, _ *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			return ctx
 		}},
-		"whether the machine excludes it cannot be told": {askLater, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+		"whether the machine excludes it cannot be told": {repocall.AskLater, 0, func(t *testing.T, r *claudeRelay, place *repocall.Place, _ *reposettings.Identity) context.Context {
 			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{"/own"}})
-			place.dir = filepath.Join(blog, "away")
+			place.Dir = filepath.Join(blog, "away")
 			t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
 			return t.Context()
 		}},
-		"one of its folders is excluded, and the other cannot be told": {askNothing, 0, func(t *testing.T, r *claudeRelay, place *repoPlace, _ *reposettings.Identity) context.Context {
+		"one of its folders is excluded, and the other cannot be told": {repocall.AskNothing, 0, func(t *testing.T, r *claudeRelay, place *repocall.Place, _ *reposettings.Identity) context.Context {
 			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{blog}})
-			place.dir = filepath.Join(t.TempDir(), "away")
+			place.Dir = filepath.Join(t.TempDir(), "away")
 			t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
 			return t.Context()
 		}},
-		"no time is left, and the machine excludes folders": {askLater, 0, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"no time is left, and the machine excludes folders": {repocall.AskLater, 0, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{"/own"}})
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			return ctx
 		}},
-		"another login": {askLater, 0, func(t *testing.T, _ *claudeRelay, _ *repoPlace, id *reposettings.Identity) context.Context {
+		"another login": {repocall.AskLater, 0, func(t *testing.T, _ *claudeRelay, _ *repocall.Place, id *reposettings.Identity) context.Context {
 			id.Credential = "another"
 			return t.Context()
 		}},
-		"a 503": {asked, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"a 503": {repocall.Asked, 1, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			r.srv.answer = func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(503); return true }
 			return t.Context()
 		}},
-		"no answer in time": {asked, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"no answer in time": {repocall.Asked, 1, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			r.srv.answer = func(_ http.ResponseWriter, req *http.Request) bool { <-req.Context().Done(); return true }
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			t.Cleanup(cancel)
 			return ctx
 		}},
-		"an answer that cannot be kept": {askedNotKept, 1, func(t *testing.T, r *claudeRelay, _ *repoPlace, _ *reposettings.Identity) context.Context {
+		"an answer that cannot be kept": {repocall.AskedNotKept, 1, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
 			answer := r.srv.answer
 			r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
 				t.Cleanup(holdCopies(t, r.configDir))
@@ -2614,14 +2615,14 @@ func TestHowARenewalEnded(t *testing.T) {
 			r.answers(blogSlug, repoAnswer(blogSlug, nil), 0)
 			app, ctx := appFor(r.configPath), t.Context()
 			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
-			place, err := app.repoPlace(ctx, blog)
+			place, err := app.proc.Place(ctx, blog)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if tc.with != nil {
 				ctx = tc.with(t, r, &place, &id)
 			}
-			how, _, err := app.renewPlace(ctx, place, id)
+			how, _, err := app.proc.Renew(ctx, place, id)
 			if n := len(r.requests()); how != tc.how || n != tc.requests {
 				t.Errorf("renewPlace = %v, %v after %d requests, want %v after %d", how, err, n, tc.how, tc.requests)
 			}
@@ -2678,7 +2679,7 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 		if got := r.requests(); len(got) != 1 {
 			t.Errorf("requests = %q, want that for the settings alone", got)
 		}
-		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], errLoginChanged.Error()) {
+		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], repocall.ErrLoginChanged.Error()) {
 			t.Errorf("hook.log = %q, want one line", lines)
 		}
 		r.event("PostToolUse", blog, "ls")
@@ -2696,9 +2697,9 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 		id, _ := reposettings.IdentityOf(app.sessionConfig())
 		login()
 		for _, dir := range []string{blog, filepath.Join(t.TempDir(), "gone")} {
-			o := app.lookUpRepo(t.Context(), id, repoEvent(agenthook.KindToolPost, dir), true)
-			if o.state != nil || len(o.problems) != 1 || !errors.Is(o.problems[0], errLoginChanged) {
-				t.Errorf("%+v, %v; want no state", o.state, o.problems)
+			o := app.proc.LookUp(t.Context(), id, repoEvent(agenthook.KindToolPost, dir), true)
+			if o.State != nil || len(o.Problems) != 1 || !errors.Is(o.Problems[0], repocall.ErrLoginChanged) {
+				t.Errorf("%+v, %v; want no state", o.State, o.Problems)
 			}
 		}
 	})
@@ -2724,11 +2725,11 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 	})
 	t.Run("another repository without its yes", func(t *testing.T) {
 		app := repoApp(t, newSettingsServer(t).linked(nil))
-		place, err := app.repoPlace(t.Context(), plain)
+		place, err := app.proc.Place(t.Context(), plain)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := app.askForRepo(t.Context(), place, reposettings.Identity{Server: "x", Credential: "y"}); !errors.Is(err, errLoginChanged) {
+		if err := app.proc.AskFor(t.Context(), place, reposettings.Identity{Server: "x", Credential: "y"}); !errors.Is(err, repocall.ErrLoginChanged) {
 			t.Errorf("err = %v, want the data to wait", err)
 		}
 	})
@@ -2738,7 +2739,7 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 func decide(t *testing.T, app *App, dir, slug string, answer reposettings.Answer, allowed bool) {
 	t.Helper()
 	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
-	err := app.repoStore().Decide(t.Context(), reposettings.Decision{
+	err := app.proc.Copies().Decide(t.Context(), reposettings.Decision{
 		Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: allowed, At: time.Now(),
 	}, func() (reposettings.Identity, bool) { return id, true })
 	if err != nil {
@@ -2869,7 +2870,7 @@ func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 		t.Run("a damaged copy, and the server is "+name, func(t *testing.T) {
 			r := newClaudeRelay(t, nil)
 			keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
-			file := appFor(r.configPath).repoStore().Path(blogSlug)
+			file := appFor(r.configPath).proc.Copies().Path(blogSlug)
 			r.file(file, "{")
 			asked := r.answers(blogSlug, strict, status)
 			r.line(blog, "line "+customer)

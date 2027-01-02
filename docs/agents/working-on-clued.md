@@ -75,8 +75,7 @@ cache and counts each tool as Codex does but never lower.
 Business rules live in `service/` (plans and stories), `session/`
 (capture, with `session/ingest` and `session/catchup` for the relay) and
 `hookguard/` (hook decisions); entrypoints (`cli/`, `server/`,
-`sessionmcp`) only translate. One exception for now: the rules by which a hook or a command takes a repository's settings are partly in
-`cli/` (`hook_repo.go`, `session_repo.go`, `session_strictest.go`, `session_texts.go`) and move to `session/` next. Hooks the binary serves are one command,
+`sessionmcp`) only translate. Hooks the binary serves are one command,
 `mind-palace hook run --agent <agent> [--background]`, registered in
 `hooks/hooks.json` as `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook run
 --agent claude-code`: it decodes the payload with the agent's adapter

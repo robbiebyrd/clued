@@ -500,7 +500,7 @@ func (a *App) postSnapshot(ctx context.Context, root string, result prime.Result
 	if !prime.ServerHealthy(ctx, client) {
 		return nil
 	}
-	if err := a.settle(ctx, root); err != nil {
+	if err := a.proc.Settle(ctx, root); err != nil {
 		return err
 	}
 	cfg = a.sessionConfig()

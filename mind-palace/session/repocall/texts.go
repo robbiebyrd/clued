@@ -1,4 +1,4 @@
-package cli
+package repocall
 
 import (
 	"context"
@@ -39,32 +39,32 @@ type textsOf struct {
 	untold, folders, projects string
 }
 
-// settleTexts is settle for a command that makes a text from sessions, or stores one again.
+// settleTexts is Settle for a command that makes a text from sessions, or stores one again.
 // Each folder that the data names, and each of the text's projects, is looked at as a hook
-// does it (repoStored), which asks for a repository without an answer, and where the hook's data
+// does it (storedFor), which asks for a repository without an answer, and where the hook's data
 // would wait the command gets an error. The text is masked by the strictest settings of all
 // copies that are there then.
 // Where these leave content out, whether it is stored is for the project that the text is of
 // (contentOf), and the command gets an error when that cannot be told.
-func (a *App) settleTexts(ctx context.Context, d textsOf) error {
-	id, linked := reposettings.IdentityOf(a.ownSessionConfig())
+func (p *Process) settleTexts(ctx context.Context, d textsOf) error {
+	id, linked := reposettings.IdentityOf(p.host.Own())
 	if !linked {
 		return nil
 	}
-	looked := map[string]*repoState{}
+	looked := map[string]*State{}
 	if d.here != "" {
-		if err := a.settle(ctx, d.here); err != nil {
+		if err := p.Settle(ctx, d.here); err != nil {
 			return err
 		}
-		looked[d.here] = a.sess.repo
+		looked[d.here] = p.Repo
 	} else {
-		cfg, err := a.machineConfig()
+		cfg, err := p.machineConfig()
 		if err != nil {
-			return a.refused(err)
+			return p.refused(err)
 		}
-		a.sess.cfg = &cfg
+		p.Cfg = &cfg
 	}
-	store, err := openSessionStore(ctx, a.ownSessionConfig())
+	store, err := p.host.Connect(ctx, p.host.Own())
 	if err != nil {
 		return err
 	}
@@ -78,9 +78,9 @@ func (a *App) settleTexts(ctx context.Context, d textsOf) error {
 			if looked[folder] != nil {
 				continue
 			}
-			r, err := a.lookedAt(ctx, folder)
+			r, err := p.lookedAt(ctx, folder)
 			if err != nil {
-				return a.refused(err)
+				return p.refused(err)
 			}
 			looked[folder] = r.state
 		}
@@ -92,29 +92,29 @@ func (a *App) settleTexts(ctx context.Context, d textsOf) error {
 	if d.here == "" {
 		for _, folder := range data.folders {
 			if r := looked[folder]; !r.strictest {
-				if err := a.settle(ctx, r.dir); err != nil { // it is known by now; this renews a stale copy
+				if err := p.Settle(ctx, r.Dir); err != nil { // it is known by now; this renews a stale copy
 					return err
 				}
 				break
 			}
 		}
 	}
-	more, err := a.foldersOf(ctx, store, d.here, data.projects, looked)
+	more, err := p.foldersOf(ctx, store, d.here, data.projects, looked)
 	if err != nil {
 		return err
 	}
 	if err := look(more); err != nil {
 		return err
 	}
-	if err := a.settleStrictest(id); err != nil || a.sessionConfig().CapturesContent() {
+	if err := p.settleStrictest(id); err != nil || p.Config().CapturesContent() {
 		return err
 	}
 	keeps, err := contentOf(ctx, d, data, looked)
 	if err != nil {
-		return a.refused(err)
+		return p.refused(err)
 	}
 	if keeps {
-		a.sess.repo.applied.Config.CaptureContent = new(true) // the state is this command's own
+		p.Repo.Applied.Config.CaptureContent = new(true) // the state is this command's own
 	}
 	return nil
 }
@@ -123,7 +123,7 @@ func (a *App) settleTexts(ctx context.Context, d textsOf) error {
 // that were looked at. A folder of another project says nothing about one, whichever session
 // ended there; one of which that cannot be told is among them. A project that here is of goes
 // by here.
-func (a *App) foldersOf(ctx context.Context, store session.Store, here string, projects []string, looked map[string]*repoState) ([]string, error) {
+func (p *Process) foldersOf(ctx context.Context, store session.Store, here string, projects []string, looked map[string]*State) ([]string, error) {
 	hereKey := ""
 	if here != "" {
 		hereKey, _ = folderKey(ctx, here, looked[here])
@@ -134,7 +134,7 @@ func (a *App) foldersOf(ctx context.Context, store session.Store, here string, p
 		if project == hereKey {
 			continue
 		}
-		records, err := a.memoryService(store, "").SessionsOf(ctx, project)
+		records, err := p.host.Memory(store).SessionsOf(ctx, project)
 		if err != nil {
 			return nil, err
 		}
@@ -156,17 +156,17 @@ func (a *App) foldersOf(ctx context.Context, store session.Store, here string, p
 // what a look at it found, nil before one: the key is of the same moment as the settings. It is
 // "" for what is no folder of this machine, and for one that nothing tells the repository of.
 // The error means that git does not tell it.
-func folderKey(ctx context.Context, folder string, looked *repoState) (string, error) {
+func folderKey(ctx context.Context, folder string, looked *State) (string, error) {
 	dir, readable := value.Folder(folder)
 	if !readable || !filepath.IsAbs(dir) || looked != nil && looked.strictest {
 		return "", nil
 	}
-	if looked != nil && looked.project.Source != clientcfg.ProjectFromConfig { // else git was not asked
-		return memory.ProjectKey(looked.project.Origin, dir), nil
+	if looked != nil && looked.Project.Source != clientcfg.ProjectFromConfig { // else git was not asked
+		return memory.ProjectKey(looked.Project.Origin, dir), nil
 	}
-	origin, err := within(ctx, repoFolderTimeout, func(ctx context.Context) (string, error) { return gitinfo.LookupOrigin(ctx, dir) })
+	origin, err := within(ctx, folderTimeout, func(ctx context.Context) (string, error) { return gitinfo.LookupOrigin(ctx, dir) })
 	if err != nil { // without its text, which can have the folder
-		return "", fmt.Errorf("%w: git does not tell the project of a folder", errRepoUntold)
+		return "", fmt.Errorf("%w: git does not tell the project of a folder", ErrUntold)
 	}
 	return memory.ProjectKey(origin, dir), nil
 }
@@ -175,7 +175,7 @@ func folderKey(ctx context.Context, folder string, looked *repoState) (string, e
 // settings say no: each goes by captureContent in the folders of its project. The error says
 // for which project or folder that cannot be told, or that not all come out the same, since a process
 // stores by one value.
-func contentOf(ctx context.Context, d textsOf, data textData, looked map[string]*repoState) (keeps bool, err error) {
+func contentOf(ctx context.Context, d textsOf, data textData, looked map[string]*State) (keeps bool, err error) {
 	refuse := func(why, wayOut string) error {
 		if wayOut != "" {
 			wayOut = "; " + wayOut
@@ -194,7 +194,7 @@ func contentOf(ctx context.Context, d textsOf, data textData, looked map[string]
 		if err != nil {
 			return false, err
 		}
-		content := r.applied.Config.CapturesContent()
+		content := r.Applied.Config.CapturesContent()
 		if before, there := told[project]; there && before != content && slices.Contains(data.projects, project) {
 			return false, refuse("two folders of the project "+project+" on this machine differ in it", d.folders)
 		}
@@ -215,13 +215,13 @@ func contentOf(ctx context.Context, d textsOf, data textData, looked map[string]
 	return keeps, nil
 }
 
-// lookedAt is repoStored for a command, which can take its time for each folder.
-func (a *App) lookedAt(ctx context.Context, folder string) (*repoStored, error) {
-	known := &a.sess.repos
+// lookedAt is storedFor for a command, which can take its time for each folder.
+func (p *Process) lookedAt(ctx context.Context, folder string) (*stored, error) {
+	known := &p.repos
 	known.mu.Lock()
 	defer known.mu.Unlock()
 	known.took = 0
-	return a.repoStored(ctx, folder)
+	return p.storedFor(ctx, folder)
 }
 
 // recordFolder is the folder of this machine that the record of a session names, "" for
@@ -267,11 +267,21 @@ func (t *textData) latest(ctx context.Context, svc *memory.Service, project stri
 
 const aCheckout = "if this machine has a checkout of it, name that with --cwd"
 
-// settleRun is settleTexts for `session memory run`. The scope is what the run has to keep
+// MemoryProject is the project that a command on the memory is for, as its flags say.
+type MemoryProject struct {
+	Named       string        // the key that --project gives, "" without it
+	All         bool          // every project
+	FolderNamed bool          // --cwd is given
+	Folder      func() string // that of --cwd, or the working directory
+	// Key is the key of the project, "" for every one.
+	Key func(ctx context.Context) (string, error)
+}
+
+// SettleRun is settleTexts for `session memory run`. The scope is what the run has to keep
 // to, since only that was looked at; nil is for a run of one session, and for a machine that
 // is not linked.
-func (a *App) settleRun(ctx context.Context, pf *projectFlags, sessionID string) (*memory.Scope, error) {
-	if _, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked {
+func (p *Process) SettleRun(ctx context.Context, of MemoryProject, sessionID string) (*memory.Scope, error) {
+	if _, linked := reposettings.IdentityOf(p.host.Own()); !linked {
 		return nil, nil
 	}
 	d := textsOf{
@@ -279,12 +289,12 @@ func (a *App) settleRun(ctx context.Context, pf *projectFlags, sessionID string)
 		folders:  "run it for one session, with --session and --cwd",
 		projects: "run it for one project at a time, with --cwd",
 	}
-	if pf.cwd != "" { // a hook names the folder of its event
-		d.here = pf.folder()
+	if of.FolderNamed { // a hook names the folder of its event
+		d.here = of.Folder()
 	}
 	if sessionID != "" {
 		d.read = func(ctx context.Context, store session.Store) (data textData, err error) {
-			record, err := store.GetSession(ctx, session.AccountIDFor(a.ownSessionConfig()), sessionID)
+			record, err := store.GetSession(ctx, session.AccountIDFor(p.host.Own()), sessionID)
 			if errors.Is(err, session.ErrNotFound) {
 				return textData{unnamed: "a session that is not stored"}, nil
 			}
@@ -293,64 +303,64 @@ func (a *App) settleRun(ctx context.Context, pf *projectFlags, sessionID string)
 			}
 			return data, err
 		}
-		return nil, a.settleTexts(ctx, d)
+		return nil, p.settleTexts(ctx, d)
 	}
-	project, err := pf.resolve(ctx)
+	project, err := of.Key(ctx)
 	if err != nil {
 		return nil, err
 	}
-	byFolder := !pf.all && pf.project == ""
+	byFolder := !of.All && of.Named == ""
 	if byFolder {
-		d.here = pf.folder()
+		d.here = of.Folder()
 	}
 	var scope memory.Scope
 	d.read = func(ctx context.Context, store session.Store) (data textData, err error) {
-		svc := a.memoryService(store, "")
+		svc := p.host.Memory(store)
 		if scope, err = svc.Scope(ctx, project); err != nil {
 			return data, err
 		}
 		data.of(ctx, scope.Sessions)
-		for _, p := range scope.Projects {
-			data.project(p)
-			if byFolder { // p is the project of here
+		for _, key := range scope.Projects {
+			data.project(key)
+			if byFolder { // key is the project of here
 				continue
 			}
-			if err := data.latest(ctx, svc, p); err != nil {
+			if err := data.latest(ctx, svc, key); err != nil {
 				return data, err
 			}
 		}
 		return data, nil
 	}
-	err = a.settleTexts(ctx, d)
+	err = p.settleTexts(ctx, d)
 	return &scope, err
 }
 
-// settleEdit is settleTexts for `session memory edit`.
-func (a *App) settleEdit(ctx context.Context, pf *projectFlags) error {
-	if _, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked {
+// SettleEdit is settleTexts for `session memory edit`.
+func (p *Process) SettleEdit(ctx context.Context, of MemoryProject) error {
+	if _, linked := reposettings.IdentityOf(p.host.Own()); !linked {
 		return nil
 	}
-	project, err := pf.resolve(ctx)
+	project, err := of.Key(ctx)
 	if err != nil {
 		return err
 	}
 	d := textsOf{untold: aCheckout, folders: "name one of them with --cwd"}
-	if pf.cwd != "" || pf.project == "" {
-		d.here = pf.folder()
+	if of.FolderNamed || of.Named == "" {
+		d.here = of.Folder()
 	}
 	d.read = func(ctx context.Context, store session.Store) (textData, error) {
 		data := textData{projects: []string{project}}
-		if pf.project == "" {
+		if of.Named == "" {
 			return data, nil
 		}
-		return data, data.latest(ctx, a.memoryService(store, ""), project)
+		return data, data.latest(ctx, p.host.Memory(store), project)
 	}
-	return a.settleTexts(ctx, d)
+	return p.settleTexts(ctx, d)
 }
 
-// settleMemoryImport is settleTexts for `session memory import`, which looks at no folder.
-func (a *App) settleMemoryImport(ctx context.Context) error {
-	return a.settleTexts(ctx, textsOf{read: func(context.Context, session.Store) (textData, error) {
+// SettleMemoryImport is settleTexts for `session memory import`, which looks at no folder.
+func (p *Process) SettleMemoryImport(ctx context.Context) error {
+	return p.settleTexts(ctx, textsOf{read: func(context.Context, session.Store) (textData, error) {
 		return textData{unnamed: "an import"}, nil
 	}})
 }
@@ -358,14 +368,14 @@ func (a *App) settleMemoryImport(ctx context.Context) error {
 // errAnswered ends settleTexts for a command that has its answer.
 var errAnswered = errors.New("the digest is stored already")
 
-// settleDigest is settleTexts for `session digest`. stored is the digest that answers
+// SettleDigest is settleTexts for `session digest`. stored is the digest that answers
 // already, for which nothing is settled. Else opts has the digest keep to the sessions that
 // were looked at.
-func (a *App) settleDigest(ctx context.Context, p digest.Period, opts *digest.Options, force bool) (stored *digest.Digest, err error) {
-	err = a.settleTexts(ctx, textsOf{
+func (p *Process) SettleDigest(ctx context.Context, period digest.Period, opts *digest.Options, force bool) (stored *digest.Digest, err error) {
+	err = p.settleTexts(ctx, textsOf{
 		projects: "name the sessions of one project, with --project-path or --git-origin",
 		read: func(ctx context.Context, store session.Store) (data textData, err error) {
-			src, err := a.digestService(store).Sources(ctx, p, *opts, force)
+			src, err := p.host.Digest(store).Sources(ctx, period, *opts, force)
 			if err != nil {
 				return data, err
 			}
