@@ -679,8 +679,8 @@ func TestAFreedFolderIsFreeFromTheNextCallOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []string{"e1", "e9"} { // two at the same time
-		if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{Event: event, At: start}, linkedTo(&dana)); err != nil {
+	for event, turn := range map[string]string{"e1": "t1", "e9": ""} { // two at the same time
+		if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{Event: event, Turn: turn, At: start}, linkedTo(&dana)); err != nil {
 			t.Fatal(err)
 		}
 	}

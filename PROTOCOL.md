@@ -1048,13 +1048,17 @@ it away, and `cloudContext` only the guidance (and the notes of the prime report
 | `SessionStart`, recorded | the new values as announced, the guidance as shown, the named folders as free | the guidance as shown |
 | `UserPromptSubmit` | nothing | new values and folders as context and message, the question as message. The values are recorded as announced and the named folders as free. Folders and question come with one prompt of a session, the first that has any. The copy holds one session for that (`asked_session`), so two sessions side by side in one repository take turns: each of their prompts asks again until there is a yes or a no, and names the next ten folders |
 
-- **What an event tells the user applies from the next call on**, that is for every hook call, of this session or another, and every command that begins after the telling
+- **What an event tells the user applies from the next turn of its session on**, and to every hook call of another session and every command from the first that begins after the telling
   was recorded. The event that tells of a value, or that names a folder, goes by neither: not in the run that the agent waits for, not in its background run, whichever of the two
-  comes first, and not for a waiting event or a file of another checkout that it sends. So Claude Code's session start and Codex's prompt that tell are
-  captured by the machine's own value, and nothing of a folder that they name is sent with them. A call that was running meanwhile goes without it too.
+  comes first, and not for a waiting event or a file of another checkout that it sends. The same holds for every later hook call of the turn of that event (`turn_id` of Codex, `prompt_id` of Claude Code), whatever it sends.
+  So Claude Code's session start and Codex's prompt that tell are
+  captured by the machine's own value, the prompt as an event and as a line of the transcript, which Codex can write after the hook has answered, and nothing of a folder that they name is sent in that turn.
+  An event outside a turn, as a session start of Claude Code, holds its own two runs alone. A call that was running meanwhile goes without it too.
+- What is left: a line of that turn that no hook call of it sent goes out by the new value. That is so when the agent ends the turn without another hook call, and the line goes
+  with the next turn; when the next hook call of the turn comes more than 10 minutes after the telling; and when a hook of another Codex session, which sends the new lines of every rollout, comes first.
   `session backfill`, which `hooks/session-start` starts beside the event, is a command of its own: it goes by what was told when it begins after the record.
-- For that the record names the event, by a hash of the agent, the kind, the session, the turn and the source of a start, and the time. Both runs
-  of an event have the same hash. It holds a call back only within 10 minutes of the telling: a session that is resumed or compacted twice in that time has two
+- For that the record names the event, by a hash of the agent, the kind, the session, the turn and the source of a start, its turn, by a hash of the agent, the session and the turn (left out without one), and the time. Both runs
+  of an event have the same hash, and all events of a turn the same one of the turn. A record without the turn, as an older version writes it, holds the runs of its event alone. It holds a call back only within 10 minutes of the telling: a session that is resumed or compacted twice in that time has two
   events that look alike, and the background run of the second then goes without it as well.
 - A value that loosens applies once it is recorded as announced, and a named folder is captured again once it is free, so both are recorded by the call that gives
   the text to the user and by no other. A retired folder that something else still excludes, such as the machine's own
@@ -5560,7 +5564,7 @@ answer, when it was given and the server's address with a hash of the credential
 never the credential itself. `fetch` is the number of the last request with the server's own word; `others_fetch` says that it was to
 another login, and that this one has had none yet, so that the copy says nothing of the folders that it excludes.
 It also holds what this machine told of the answer (section 2.6, the listener `cloud-settings`): `announced`, the values that loosen and that the user was told of,
-each with its key, value, source and session, and with the event that told of it and when (`event`, `at`); `guidance_shown`, a hash of the guidance that was shown last; and `asked_session`, the last session in which a
+each with its key, value, source and session, and with the event that told of it, its turn and when (`event`, `turn`, `at`); `guidance_shown`, a hash of the guidance that was shown last; and `asked_session`, the last session in which a
 prompt asked about the checkout or named folders. A value of `announced` that a later answer no longer has is dropped, and an answer of another workspace or account drops all of them.
 
 **Excluded folders.** A folder that Clued Cloud excludes in one repository is
@@ -5585,7 +5589,7 @@ in. That begins when a hook has run in that checkout with the copy there, since 
   out when there is none. They are excluded all the same: a session that was in one would
   else be sent, with its lines from there, and nobody was told. One that is excluded again
   goes back to `folders`. The listener `cloud-settings` lets one go with the message that names it, or without a word when something else
-  excludes the folder all the same (section 2.6), and so does `session repo-settings --accept` with its output (section 9): the entry gets `told`, the events that said so and when. It is then excluded only in the calls that go without what these told,
+  excludes the folder all the same (section 2.6), and so does `session repo-settings --accept` with its output (section 9): the entry gets `told`, the events that said so, their turns and when (`event`, `turn`, `at`). It is then excluded only in the calls that go without what these told,
   and the next write after 10 minutes removes it. Another login ends it, as its entry then counts for nothing, and `session logout`, which removes the file.
 - A hook writes the file, under the lock of the copies, when the copy for the repository of
   its event gives other folders than the entry has. A copy that the server cleared, one

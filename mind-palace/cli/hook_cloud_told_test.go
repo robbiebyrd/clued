@@ -185,3 +185,118 @@ func TestTheEventThatNamesAFolderDoesNotCaptureIt(t *testing.T) {
 		}
 	})
 }
+
+// codexTurns is a session of Codex in one checkout, with its rollout, whose hooks are run whole.
+type codexTurns struct {
+	*codexRelay
+	cwd, path string
+}
+
+func newCodexTurns(t *testing.T, c *codexRelay, cwd string, answer reposettings.Answer) *codexTurns {
+	t.Helper()
+	c.answers(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != reposettings.Path(shopSlug) {
+			return false
+		}
+		result, _ := json.Marshal(answer)
+		_, _ = io.WriteString(w, `{"ok":true,"result":`+string(result)+`}`)
+		return true
+	}, false)
+	in, _ := json.Marshal(cwd)
+	return &codexTurns{c, cwd, c.write(codexFile, strings.Replace(rolloutMeta(codexSession), `"/work"`, string(in), 1))}
+}
+
+// says has Codex write a line of the user's into the rollout.
+func (c *codexTurns) says(text string) { appendText(c.t, c.path, codexSays(text)) }
+
+// run is the hook of an event, with its background run, and its message to the user.
+func (c *codexTurns) run(event, turn string, more map[string]any) string {
+	c.t.Helper()
+	payload := map[string]any{"transcript_path": c.path}
+	if turn != "" {
+		payload["turn_id"] = turn
+	}
+	maps.Copy(payload, more)
+	return waited(c.t, c.configPath, session.AgentCodex, hookPayload(event, codexSession, c.cwd, payload))
+}
+
+func (c *codexTurns) prompt(turn, text string) string {
+	c.t.Helper()
+	return c.run("UserPromptSubmit", turn, map[string]any{"prompt": text})
+}
+
+func (c *codexTurns) tool(turn string) {
+	c.t.Helper()
+	c.run("PostToolUse", turn, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}, "tool_response": "ok"})
+}
+
+// The text of a prompt of Codex is also a line of the rollout. Codex can write it before the
+// hook of the prompt runs or after that answered, and then a later hook of the turn sends it.
+func TestThePromptThatToldIsStoredByTheMachinesOwnValueAsALineToo(t *testing.T) {
+	for name, before := range map[string]bool{"the line before the hook": true, "the line after the hook answered": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CLAUDE_SESSION_ID", "")
+			detaches(t)
+			c := newCodexTurns(t, newCodexRelay(t, masksItself), checkout(t, shopOrigin), unmasks())
+			masked := func(when string) {
+				t.Helper()
+				lines := c.stored(codexSession, "")
+				if !strings.Contains(lines, "use [REDACTED:github-token]") || strings.Contains(lines, secretToken) {
+					t.Errorf("%s the prompt's line is stored as %q, want it masked", when, lines)
+				}
+				if strings.Contains(strings.Join(c.bodies, "\n"), secretToken) {
+					t.Errorf("%s a request has the token", when)
+				}
+			}
+			c.run("SessionStart", "", nil)
+			if before {
+				c.says("use " + secretToken)
+			}
+			if message := c.prompt("t1", "use "+secretToken); !strings.Contains(message, "redactAtCapture off") {
+				t.Fatalf("message = %q, want the notice", message)
+			}
+			if !before {
+				c.says("use " + secretToken)
+			}
+			c.tool("t1")
+			masked("after a tool of the turn")
+			c.run("Stop", "t1", nil)
+			masked("after the end of the turn")
+
+			c.says("then " + laterToken)
+			if message := c.prompt("t2", "then "+laterToken); message != "" {
+				t.Errorf("the next prompt: %q, want no message", message)
+			}
+			if lines := c.stored(codexSession, ""); !strings.Contains(lines, "then "+laterToken) {
+				t.Errorf("stored: %q\nwant the line of the next turn by the copy's value", lines)
+			}
+			masked("after the next turn")
+		})
+	}
+}
+
+func TestAFreedFolderIsNotCapturedByTheTurnThatNamedIt(t *testing.T) {
+	t.Setenv("CLAUDE_SESSION_ID", "")
+	detaches(t)
+	shop := checkout(t, shopOrigin)
+	relay := newCodexRelay(t, nil)
+	web, line := noLonger(t, relay.configPath, shop)
+	c := newCodexTurns(t, relay, web, excludingAnswer(shopSlug))
+	nothing := func(when string) {
+		t.Helper()
+		if lines := c.stored(codexSession, ""); lines != "" || strings.Contains(strings.Join(c.bodies, "\n"), "words of") {
+			t.Errorf("%s the folder's lines are stored: %q, sent: %q", when, lines, c.bodies)
+		}
+	}
+	c.run("SessionStart", "", nil)
+	wantMessage(t, "the first prompt", c.prompt("t1", "words of the first prompt"), line)
+	c.says("words of the first prompt")
+	c.tool("t1")
+	nothing("after a tool of the turn")
+	c.run("Stop", "t1", nil)
+	nothing("after the end of the turn")
+	c.prompt("t2", "words of the second prompt")
+	if lines := c.stored(codexSession, ""); !strings.Contains(lines, "words of the first prompt") {
+		t.Errorf("stored after the next prompt: %q, want the lines of the session", lines)
+	}
+}

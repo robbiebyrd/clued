@@ -21,8 +21,8 @@ const judgeTimeout = 150 * time.Millisecond * timescale.Factor
 // and what this machine records of that once the reply was written (Keep). A value that
 // loosens applies once it is recorded as shown, and a folder is captured again once it is
 // freed, so both are only for what the user gets with this very reply. Both begin with the
-// next call: the record names the event, and its background run goes by neither
-// (reposettings.Call).
+// next turn: the record names the event and its turn, and neither its background run nor a
+// later hook of that turn goes by them (reposettings.Call).
 type Telling struct {
 	// The texts, "" for none: the notice of loosened values, the line for folders that are
 	// captured again, the guidance, and the question about the checkout.
@@ -35,6 +35,7 @@ type Telling struct {
 	Asked    string                       // the session, when Question or Freed are for its first prompt alone
 	Free     []reposettings.RetiredFolder // those that Freed names, when it is for the user, and those that stay excluded
 	event    string                       // eventKey of the event that tells
+	turn     string                       // its turnKey
 }
 
 // Context is the text for the agent.
@@ -75,7 +76,7 @@ func (p *Process) Tell(ctx context.Context, ev *agenthook.Event, agent agenthook
 		return Telling{}
 	}
 	a, id := r.Applied, ev.Session.ID
-	t := Telling{ToUser: shows(ev.Kind), event: eventKey(ev)}
+	t := Telling{ToUser: shows(ev.Kind), event: eventKey(ev), turn: turnKey(ev)}
 	unannounced := a.Unannounced()
 	if starts || len(unannounced) > 0 {
 		t.Notice = reposettings.Notice(a)
@@ -216,7 +217,7 @@ func (p *Process) record(ctx context.Context, t Telling) []error {
 	if now, linked := current(); !linked || now != r.ID {
 		return []error{ErrLoginChanged}
 	}
-	told := reposettings.Told{Event: t.event, At: p.host.Now()}
+	told := reposettings.Told{Event: t.event, Turn: t.turn, At: p.host.Now()}
 	shown := slices.Clone(t.Shown)
 	for i := range shown {
 		shown[i].Told = told

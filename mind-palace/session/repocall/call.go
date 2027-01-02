@@ -55,7 +55,7 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 		return
 	}
 	p.HookSession = ev.Session.ID
-	p.call = reposettings.Call{Began: p.host.Now()}
+	p.call = reposettings.Call{Began: p.host.Now(), Turn: turnKey(ev)}
 	if background {
 		p.call.Event = eventKey(ev)
 	}
@@ -106,7 +106,20 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 // key, and no other event has: a prompt of Codex has a turn. Two starts of one session from the
 // same source look alike, and reposettings.HoldFor is for that. It holds nothing of a prompt.
 func eventKey(ev *agenthook.Event) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{ev.Agent, string(ev.Kind), ev.Session.ID, ev.Session.TurnID, ev.Session.Source}))
+	return hashed(ev.Agent, string(ev.Kind), ev.Session.ID, ev.Session.TurnID, ev.Session.Source)
+}
+
+// turnKey names the turn of an event, the same for each event of it, and is "" for one outside
+// a turn, as a start of a session.
+func turnKey(ev *agenthook.Event) string {
+	if ev.Session.TurnID == "" {
+		return ""
+	}
+	return hashed(ev.Agent, ev.Session.ID, ev.Session.TurnID)
+}
+
+func hashed(parts ...string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", parts))
 	return hex.EncodeToString(sum[:8])
 }
 

@@ -540,7 +540,7 @@ func TestALooseningValueOverADefaultWaits(t *testing.T) {
 	}
 }
 
-// toldSteps is calls around a telling of the event e1 at start, and whether each goes without
+// toldSteps is calls around a telling of the event e1 of the turn t1 at start, and whether each goes without
 // what it told.
 var toldSteps = []struct {
 	name string
@@ -555,13 +555,17 @@ var toldSteps = []struct {
 	{"its background run", reposettings.Call{Began: start.Add(time.Millisecond), Event: "e2"}, false},
 	{"an event that looks the same, later", reposettings.Call{Began: start.Add(reposettings.HoldFor), Event: "e1"}, false},
 	{"a call before a clock was put back", reposettings.Call{Began: start.Add(-reposettings.HoldFor)}, false},
+	{"a later call of that turn", reposettings.Call{Began: start.Add(time.Minute), Turn: "t1"}, true},
+	{"its background run", reposettings.Call{Began: start.Add(time.Minute), Event: "e2", Turn: "t1"}, true},
+	{"a call of another turn", reposettings.Call{Began: start.Add(time.Minute), Event: "e2", Turn: "t2"}, false},
+	{"that turn, eleven minutes later", reposettings.Call{Began: start.Add(11 * time.Minute), Turn: "t1"}, false},
 	{"no call", reposettings.Call{}, false},
 }
 
 func TestAnAnnouncedValueAppliesFromTheNextCallOn(t *testing.T) {
 	path := machine(t, "")
 	announced := mark("true", "project")
-	announced.Told = reposettings.Told{Event: "e1", At: start}
+	announced.Told = reposettings.Told{Event: "e1", Turn: "t1", At: start}
 	// One of an event that told at the same time, which holds for the runs of that one.
 	other := announced
 	other.Told = reposettings.Told{Event: "e9", At: start}
