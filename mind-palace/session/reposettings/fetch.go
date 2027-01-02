@@ -108,7 +108,9 @@ func sendable(revision string) bool {
 // Commit. It gives the copy it wrote, which is always one of started. It gives false
 // without an error when there was nothing to write: a fetch with a higher number wrote
 // first, the machine is no longer linked as started, or the server gave no answer and the
-// copy cannot be read. A slug that is no safe file
+// copy cannot be read. When the number of this fetch is gone, by a logout that left the
+// machine linked or by hand, it writes nothing either, and the server's own word is an
+// answer that is not kept (holdInHand). A slug that is no safe file
 // name, a lock not taken in time (ErrLocked) and a failed write are errors: ErrAskLater
 // when the last two, or the end of ctx, came before the request, and ErrNotKept after the
 // server's own word. Any other after a request says that the server gave none, and that
@@ -129,18 +131,22 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 	// A 304 to the revision of another identity's copy would renew nothing, and this
 	// identity would never get its answer. Another version of the client may have left
 	// out of its copy what this one reads, and a 304 would not bring that.
-	var revision string
+	var confirms Copy
 	if stored, ok := s.Read(slug); ok && stored.Identity == started && stored.Client == s.client() {
-		revision = stored.Answer.Revision
+		confirms = stored
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
-	outcome := Fetch(ctx, c, slug, revision)
+	outcome := Fetch(ctx, c, slug, confirms.Answer.Revision)
+	gone := false
 	renewed, written, err := s.Commit(ctx, slug, n, started, func() (Identity, bool) {
-		if s.numberGone(n) { // a logout came in between, which can leave the machine linked
+		if gone = s.numberGone(n); gone {
 			return Identity{}, false
 		}
 		return current()
 	}, outcome)
+	if id, linked := current(); gone && linked && id == started && s.holdInHand(slug, confirms.Answer, started, outcome) {
+		return Copy{}, false, fmt.Errorf("%w: %w", ErrNotKept, errNumberGone)
+	}
 	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
 		err = fmt.Errorf("%w: %w", ErrNotKept, err)
 	}

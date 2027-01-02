@@ -5503,7 +5503,7 @@ ends. Without one, the end of the request decides, for the repository of the eve
 | Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
 | It cannot be asked now: another process holds the lock of the copies for 500 ms, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
 | The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
-| The server answered, also with a 401, 403 or 404, and that could not be written, for whatever reason (another process held the lock of the copies, the folder `repositories` cannot be written) | goes out by that answer, as if it had been written: the same settings, folders and yes. It counts for this call alone, and `hook.log` says that it could not be kept |
+| The server answered, also with a 401, 403 or 404, and that could not be written, for whatever reason (another process held the lock of the copies, the folder `repositories` cannot be written), or may not be, since the number of the request was removed while the answer was on its way (`repositories.seq` by hand, or a `session logout --keep-config`) | goes out by that answer, as if it had been written: the same settings, folders and yes. It counts for this call alone, and `hook.log` says that it could not be kept. Of an answer that may not be written nothing else is written either: not its folders, and not what was told of it, which is told again |
 | The request took longer than the call waits for it, for another repository than the event's | waits for a later call |
 | The lock or the number of the fetch cannot be written beside the config file, so that no request is sent, for a lasting reason (section 2.6) | goes out under the strictest settings (below), until it can |
 | The same for a reason that can pass, as a full disk | waits for a later call |
@@ -5523,8 +5523,8 @@ configuration that it built. The next call begins with the new login. When this 
 looked at, or that the excluded folders changed, what was sent before stays sent, and nothing more of the call goes
 out: no waiting event, also none that names no folder, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
 next call, which begins with the changed list. Where `repositories-folders.json` can never be replaced (an immutable file, a bind mount, a folder whose sticky bit keeps another
-user's file) the folders that it lacks are new in every call that comes to data of their repository from another one. Each such call sends its own event and then stops in this way, so the waiting events, and the lines of a
-session that was in that repository, stay on this machine until the file can be replaced. The code sync runs again at the next event that starts one, and the trace only at another end of
+user's file) the folders that it lacks are new in every call that comes to data of their repository from another one. Each such call sends its own event, tries once to write the file, and then stops in this way, so all waiting events, and all new lines of a
+session that was in that repository, stay on this machine until the file can be replaced. The call after that writes it, and the next one sends them. The code sync runs again at the next event that starts one, and the trace only at another end of
 the session (`session otel-export` sends it by hand).
 
 **A file that cannot be read.** Three files beside the config file make data wait, and a command refuse, while they are there and cannot be read,
@@ -6082,7 +6082,7 @@ applies. `session logout` and `config-pull` always go by the machine's own.
 `session logout [--keep-config]` revokes the token (section 7.9), takes the server keys out of the config file, and removes what this machine keeps of the settings of
 repositories, whichever login it is from (section 11.3); with `--keep-config` only the config file stays as it is. When that request fails nothing else is done; a token that the server no longer knows and a server without the route are no failure. When
 something of the last step cannot be removed, the token is revoked and the config written all the same: the exit code is 10 and the message names the files to remove by hand. A request
-for settings that was running meanwhile writes nothing afterwards, also on a machine that stays linked.
+for settings that was running meanwhile writes nothing afterwards, also on a machine that stays linked. There the call that made it still goes by the answer (section 8, "When the data waits").
 
 `session repo-settings [--cwd dir] [--refresh] [--allow | --deny] [--accept]` prints what Clued Cloud sets for the repository of `--cwd` (the working
 directory by default), and what of it applies there:
@@ -7030,7 +7030,7 @@ What a machine keeps of the settings that Clued Cloud gives repositories (sectio
 |---|---|---|
 | `repositories/<slug>.json` | The copy for one project: the answer with its texts, the login it is for, the number of the request, when the server last answered and was last asked, and what the user was told of it (`announced`, `guidance_shown`, `asked_session`) | A 401, 403 or 404 of the server empties it, and the answer to another login replaces it. Removed by hand it is fetched again |
 | `repositories/<slug>.failed` | The login and the time of a request that brought no answer, when the copy is there and cannot be read | With the next copy that is written |
-| `repositories.seq` | The number of the last request, as text. An answer counts only when no later one was written | Removed by hand, it goes on from the highest number of the copies, and a request that runs meanwhile writes nothing |
+| `repositories.seq` | The number of the last request, as text. An answer counts only when no later one was written | Removed by hand, it goes on from the highest number of the copies, and a request that runs meanwhile writes nothing. Its call goes by the answer all the same, and the next one asks again |
 | `repositories.lock` | Nothing; whoever writes one of the others holds it | Never, not at a logout either, which holds it while it removes the others. (On Windows it is there only while it is held) |
 | `repositories-allowed.json` | Each yes or no for a checkout: `[{"identity": {…}, "root", "slug", "authority", "allowed", "at"}]` | An entry only when the same question is answered again. Removed by hand, the decisions must be made again |
 | `repositories-folders.json` | The folders that the copies exclude, by checkout and project, and the retired ones (section 8, "Excluded folders") | An entry with the last of its folders, or with the first write for another login |

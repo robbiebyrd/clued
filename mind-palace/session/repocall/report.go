@@ -177,7 +177,7 @@ func (p *Process) Report(ctx context.Context, dir string, ask Ask) (Report, Tell
 	var asked *renewed
 	named := func() (reposettings.Copy, bool) {
 		c, has := p.Copies().Read(place.Project.Slug)
-		return c, has && c.Identity == id && !c.LastAnswered.IsZero()
+		return c, has && c.Identity == id && !c.LastAnswered.IsZero() && !c.InHand // nothing is recorded of one in hand
 	}
 	_, known := named()
 	switch {

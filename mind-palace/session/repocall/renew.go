@@ -40,7 +40,7 @@ type Renewal int
 const (
 	AskNothing   Renewal = iota // nothing is asked about this folder, now or later
 	AskLater                    // the request could not be sent now, and a later call can send it
-	AskedNotKept                // the server answered, and that could not be written (reposettings.Unkept), or can still answer
+	AskedNotKept                // the server answered, and that could not or may not be written (reposettings.Unkept), or can still answer
 	Asked                       // what the server said is in the copy, or it gave no answer
 	FailedLately                // it gave no answer a moment ago (reposettings.RetryAfter), which counts as now
 )

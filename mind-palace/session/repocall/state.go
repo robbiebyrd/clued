@@ -80,8 +80,9 @@ func (p *Process) at(ctx context.Context, place Place, id reposettings.Identity,
 	}
 	r.Applied = reposettings.Effective(p.host.ConfigPath(), r.Copy, r.Has, id, use)
 	folders := r.Applied.Excluded()
-	// What could not be read, a copy or a yes, retires no folder.
-	if err == nil && r.Has && r.Copy.Told(id) && !p.looks {
+	// What could not be read, a copy or a yes, retires no folder, and a copy that may not be
+	// written has them for this call alone.
+	if err == nil && r.Has && r.Copy.Told(id) && !r.Copy.InHand && !p.looks {
 		err = store.KeepFolders(ctx, id, r.Root, r.Project.Slug, folders, func() (reposettings.Identity, bool) {
 			// Asked under the lock of the copies. When another process has renewed this
 			// one since, its folders are the present ones, and that process keeps them.

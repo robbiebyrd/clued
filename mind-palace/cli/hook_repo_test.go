@@ -2651,6 +2651,22 @@ func TestHowARenewalEnded(t *testing.T) {
 			}
 			return t.Context()
 		}},
+		"an answer whose number is gone": {repocall.AskedNotKept, 1, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
+			answer := r.srv.answer
+			r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				_ = os.Remove(filepath.Join(r.configDir, "repositories.seq"))
+				return answer(w, req)
+			}
+			return t.Context()
+		}},
+		"no answer, and the number is gone": {repocall.Asked, 1, func(t *testing.T, r *claudeRelay, _ *repocall.Place, _ *reposettings.Identity) context.Context {
+			r.srv.answer = func(w http.ResponseWriter, _ *http.Request) bool {
+				_ = os.Remove(filepath.Join(r.configDir, "repositories.seq"))
+				w.WriteHeader(503)
+				return true
+			}
+			return t.Context()
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newClaudeRelay(t, nil)
@@ -2667,6 +2683,77 @@ func TestHowARenewalEnded(t *testing.T) {
 			how, _, err := app.proc.Renew(ctx, place, id)
 			if n := len(r.requests()); how != tc.how || n != tc.requests {
 				t.Errorf("Renew = %v, %v after %d requests, want %v after %d", how, err, n, tc.how, tc.requests)
+			}
+		})
+	}
+}
+
+// What a hook has asked for and got protects its data, also when it may not be written: the
+// number of the fetch is what shows that the machine forgot its settings meanwhile.
+func TestAHookGoesByTheAnswerOfAFetchWhoseNumberIsGone(t *testing.T) {
+	const customer = "CUSTOMER-123"
+	shop := checkout(t, shopOrigin)
+	answer := masking(shopSlug, `CUSTOMER-[0-9]+`, nil)
+	answer.Settings["excludePaths"] = reposettings.Setting{Entries: []reposettings.Entry{{Value: "secret", From: reposettings.FromProject}}}
+	answer = answer.WithRevision()
+	removed := func(t *testing.T, r *claudeRelay) {
+		if err := os.Remove(filepath.Join(r.configDir, "repositories.seq")); err != nil {
+			t.Error(err)
+		}
+	}
+	logout := func(t *testing.T, r *claudeRelay) {
+		if err := appFor(r.configPath).proc.Copies().Logout(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		gone  func(t *testing.T, r *claudeRelay)
+		stale bool // there is a copy, which the server confirms
+	}{
+		"the number is removed by hand":             {removed, false},
+		"a logout that leaves the machine linked":   {logout, false},
+		"the number is removed, and a 304":          {removed, true},
+		"a logout, and a 304 to the copy it forgot": {logout, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newClaudeRelay(t, nil)
+			if tc.stale {
+				keep(t, appFor(r.configPath), shopSlug, answer, time.Now().Add(-time.Hour))
+			}
+			asked := 0
+			var after map[string]string
+			r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				if req.URL.Path != reposettings.Path(shopSlug) {
+					return false
+				}
+				if asked++; asked == 1 {
+					tc.gone(t, r)
+					after = storeFiles(t, r.configPath)
+				}
+				if req.Header.Get("If-None-Match") != "" {
+					w.WriteHeader(http.StatusNotModified)
+					return true
+				}
+				raw, _ := json.Marshal(answer)
+				_, _ = fmt.Fprintf(w, `{"ok":true,"result":%s}`, raw)
+				return true
+			}
+			r.step(shop, customer)
+			r.waiting(0)
+			r.sentMasked("without its number", claudeSession, 1, customer)
+			if got := r.lines(); got == "" || strings.Contains(got, customer) {
+				t.Errorf("lines = %s, want them masked", got)
+			}
+			if got := storeFiles(t, r.configPath); asked != 1 || !maps.Equal(got, after) {
+				t.Errorf("after %d requests there is %q, want what there was when the number went: %q", asked, got, after)
+			}
+			if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], reposettings.ErrNotKept.Error()) || strings.Contains(lines[0], r.configDir) {
+				t.Errorf("hook.log = %q, want one line on the answer", lines)
+			}
+			r.step(shop, customer)
+			r.sentMasked("the next hook", claudeSession, 2, customer)
+			if c, ok := appFor(r.configPath).proc.Copies().Read(shopSlug); asked != 2 || !ok || c.LastAnswered.Before(time.Now().Add(-time.Minute)) {
+				t.Errorf("after %d requests the copy is %+v, want the next hook to ask and to keep it", asked, c)
 			}
 		})
 	}
@@ -2837,6 +2924,67 @@ func TestFoldersThatCannotBeKeptHoldNothingBack(t *testing.T) {
 	r.waiting(0)
 	if lines := r.log(); len(lines) != 1 || strings.Contains(lines[0], "waits") {
 		t.Errorf("hook.log = %q, want one line on the folders", lines)
+	}
+}
+
+// The file can be read, and every write of it fails: it is immutable, a mount, or another
+// user's in a sticky folder. What PROTOCOL.md says of that, in section 8, is this.
+func TestAFoldersFileThatCanNeverBeReplaced(t *testing.T) {
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	r := newClaudeRelay(t, nil)
+	keep(t, appFor(r.configPath), shopSlug, excludingAnswer(shopSlug, "drafts"), time.Now())
+	hookIn(t, r.configPath, shop) // the file is there
+	keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secret"), time.Now())
+	file := filepath.Join(r.configDir, foldersFile)
+	was, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tried := 0
+	restore := statefile.ReplaceRename(func(from, to string) error {
+		if to == file {
+			tried++
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EPERM}
+		}
+		return os.Rename(from, to)
+	})
+	t.Cleanup(restore)
+	r.line(shop, "a")
+	r.line(blog, "b")
+	r.line(shop, "c")
+	r.wait("sid-b", blog, map[string]any{"prompt": "of the blog"})
+	r.wait("sid-d", shop, map[string]any{"prompt": "of the shop"})
+	sent := func() (events int, lines string, blogs, shops string) {
+		own, _ := r.eventsOf(claudeSession)
+		blogs, _ = r.eventsOf("sid-b")
+		shops, _ = r.eventsOf("sid-d")
+		return strings.Count(own, "\n"), r.lines(), blogs, shops
+	}
+	for call := 1; call <= 3; call++ {
+		r.event("PostToolUse", shop, fmt.Sprint("call ", call))
+		events, lines, blogs, shops := sent()
+		t.Logf("call %d: %d own events, lines %q, waiting %d, tried %d times", call, events, lines, len(fileLines(t, r.wal)), tried)
+		if events != call || lines != "" || blogs != "" || shops != "" || tried != call {
+			t.Errorf("call %d: %d own events, lines %q, the waiting ones %q and %q, %d writes tried", call, events, lines, blogs, shops, tried)
+		}
+		r.waiting(2)
+	}
+	if now, _ := os.ReadFile(file); string(now) != string(was) {
+		t.Errorf("the file = %s, was %s", now, was)
+	}
+	if lines := r.log(); !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, foldersFile+" cannot be written") }) {
+		t.Errorf("hook.log = %q, want the file named", lines)
+	} else {
+		t.Logf("hook.log = %q", lines)
+	}
+	// Nothing is lost: once the file can be replaced, a call writes it and the next sends all.
+	restore()
+	for call := 4; call <= 5; call++ {
+		r.event("PostToolUse", shop, fmt.Sprint("call ", call))
+	}
+	r.waiting(0)
+	if events, lines, blogs, shops := sent(); events != 5 || lines != "0:a 1:b 2:c" || blogs == "" || shops == "" {
+		t.Errorf("afterwards: %d own events, lines %q, the waiting ones %q and %q", events, lines, blogs, shops)
 	}
 }
 

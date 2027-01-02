@@ -689,6 +689,17 @@ func keptAfterLogout(t *testing.T, path string) []string {
 	return names
 }
 
+// storeFiles is the bytes of each file of the store beside the config file, but for its lock.
+func storeFiles(t *testing.T, path string) map[string]string {
+	t.Helper()
+	files := bytesBelow(t, filepath.Dir(path))
+	maps.DeleteFunc(files, func(name, _ string) bool {
+		rel, _ := filepath.Rel(filepath.Dir(path), name)
+		return !strings.HasPrefix(rel, "repositories") || rel == "repositories.lock"
+	})
+	return files
+}
+
 func TestAFetchThatEndsAfterLogoutWritesNothing(t *testing.T) {
 	for _, args := range [][]string{{"logout"}, {"logout", "--keep-config"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -718,8 +729,10 @@ func TestAFetchThatEndsAfterLogoutWritesNothing(t *testing.T) {
 				t.Errorf("logout = %+v", got)
 			}
 			close(answer)
-			if got := <-done; got.code != 0 || strings.Contains(got.stdout, `"fresh"`) {
-				t.Errorf("the refresh = %+v, want no settings", got)
+			// The command of a machine that stays linked shows the answer it has in hand.
+			linked := len(args) > 1
+			if got := <-done; got.code != 0 || strings.Contains(got.stdout, `"fresh"`) != linked || strings.Contains(got.stdout, "its answer could not be kept") != linked {
+				t.Errorf("the refresh = %+v, want the settings only of a machine that is linked (%v)", got, linked)
 			}
 			if names := keptAfterLogout(t, r.configPath); len(names) != 0 {
 				t.Errorf("after the logout there is %q", names)

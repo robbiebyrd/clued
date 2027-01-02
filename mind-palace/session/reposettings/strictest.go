@@ -108,10 +108,11 @@ func joined(own, more []string) []string {
 }
 
 // read is Read that tells a copy which is not there, fs.ErrNotExist, from one that
-// cannot be read. A later one of Unkept comes before both.
+// cannot be read. A later one of Unkept comes before both, and so does one that is InHand
+// unless the one on disk is of a later fetch.
 func (s Store) read(slug string) (Copy, error) {
 	c, err := s.readFile(slug)
-	if unkept, has := s.Unkept.all()[slug]; has && (err != nil || unkept.Fetch > c.Fetch) {
+	if unkept, has := s.Unkept.all()[slug]; has && (err != nil || unkept.Fetch > c.Fetch || unkept.InHand && unkept.Fetch == c.Fetch) {
 		return unkept, nil
 	}
 	return c, err

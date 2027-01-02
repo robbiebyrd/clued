@@ -47,7 +47,8 @@ var (
 	ErrAskLater = errors.New("the server could not be asked now")
 	// ErrNotKept is Renew with the server's own word on the settings, which could not be
 	// written. They are in Store.Unkept alone.
-	ErrNotKept = errors.New("the server's answer could not be kept")
+	ErrNotKept    = errors.New("the server's answer could not be kept")
+	errNumberGone = errors.New("the number of its request in repositories.seq was removed meanwhile, by a logout or by hand")
 	// ErrLocked is a lock that was not taken in time.
 	ErrLocked = errors.New("another process is writing the repository settings")
 	// ErrNotLinked is a decision for a server or an account that the machine is not
@@ -109,6 +110,10 @@ type Copy struct {
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
 	AskedSession  string    `json:"asked_session,omitempty"`  // the last session in which a prompt asked about the checkout, or named folders that are captured again
+
+	// InHand is a copy of Unkept that may not be written, nor what follows from it: what it was
+	// asked for was removed meanwhile, as a logout does.
+	InHand bool `json:"-"`
 }
 
 // GuidanceRevision is a hash of the guidance alone, and empty without any: what
@@ -173,6 +178,16 @@ func (u *Unkept) put(slug string, c Copy) {
 		u.copies = map[string]Copy{}
 	}
 	u.copies[slug] = c
+}
+
+// drop forgets the copy for slug, as a later one is on disk.
+func (u *Unkept) drop(slug string) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.copies, slug)
 }
 
 // all is the copies now.
@@ -297,6 +312,9 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		defer release()
 	}
 	stored, unread := s.read(slug)
+	if stored.InHand {
+		stored, unread = s.readFile(slug)
+	}
 	if id, linked := current(); !linked || id != started {
 		return stored, false, unlocked
 	}
@@ -330,7 +348,29 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		}
 		return stored, false, err
 	}
+	if answered {
+		s.Unkept.drop(slug)
+	}
 	return next, true, nil
+}
+
+// holdInHand keeps the outcome of a fetch whose number is gone for this process alone, and
+// reports whether it was the server's own word. asked is the answer that the request had the
+// revision of: a 304 confirms it also when its copy was removed since, but not what this
+// machine told of it. Only a fetch that begins later has a higher number than the copy gets.
+func (s Store) holdInHand(slug string, asked Answer, id Identity, o Outcome) bool {
+	c, err := s.readFile(slug)
+	if err != nil || c.Identity != id {
+		c = Copy{Identity: id, Fetch: c.Fetch, Answer: asked, Client: s.client()}
+	}
+	next, answered := c.after(o, id, s.client(), s.now())
+	if !answered {
+		return false
+	}
+	last, _ := s.lastNumber()
+	next.Fetch, next.InHand = max(last, c.Fetch, 1), true
+	s.Unkept.put(slug, next)
+	return true
 }
 
 // numberGone reports whether the number n of a fetch that runs was removed since (Logout), also
@@ -452,7 +492,8 @@ func sameValue(a, b json.RawMessage) bool {
 // shown, the guidance by its GuidanceRevision, and asked, the session in which a prompt
 // put the question about the checkout or named folders that are captured again. An empty
 // one leaves what is recorded. Of the first two it records only what the copy still
-// holds, and nothing at all when there is no copy of id. A value that two events told at the
+// holds, and nothing at all when there is no copy of id, or one that is InHand, which is
+// ErrNotKept. A value that two events told at the
 // same time has a mark of each, as it holds for the runs of both.
 func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []Mark, guidance, asked string) error {
 	release, err := s.lock(ctx)
@@ -463,6 +504,9 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	c, ok := s.Read(slug)
 	if !ok || c.Identity != id {
 		return nil
+	}
+	if c.InHand {
+		return fmt.Errorf("what was told of the settings is not recorded: %w: %w", ErrNotKept, errNumberGone)
 	}
 	for _, m := range shown {
 		known := slices.ContainsFunc(c.Announced, func(k Mark) bool {

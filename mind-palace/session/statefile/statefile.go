@@ -8,8 +8,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
+
+var rename atomic.Pointer[func(from, to string) error]
+
+// ReplaceRename has WriteFile call with in place of os.Rename, until restore. It is for tests,
+// of a file that can never be replaced, which only another user can make.
+func ReplaceRename(with func(from, to string) error) (restore func()) {
+	old := rename.Swap(&with)
+	return func() { rename.Store(old) }
+}
 
 // WriteFile writes a file with mode 0600 through a temporary one in the same
 // directory and renames it over the old one, so a reader never sees a partial file.
@@ -32,7 +42,11 @@ func WriteFile(path string, data []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	move := os.Rename
+	if with := rename.Load(); with != nil {
+		move = *with
+	}
+	if err := move(tmp.Name(), path); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}

@@ -464,6 +464,7 @@ func TestRenewOfAMachineThatStaysLinkedWritesNothingAfterALogout(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := clock(t)
+			s.Unkept = new(reposettings.Unkept)
 			for range 3 {
 				if _, err := s.Begin(t.Context()); err != nil {
 					t.Fatal(err)
@@ -477,8 +478,15 @@ func TestRenewOfAMachineThatStaysLinkedWritesNothingAfterALogout(t *testing.T) {
 				raw, _ := json.Marshal(a)
 				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
 			})
-			if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); err != nil || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
-				t.Errorf("Renew = %+v, %v, %v; want none and no error", got, written, err)
+			if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !errors.Is(err, reposettings.ErrNotKept) || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
+				t.Errorf("Renew = %+v, %v, %v; want none, as the answer could not be kept", got, written, err)
+			}
+			// This process has the answer in hand, and tells nobody else of it.
+			if c, ok := s.Read(slug); !ok || c.Answer.Revision != a.Revision {
+				t.Errorf("Read = %+v, %v; want the answer", c, ok)
+			}
+			if err := s.Announce(t.Context(), slug, dana, nil, "", "sid"); !errors.Is(err, reposettings.ErrNotKept) {
+				t.Errorf("Announce = %v, want nothing recorded of an answer that is not kept", err)
 			}
 			if _, err := os.Stat(filepath.Join(s.Dir, "repositories")); !os.IsNotExist(err) {
 				t.Errorf("there is a folder of copies (%v)", err)
@@ -488,6 +496,9 @@ func TestRenewOfAMachineThatStaysLinkedWritesNothingAfterALogout(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
 			}), slug, dana, linkedTo(&dana)); err != nil || !written {
 				t.Errorf("the next fetch = %v, %v; want it written", written, err)
+			}
+			if err := s.Announce(t.Context(), slug, dana, nil, "", "sid"); err != nil {
+				t.Errorf("Announce of the copy on disk = %v", err)
 			}
 		})
 	}
