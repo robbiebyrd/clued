@@ -942,7 +942,7 @@ func within[T any](ctx context.Context, limit time.Duration, look func(context.C
 		return an.found, an.err
 	case <-ctx.Done():
 		var none T
-		return none, fmt.Errorf("no answer within %v", limit.Round(time.Millisecond))
+		return none, errors.New("no answer within the time for it") // without the limit, which is what was left: hook.log has the line once
 	}
 }
 

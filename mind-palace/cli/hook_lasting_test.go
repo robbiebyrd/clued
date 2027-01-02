@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -363,5 +364,16 @@ func TestAnEventWithNowhereToWaitGoesOut(t *testing.T) {
 	}
 	if err := app.nowhereToWait(ev, unsafeSession(ev)); err == nil || reposettings.FileError(err) != nil {
 		t.Errorf("an event that is refused: %v, want it refused", err)
+	}
+}
+
+// What is left of the time differs from hook to hook, and a line that has it would be another one
+// each time.
+func TestATimeThatIsOverHasOneText(t *testing.T) {
+	hangs := func(ctx context.Context) (int, error) { <-ctx.Done(); time.Sleep(50 * time.Millisecond); return 0, nil }
+	_, one := within(t.Context(), 20*time.Millisecond, hangs)
+	_, other := within(t.Context(), 19*time.Millisecond, hangs)
+	if one == nil || other == nil || one.Error() != other.Error() {
+		t.Errorf("%v, and %v; want the same", one, other)
 	}
 }
