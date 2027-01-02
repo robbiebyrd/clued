@@ -96,7 +96,7 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 	if expired {
 		a.State = StateExpired
 	} else {
-		a.State, a.Notes, a.Guidance = StateFresh, c.Answer.Notes, c.Answer.Guidance
+		a.State, a.Notes, a.Guidance = StateFresh, usable(c.Answer.Notes, MaxNotes), usable(c.Answer.Guidance, MaxGuidance)
 	}
 
 	settings := c.Answer.accepted(use.Root)

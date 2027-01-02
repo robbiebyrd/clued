@@ -1,6 +1,8 @@
 package reposettings
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -68,6 +70,30 @@ func CleanName(s string) string {
 
 // oneLine is CleanName without a limit.
 func oneLine(s string) string { return strings.Join(strings.Fields(CleanText(s)), " ") }
+
+// usable is what applies of texts, the notes or the guidance of an answer: the first of the
+// workspace and the first of the project, each cleaned, and cut at limit characters with a
+// last line that says so. One that is empty then is left out.
+func usable(texts []Text, limit int) []Text {
+	var use []Text
+	for _, source := range []string{FromWorkspace, FromProject} {
+		i := slices.IndexFunc(texts, func(t Text) bool { return t.From == source })
+		if i < 0 {
+			continue
+		}
+		text := texts[i]
+		text.Name, text.UpdatedBy, text.Text = CleanName(text.Name), CleanName(text.UpdatedBy), CleanText(text.Text)
+		if strings.TrimSpace(text.Text) == "" {
+			continue
+		}
+		if runes := []rune(text.Text); len(runes) > limit {
+			// The cut can leave a joiner without its second character.
+			text.Text = CleanText(string(runes[:limit])) + fmt.Sprintf("\n[cut by clued: longer than %d characters]", limit)
+		}
+		use = append(use, text)
+	}
+	return use
+}
 
 // hidden reports whether r is a control character, or hides or reorders text.
 func hidden(r rune) bool {

@@ -6,11 +6,18 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 )
 
 // Every string of an answer is data that a server sent, and an agent reads these texts.
-// So each one passes CleanText or CleanName before it is set into a message, and a name
-// that people choose stands in quotes that it cannot close.
+// So none can pose as a part of the message it is set into: a name that people choose
+// stands in quotes that it cannot close, a project is shown only when it is a slug, and
+// each line of a text has a mark.
+
+// maxFreed is the most folders that one FreedNotice names.
+const maxFreed = 10
 
 // Show is a value of a Change as a message has it.
 func Show(v any) string {
@@ -81,7 +88,7 @@ func GuidanceBlock(a Applied, changed bool) string {
 		if strings.TrimSpace(body) == "" || heading == "" {
 			continue
 		}
-		parts = append(parts, heading+":\n"+body)
+		parts = append(parts, heading+":\n"+SetIn(body))
 		if text.UpdatedAt.After(last.UpdatedAt) {
 			last = text
 		}
@@ -115,7 +122,7 @@ func GuidanceBlock(a Applied, changed bool) string {
 func (a Answer) heading(text Text) string {
 	switch text.From {
 	case FromWorkspace:
-		return capital(named(cmp.Or(quoted(text.Name), a.Workspace)))
+		return capital(named(cmp.Or(CleanName(text.Name), a.Workspace)))
 	case FromProject:
 		return capital(origin(a.Project))
 	}
@@ -163,36 +170,43 @@ func SettingsLine(a Applied) string {
 }
 
 // FreedNotice is the line that says which of retired, the folders that Clued Cloud no
-// longer excludes, are captured again once the user was told, and these folders, for
-// FreeFolders. One that another copy still excludes is in neither. With more than three
-// the line names three and counts the others.
+// longer excludes, are captured again once the user was told. shown is the entries of the
+// folders that it names, for FreeFolders. It names ten at most and counts the others, which
+// stay excluded until a later one names them. One that another copy still excludes is not free.
 func FreedNotice(retired []RetiredFolder) (text string, shown []RetiredFolder) {
 	var folders []string // each once, as two projects can have excluded the same
 	for _, r := range retired {
-		if r.StillExcluded {
-			continue
-		}
-		shown = append(shown, r)
-		if !slices.Contains(folders, r.Folder) {
+		if !r.StillExcluded && !slices.Contains(folders, r.Folder) {
 			folders = append(folders, r.Folder)
 		}
 	}
-	if len(shown) == 0 {
+	if len(folders) == 0 {
 		return "", nil
 	}
+	told := folders[:min(len(folders), maxFreed)]
+	for _, r := range retired {
+		if !r.StillExcluded && slices.Contains(told, r.Folder) {
+			shown = append(shown, r)
+		}
+	}
 	var names []string
-	for _, folder := range folders[:min(len(folders), 3)] {
+	for _, folder := range told {
 		names = append(names, `"`+oneLine(withoutQuotes(folder))+`"`)
 	}
-	if more := len(folders) - len(names); more > 0 {
-		names = append(names, fmt.Sprintf("%d more", more))
-	}
 	them := "it"
-	if len(folders) > 1 {
+	if len(told) > 1 {
 		them = "them"
 	}
-	return fmt.Sprintf("clued cloud no longer excludes %s on this machine; "+
-		"sessions there are captured from now on, also those that were in %s before.", list(names), them), shown
+	text = fmt.Sprintf("clued cloud no longer excludes %s on this machine; "+
+		"sessions there are captured from now on, also those that were in %s before.", list(names), them)
+	switch more := len(folders) - len(told); more {
+	case 0:
+	case 1:
+		text += " 1 more is named at the next session start."
+	default:
+		text += fmt.Sprintf(" %d more are named at the next session start.", more)
+	}
+	return text, shown
 }
 
 // personal reports whether a is of the user's own project and names no workspace.
@@ -214,13 +228,13 @@ func named(workspace string) string {
 	return "a workspace"
 }
 
-// origin is the project of a slug in a sentence, by the git origin that the slug was made
-// of: project github.com/acme/shop.
+// origin is the project of a slug in a sentence, whole, by the git origin that the slug
+// was made of: project github.com/acme/shop. What is no slug is not shown.
 func origin(slug string) string {
-	if name := CleanName(strings.ReplaceAll(slug, "__", "/")); name != "" {
-		return "project " + name
+	if !projects.ValidSlug(slug) {
+		return "this project"
 	}
-	return "a project"
+	return "project " + strings.ReplaceAll(slug, "__", "/")
 }
 
 // capital is s, which begins with an ASCII letter, as the start of a line.
@@ -234,7 +248,15 @@ func quoted(name string) string {
 	return `"` + name + `"`
 }
 
-func withoutQuotes(s string) string { return strings.ReplaceAll(s, `"`, "") }
+// withoutQuotes is s with an apostrophe for each quotation mark of any script.
+func withoutQuotes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Quotation_Mark, r) {
+			return '\''
+		}
+		return r
+	}, s)
+}
 
 // list joins items with commas and an "and" before the last.
 func list(items []string) string {
