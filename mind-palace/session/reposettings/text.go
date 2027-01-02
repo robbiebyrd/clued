@@ -1,0 +1,251 @@
+package reposettings
+
+import (
+	"cmp"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// Every string of an answer is data that a server sent, and an agent reads these texts.
+// So each one passes CleanText or CleanName before it is set into a message, and a name
+// that people choose stands in quotes that it cannot close.
+
+// Show is a value of a Change as a message has it.
+func Show(v any) string {
+	switch v := v.(type) {
+	case bool:
+		if v {
+			return "on"
+		}
+		return "off"
+	case string:
+		return CleanName(v)
+	case []string:
+		if len(v) == 1 {
+			return "1 entry"
+		}
+		return fmt.Sprintf("%d entries", len(v))
+	}
+	return fmt.Sprint(v)
+}
+
+// Notice is the line that tells what Clued Cloud loosens in this repository, held or not,
+// and the variables that override it. It is empty when it loosens nothing.
+func Notice(a Applied) string {
+	var values, variables []string
+	for _, c := range byKey(a.Loosening()) {
+		about := "machine: " + Show(c.Own)
+		if len(c.Brings) > 0 {
+			// codeSync first, which sends whole files.
+			brings := slices.SortedFunc(slices.Values(c.Brings), func(x, y string) int { return cmp.Compare(y, x) })
+			about += ", also starts " + list(brings)
+		}
+		values = append(values, fmt.Sprintf("%s %s (%s, %s)", c.Key, Show(c.Value), a.Answer.source(c.From), about))
+		key, _ := Lookup(c.Key)
+		variables = append(variables, key.Env)
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	verb := "override"
+	if len(variables) == 1 {
+		verb = "overrides"
+	}
+	return fmt.Sprintf("clued cloud changed what leaves this machine in this repository: %s. %s %s it.",
+		strings.Join(values, "; "), list(variables), verb)
+}
+
+// Question asks whether the settings of the answer may apply in a checkout whose slug,
+// project, is not from its git origin.
+func Question(a Applied, project string) string {
+	from := "your own account"
+	if !a.Answer.personal() {
+		from = named(a.Answer.Workspace)
+	}
+	return fmt.Sprintf("clued cloud has settings for %s from %s. The git origin of this folder does not name that project, "+
+		"so nothing of them applies here until you decide. To use them, run `mind-palace session repo-settings --allow` in this folder; "+
+		"to refuse them, run `mind-palace session repo-settings --deny`.", origin(project), from)
+}
+
+// GuidanceBlock is the guidance under a line that says who wrote it and when it last
+// changed. changed says that it is not what this machine showed last. It is empty without
+// guidance; a text of another source than a workspace or a project is left out.
+func GuidanceBlock(a Applied, changed bool) string {
+	var parts []string
+	var last Text
+	for _, text := range a.Guidance {
+		body := strings.Trim(CleanText(text.Text), "\n")
+		heading := a.Answer.heading(text)
+		if strings.TrimSpace(body) == "" || heading == "" {
+			continue
+		}
+		parts = append(parts, heading+":\n"+body)
+		if text.UpdatedAt.After(last.UpdatedAt) {
+			last = text
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	by := "written in your own account"
+	if !a.Answer.personal() {
+		by = "written by the admins of " + named(a.Answer.Workspace)
+	}
+	first := "Guidance for this repository from clued cloud, " + by
+	if !last.UpdatedAt.IsZero() {
+		first += " (changed " + last.UpdatedAt.UTC().Format("2006-01-02")
+		if author := quoted(last.UpdatedBy); author != "" {
+			first += " by " + author
+		}
+		first += ")"
+	}
+	first += "."
+	if len(parts) > 1 {
+		first += " Where the two parts disagree, the workspace's holds."
+	}
+	if changed {
+		first += " It changed since the last session here."
+	}
+	return first + "\n\n" + strings.Join(parts, "\n\n")
+}
+
+// heading is what a text of a stands under, and empty for an unknown source.
+func (a Answer) heading(text Text) string {
+	switch text.From {
+	case FromWorkspace:
+		return capital(named(cmp.Or(quoted(text.Name), a.Workspace)))
+	case FromProject:
+		return capital(origin(a.Project))
+	}
+	return ""
+}
+
+// Author is the first line of the notes: who may have written them.
+func Author(a Answer) string {
+	if a.personal() {
+		return "written in your own account"
+	}
+	return "written in clued cloud by members of " + named(a.Workspace)
+}
+
+// SetIn is text with a mark before each of its lines, so that none can pose as a heading
+// or as the start of another message.
+func SetIn(text string) string {
+	const mark = "  | "
+	return mark + strings.ReplaceAll(CleanText(text), "\n", "\n"+mark)
+}
+
+// SettingsLine is one line with every setting that Clued Cloud changed here and its
+// source, and empty when it changed none.
+func SettingsLine(a Applied) string {
+	var settings []string
+	for _, c := range byKey(a.Changes) {
+		if reflect.DeepEqual(c.Value, c.Own) {
+			continue // each entry of the answer was skipped
+		}
+		var from []string
+		for _, source := range []string{FromWorkspace, FromProject, FromPolicy} {
+			if slices.Contains(c.From, source) {
+				from = append(from, source)
+			}
+		}
+		if c.Held {
+			from = append(from, "held back")
+		}
+		settings = append(settings, fmt.Sprintf("%s %s (%s)", c.Key, Show(c.Value), strings.Join(from, ", ")))
+	}
+	if len(settings) == 0 {
+		return ""
+	}
+	return "cloud settings: " + strings.Join(settings, "; ")
+}
+
+// FreedNotice is the line that says which of retired, the folders that Clued Cloud no
+// longer excludes, are captured again once the user was told, and these folders, for
+// FreeFolders. One that another copy still excludes is in neither. With more than three
+// the line names three and counts the others.
+func FreedNotice(retired []RetiredFolder) (text string, shown []RetiredFolder) {
+	var folders []string // each once, as two projects can have excluded the same
+	for _, r := range retired {
+		if r.StillExcluded {
+			continue
+		}
+		shown = append(shown, r)
+		if !slices.Contains(folders, r.Folder) {
+			folders = append(folders, r.Folder)
+		}
+	}
+	if len(shown) == 0 {
+		return "", nil
+	}
+	var names []string
+	for _, folder := range folders[:min(len(folders), 3)] {
+		names = append(names, `"`+oneLine(withoutQuotes(folder))+`"`)
+	}
+	if more := len(folders) - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
+	}
+	them := "it"
+	if len(folders) > 1 {
+		them = "them"
+	}
+	return fmt.Sprintf("clued cloud no longer excludes %s on this machine; "+
+		"sessions there are captured from now on, also those that were in %s before.", list(names), them), shown
+}
+
+// personal reports whether a is of the user's own project and names no workspace.
+func (a Answer) personal() bool { return a.WorkspaceID == "" && a.Workspace == "" }
+
+// source is where a value that loosens comes from, which is never a policy.
+func (a Answer) source(from []string) string {
+	if slices.Contains(from, FromWorkspace) {
+		return named(a.Workspace)
+	}
+	return origin(a.Project)
+}
+
+// named is a workspace in a sentence.
+func named(workspace string) string {
+	if name := quoted(workspace); name != "" {
+		return "workspace " + name
+	}
+	return "a workspace"
+}
+
+// origin is the project of a slug in a sentence, by the git origin that the slug was made
+// of: project github.com/acme/shop.
+func origin(slug string) string {
+	if name := CleanName(strings.ReplaceAll(slug, "__", "/")); name != "" {
+		return "project " + name
+	}
+	return "a project"
+}
+
+// capital is s, which begins with an ASCII letter, as the start of a line.
+func capital(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+// quoted is a name that people chose, in quotes, and empty when nothing of it is left.
+func quoted(name string) string {
+	if name = CleanName(withoutQuotes(name)); name == "" {
+		return ""
+	}
+	return `"` + name + `"`
+}
+
+func withoutQuotes(s string) string { return strings.ReplaceAll(s, `"`, "") }
+
+// list joins items with commas and an "and" before the last.
+func list(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	last := len(items) - 1
+	return strings.Join(items[:last], ", ") + " and " + items[last]
+}
+
+// byKey is changes in the order of their keys' names.
+func byKey(changes []Change) []Change {
+	return slices.SortedStableFunc(slices.Values(changes), func(x, y Change) int { return cmp.Compare(x.Key, y.Key) })
+}
