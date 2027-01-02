@@ -5776,19 +5776,23 @@ otlp-env      otlp-trust [--check | --remove] [--dry-run]
 
 **The settings of the repository.** On a machine that is linked to a server (section 8) every command, and both
 MCP servers, go by the configuration of the repository of their working directory: the machine's own, with what
-the copy of the settings of that repository says on top, and with the excluded folders of every repository. Git
+the copy of the settings of that repository says on top, and with the excluded folders of every repository. Which
+project that is, and whether its copy applies, is told as in a hook (section 2.6), also where there is no `.git`: a bare
+repository has the settings of its origin's project, and a folder in no repository those of the project that its
+configuration or its own name gives, once there is a yes for it. Without a yes it has the machine's own configuration with the excluded folders. Git
 and the file system get a second for it. A command that only reads goes on without the
 repository when that is not enough or something cannot be read, with the machine's own configuration and the
 folders, and never waits for the server. An MCP server looks at the files at each call, and again at the repository
-when one of them changed, and after 10 minutes at the latest (a minute where no repository was found).
+when one of them changed, and after 10 minutes at the latest (after a minute where the repository could not be told).
 
 When the copy is missing or older than 10 minutes, the process starts `session repo-settings --refresh --cwd <dir>
 --config <file>` detached, without output and at most once in 10 minutes, and does not wait for it. It starts none for a
-folder in no repository, one that the machine's own `excludePaths` cover, a checkout without an
-origin that nobody has allowed, and with `CLUED_NO_CAPTURE=1`.
+folder in no repository (no `.git` from it up, no origin from git and no yes), one that the machine's own `excludePaths` cover, and with `CLUED_NO_CAPTURE=1`. It
+does for a checkout that needs a yes and has none (section 2.6, step 4), though nothing of the copy applies there.
 
 A command that stores or sends what sessions hold goes by the rule of the hooks (section 8, "When the data
-waits"): without an answer of the server it asks first, for at most 1.8 s, and where the data of a hook would wait it stores and sends nothing and
+waits"): without an answer of the server it asks first, for at most 1.8 s, but not where nothing of an answer could
+apply, for want of a yes. Where the data of a hook would wait, it stores and sends nothing and
 fails with `StorageError`, exit 10, and a message `nothing was stored or sent: <reason>`. The reasons are
 those of section 2.6, "A call that cannot tell its repository", and `repositories-folders.json` that cannot be read, also in
 a folder in no repository. The message then names the file, and removing it is the repair.
@@ -5804,26 +5808,28 @@ a folder in no repository. The message then names the file, and removing it is t
 `session import` and `session backfill` also find the settings of each folder that the sessions name, as a hook does for the data of
 another repository. In a backfill of Claude Code's transcripts and of rollout files each line goes by those of its folder, and the session's record by
 those of its first. An imported session goes as a whole by those of its folders, and by the strictest settings (section 8) when these differ,
-when it names none, and when it is from another machine or names a folder on the network. A session with a
+when it names none, and when it is from another machine or names a folder on the network. The strictest settings are worked out from the
+copies that are there when the session is loaded, also those that the same load has fetched before it. A session with a
 folder whose settings cannot be told is left out: a zip has it in `failed`, a backfill counts it in `untold`, and with `--codex` has the file in
 `stopped` as `settings-unknown`. The result is then printed with `"ok": false`, the first reason is the
 error on stderr, and the exit code is 10. Run the command again.
 
 `session daemon` is a `BadRequest` (exit 2) on a linked machine, where the hooks send the sessions. In local mode none of this
-applies. A folder in no repository has the machine's own configuration with the excluded folders, without a request. `session logout` and `config-pull` always go by the machine's own.
+applies. `session logout` and `config-pull` always go by the machine's own.
 
 `session repo-settings [--cwd dir] [--refresh]` prints what this machine has for the repository of `--cwd` (the working
 directory by default):
 
 ```json
-{"ok": true, "result": {"project": "github.com__acme__shop", "state": "fresh", "last_answered": "<RFC3339>", "refresh": "the server answered"}}
+{"ok": true, "result": {"project": "github.com__acme__shop", "state": "fresh", "last_answered": "<RFC3339>", "refresh": "the server answered, and the copy is renewed"}}
 ```
 
-`project` is the slug, left out where there is no repository to tell. `state` is `none` (no answer), `other` (the answer is for another
+`project` is the slug, left out when it cannot be told. `state` is `none` (no answer), `other` (the answer is for another
 server or login), `undecided` (only a yes for the checkout would make it count), `fresh` or `expired` (older than 24
 hours). `last_answered` is when the server last gave or confirmed the answer, `null` for never. `refresh` is there only with `--refresh`, which asks the
 server first, for at most 10 seconds, and says what came of it, or why nothing was asked: local mode, a
-machine that is not linked, a folder in no repository or in the machine's own `excludePaths`, a checkout without an origin that nobody has allowed.
+machine that is not linked, a folder in no repository or in the machine's own `excludePaths`. In a checkout
+that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
 `problem`, else left out, is what could not be read or told; with `--refresh` it is in `hook.log` too. The
 exit code is 0 in all these cases. Neither holds the token, a text of the answer or the path of a folder.
 

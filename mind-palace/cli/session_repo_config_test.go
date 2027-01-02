@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -186,11 +187,10 @@ func TestLocalModeStartsNone(t *testing.T) {
 		keys map[string]any
 		dir  string
 	}{
-		"local mode":                          {nil, shop},
-		"an address without host":             {map[string]any{"serverUrl": "https://", "serverToken": repoToken}, shop},
-		"a folder of the machine's own list":  {srv.linked(map[string]any{"excludePaths": []string{shop}}), shop},
-		"a folder in no repository":           {srv.linked(nil), t.TempDir()},
-		"a checkout without origin and a yes": {srv.linked(nil), checkout(t, "")},
+		"local mode":                         {nil, shop},
+		"an address without host":            {map[string]any{"serverUrl": "https://", "serverToken": repoToken}, shop},
+		"a folder of the machine's own list": {srv.linked(map[string]any{"excludePaths": []string{shop}}), shop},
+		"a folder in no repository":          {srv.linked(nil), t.TempDir()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			starts := repoRefreshes(t)
@@ -437,6 +437,14 @@ func TestACommandAsksBeforeItStores(t *testing.T) {
 			t.Errorf("got %+v after %d requests and the starts %q, want the copy and a refresh", got, asked(), *starts)
 		}
 	})
+	t.Run("a checkout without a yes waits for nothing", func(t *testing.T) {
+		startIn(t, checkout(t, ""))
+		r := newClaudeRelay(t, nil)
+		defer holdCopies(t, r.configDir)()
+		if got := r.remember(); got.code != 0 || !strings.Contains(r.notes(), customer) {
+			t.Errorf("got %+v, want the note under the machine's own configuration", got)
+		}
+	})
 	t.Run("a server without the route", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		asked := r.answers(shopSlug, reposettings.Answer{}, http.StatusNotFound)
@@ -485,12 +493,121 @@ func TestLocalModeAndAFolderInNoRepositoryAreAsBefore(t *testing.T) {
 		asked := r.answers(slug, masking(slug, `CUSTOMER-[0-9]+`, nil), 0)
 		release := holdCopies(t, r.configDir)
 		defer release()
-		damage(t, r.configPath, "repositories-allowed.json")
 		gitThat(t, gitHangsIn("/nowhere"))
 		if got := r.remember(); got.code != 0 || asked() != 0 || !strings.Contains(r.notes(), customer) || len(*starts) != 0 {
 			t.Errorf("got %+v after %d requests, want the machine's own configuration", got, asked())
 		}
 	})
+}
+
+// Whose settings apply is told as in a hook, also where there is no .git: by git, by the
+// configuration in the folder, and by what was decided for it.
+func TestAFolderWithoutAGitFolderGoesByTheHooksRule(t *testing.T) {
+	named := func(t *testing.T) string {
+		dir := t.TempDir()
+		writeIn(t, filepath.Join(dir, "mind-palace.config.json"), `{"remote":{"project":"github.com/acme/shop"}}`)
+		return dir
+	}
+	for name, tc := range map[string]struct {
+		dir     func(t *testing.T) string
+		decided *bool
+		applies bool
+	}{
+		"a bare repository": {func(t *testing.T) string {
+			dir := t.TempDir()
+			for _, args := range [][]string{{"init", "-q", "--bare"}, {"remote", "add", "origin", shopOrigin}} {
+				if out, err := osexec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+			}
+			return dir
+		}, nil, true},
+		"a project of the configuration, with a yes": {named, new(true), true},
+		"a project of the configuration, with a no":  {named, new(false), false},
+		"a project of the configuration, undecided":  {named, nil, false},
+		"the name of the folder, with a yes":         {func(t *testing.T) string { return t.TempDir() }, new(true), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := tc.dir(t)
+			startIn(t, dir)
+			slug := shopSlug
+			if strings.HasPrefix(name, "the name") {
+				slug = strings.ToLower(filepath.Base(dir))
+			}
+			for what, settings := range map[string]map[string]string{"masks": {"peerGuard": "false"}, "no content": {"peerGuard": "false", "captureContent": "false"}} {
+				r := newClaudeRelay(t, nil)
+				answer := masking(slug, `CUSTOMER-[0-9]+`, settings)
+				keep(t, appFor(r.configPath), slug, answer, time.Now())
+				if tc.decided != nil {
+					decide(t, appFor(r.configPath), dir, slug, answer, *tc.decided)
+				}
+				cfg := commandApp(r.configPath).sessionConfig()
+				if cfg.PeerGuardEnabled() == tc.applies || len(cfg.RedactPatterns) > 0 != tc.applies {
+					t.Errorf("%s: peerGuard %v, redactPatterns %q, want those of the copy: %v", what, cfg.PeerGuardEnabled(), cfg.RedactPatterns, tc.applies)
+				}
+				if got := r.remember(); got.code != 0 || strings.Contains(r.notes(), customer) == tc.applies {
+					t.Errorf("%s: %+v, and stored %s, want the copy to apply: %v", what, got, r.notes(), tc.applies)
+				}
+			}
+			if tc.applies {
+				return
+			}
+			// Nothing of an answer could apply, so nothing waits for one.
+			r := newClaudeRelay(t, nil)
+			defer holdCopies(t, r.configDir)()
+			if got := r.remember(); got.code != 0 || !strings.Contains(r.notes(), customer) {
+				t.Errorf("without a copy: %+v, want no refusal", got)
+			}
+		})
+	}
+	t.Run("git hangs", func(t *testing.T) {
+		startIn(t, t.TempDir())
+		r := newClaudeRelay(t, nil)
+		gitThat(t, gitHangs)
+		r.requests()
+		if got := r.remember(); got.code != 10 || !strings.Contains(got.stderr, "nothing was stored or sent") || len(r.requests()) != 0 {
+			t.Errorf("remember = %+v, want a refusal", got)
+		}
+		if got := runSessionConfig(t, r.configPath, "find"); got.code != 0 {
+			t.Errorf("find = %+v, want it to go on", got)
+		}
+	})
+}
+
+// A server that does not answer holds nobody up where its answer could not apply.
+func TestACommandDoesNotWaitForAnAnswerThatCannotApply(t *testing.T) {
+	for name, dir := range map[string]string{"no repository": t.TempDir(), "a checkout without a yes": checkout(t, "")} {
+		startIn(t, dir)
+		r := newClaudeRelay(t, nil)
+		r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+			if strings.HasSuffix(req.URL.Path, "/client-settings") {
+				t.Errorf("%s: the command itself asked", name)
+			}
+			return false
+		}
+		if got := r.remember(); got.code != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// The strictest settings are those of every copy that the load has learned of by then.
+func TestTheStrictestSettingsFollowWhatALoadLearns(t *testing.T) {
+	blog, gone := checkout(t, blogOrigin), filepath.Join(t.TempDir(), "worktree")
+	startIn(t, t.TempDir())
+	r := newClaudeRelay(t, nil)
+	r.answers(blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), 0)
+	path := zipOf(t, map[string][]string{
+		"s-1": {lineIn(gone, "one "+customer)}, "s-2": {lineIn(blog, "two "+customer)}, "s-3": {lineIn(gone, "three "+customer)},
+	})
+	if got := runSessionConfig(t, r.configPath, "import", path); got.code != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	for id, want := range map[string]bool{"s-1": true, "s-2": false, "s-3": false} {
+		if got := r.session(id); got == "" || strings.Contains(got, customer) != want {
+			t.Errorf("%s = %s, want the number in it: %v", id, got, want)
+		}
+	}
 }
 
 // What is loaded of other repositories goes by their own settings, as in a hook.
@@ -516,32 +633,7 @@ func TestALoadGoesByTheSettingsOfEachFolder(t *testing.T) {
 			t.Errorf("of both = %s", got)
 		}
 	}
-	zipped := func(t *testing.T) string {
-		path := filepath.Join(t.TempDir(), "sessions.zip")
-		f, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		w := zip.NewWriter(f)
-		for _, id := range slices.Sorted(maps.Keys(sessions)) {
-			b := export.Bundle{Format: export.Format, Session: session.Doc{"session_id": id}}
-			for i, line := range sessions[id] {
-				var v any
-				_ = json.Unmarshal([]byte(line), &v)
-				b.TranscriptLines = append(b.TranscriptLines, session.Doc{"seq": i, "line": v})
-			}
-			raw, _ := json.Marshal(b)
-			part, err := w.Create(id + "/session.json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _ = part.Write(raw)
-		}
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
+
 	for name, tc := range map[string]struct {
 		args func(t *testing.T, r *claudeRelay) []string
 		both bool // each line of a session goes by its own folder
@@ -552,7 +644,7 @@ func TestALoadGoesByTheSettingsOfEachFolder(t *testing.T) {
 			}
 			return []string{"backfill"}
 		}, true},
-		"import": {func(t *testing.T, r *claudeRelay) []string { return []string{"import", zipped(t)} }, false},
+		"import": {func(t *testing.T, r *claudeRelay) []string { return []string{"import", zipOf(t, sessions)} }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			startIn(t, shop)
@@ -618,7 +710,7 @@ func TestABackfillOfCodexGoesByTheSettingsOfEachFolder(t *testing.T) {
 
 func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 	srv := newSettingsServer(t)
-	shop, plain, bare := checkout(t, shopOrigin), t.TempDir(), checkout(t, "")
+	shop, plain := checkout(t, shopOrigin), t.TempDir()
 	for name, tc := range map[string]struct {
 		keys    map[string]any
 		dir     string
@@ -631,7 +723,6 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 		"not linked":                         {map[string]any{"serverUrl": "https://", "serverToken": repoToken}, shop, false, "not linked", "none", 0},
 		"a folder of the machine's own list": {srv.linked(map[string]any{"excludePaths": []string{shop}}), shop, false, "excludePaths", "none", 0},
 		"no repository":                      {srv.linked(nil), plain, false, "no git repository", "none", 0},
-		"no origin and no yes":               {srv.linked(nil), bare, false, "nobody has allowed", "none", 0},
 		"an answer":                          {srv.linked(nil), shop, true, "the server answered", "fresh", 1},
 		"a server without the route":         {srv.linked(nil), shop, false, "no settings for repositories", "none", 1},
 	} {
@@ -663,6 +754,54 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 	}
 	if r := runSessionConfig(t, repoApp(t, srv.linked(nil)).sess.configPath, "repo-settings", "--cwd", shop); r.code != 0 || strings.Contains(r.stdout, `"refresh"`) || len(srv.asked()) != 0 {
 		t.Errorf("without --refresh = %+v", r)
+	}
+}
+
+// In a checkout without an origin that nobody has allowed the server is asked as in any
+// other, since a yes is for what the answer names. Nothing of the answer applies there.
+func TestACheckoutWithoutAYesFetchesAndAppliesNothing(t *testing.T) {
+	srv := newSettingsServer(t)
+	bare := checkout(t, "")
+	slug := strings.ToLower(filepath.Base(bare))
+	startIn(t, bare)
+	const none = "no yes is recorded"
+	path := repoApp(t, srv.linked(nil)).sess.configPath
+
+	starts := repoRefreshes(t)
+	app := commandApp(path)
+	app.sessionConfig()
+	app.sessionConfig()
+	if len(*starts) != 1 || (*starts)[0][4] != bare || len(srv.asked()) != 0 {
+		t.Errorf("without a copy: starts = %q, want one", *starts)
+	}
+
+	refresh := func() map[string]any {
+		t.Helper()
+		r := runSessionConfig(t, path, "repo-settings", "--refresh", "--cwd", bare)
+		res, _ := sessionResult(t, r).(map[string]any)
+		return res
+	}
+	if res := refresh(); len(srv.asked()) != 1 || res["state"] != "none" || strings.Contains(fmt.Sprint(res["refresh"]), none) {
+		t.Errorf("without an answer: %v, want its outcome alone", res)
+	}
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(path), "repositories")); err != nil {
+		t.Fatal(err)
+	}
+	srv.set(slug, map[string]string{"peerGuard": "false", "redactAtCapture": "true"})
+	res := refresh()
+	if text := fmt.Sprint(res["refresh"]); len(srv.asked()) != 1 || res["state"] != "undecided" || !strings.Contains(text, "the server answered") || !strings.Contains(text, none) || res["problem"] != nil {
+		t.Errorf("got %v, want one request and that nothing of the answer applies", res)
+	}
+	if c, has := appFor(path).repoStore().Read(slug); !has || c.LastAnswered.IsZero() {
+		t.Errorf("the copy = %+v, %v, want the answer", c, has)
+	}
+	fresh := repoRefreshes(t)
+	if cfg := commandApp(path).sessionConfig(); !cfg.PeerGuardEnabled() || cfg.RedactsAtCapture() || len(*fresh) != 0 {
+		t.Errorf("a command has something of the copy, or started %q", *fresh)
+	}
+	keep(t, appFor(path), slug, repoAnswer(slug, map[string]string{"peerGuard": "false"}), time.Now().Add(-time.Hour))
+	if cfg := commandApp(path).sessionConfig(); !cfg.PeerGuardEnabled() || len(*fresh) != 1 {
+		t.Errorf("with a stale copy: starts = %q, want one", *fresh)
 	}
 }
 
@@ -837,4 +976,33 @@ func BenchmarkAnUnchangedConfiguration(b *testing.B) {
 	for b.Loop() {
 		app.sessionConfig()
 	}
+}
+
+// zipOf is a zip export of the sessions, with their transcript lines.
+func zipOf(t *testing.T, sessions map[string][]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sessions.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(f)
+	for _, id := range slices.Sorted(maps.Keys(sessions)) {
+		b := export.Bundle{Format: export.Format, Session: session.Doc{"session_id": id}}
+		for i, line := range sessions[id] {
+			var v any
+			_ = json.Unmarshal([]byte(line), &v)
+			b.TranscriptLines = append(b.TranscriptLines, session.Doc{"seq": i, "line": v})
+		}
+		raw, _ := json.Marshal(b)
+		part, err := w.Create(id + "/session.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(raw)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

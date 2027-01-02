@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
@@ -98,10 +100,13 @@ func (c *commandRepo) changed() bool {
 }
 
 // buildCommandConfig makes the configuration of commandConfig, whose lock the caller holds.
+// Whose settings apply in the working directory is told as for a hook's event from there,
+// one that the agent waits for and that asks the server nothing (lookUpRepo).
 func (a *App) buildCommandConfig(now time.Time) {
 	c := &a.sess.command
 	own := a.ownSessionConfig()
-	if _, c.linked = reposettings.IdentityOf(own); !c.linked {
+	var id reposettings.Identity
+	if id, c.linked = reposettings.IdentityOf(own); !c.linked {
 		c.cfg, c.repo = &own, nil
 		return
 	}
@@ -111,23 +116,26 @@ func (a *App) buildCommandConfig(now time.Time) {
 		marks[path] = markOf(path)
 	}
 	type found struct {
-		state *repoState
-		asks  bool
+		state    *repoState
+		asks     bool
+		problems []error // told here, since a look that is left behind must change nothing
 	}
 	f, err := within(context.Background(), commandLookTimeout, func(ctx context.Context) (found, error) {
-		in, err := a.inRepository(ctx, dir)
-		if err != nil || !in {
-			return found{}, err
+		if !filepath.IsAbs(dir) {
+			return found{}, errNoWorkingDir
 		}
-		state := a.repoFor(ctx, dir, reposettings.Use{Now: now})
-		if state == nil {
-			return found{}, nil // repoFor has said why
+		o := a.lookUpRepo(ctx, id, &agenthook.Event{Session: agenthook.Session{CWD: dir}}, false)
+		if o.state == nil || o.state.strictest {
+			return found{state: o.state, problems: o.problems}, nil
 		}
-		why, err := a.whyNotAsked(ctx, state.place(), state.id)
-		return found{state, err == nil && why == ""}, nil
+		why, err := a.whyNotAsked(ctx, o.state.place(), id)
+		return found{o.state, err == nil && why == "", o.problems}, nil
 	})
 	if err != nil {
-		a.repoProblem(err)
+		f.problems = []error{err}
+	}
+	for _, problem := range f.problems {
+		a.repoProblem(problem)
 	}
 	c.marks, c.until, c.repo = marks, now.Add(commandLookAgain), nil
 	if f.state == nil {
@@ -138,7 +146,9 @@ func (a *App) buildCommandConfig(now time.Time) {
 		c.cfg, a.sess.foldersErr = &cfg, foldersErr
 		return
 	}
-	a.sess.foldersErr = f.state.foldersErr
+	if a.sess.foldersErr = f.state.foldersErr; a.sess.foldersErr != nil {
+		a.repoProblem(a.sess.foldersErr)
+	}
 	c.cfg, c.until = &f.state.applied.Config, now.Add(reposettings.RenewEvery)
 	if f.asks {
 		c.repo = f.state
@@ -167,21 +177,13 @@ func (r *repoState) place() repoPlace {
 	return repoPlace{dir: r.dir, root: r.root, project: r.project}
 }
 
-// inRepository reports whether there is a .git from dir up. Where there is none nothing is
-// set for the folder, and nothing is asked about it.
-func (a *App) inRepository(ctx context.Context, dir string) (bool, error) {
-	if !filepath.IsAbs(dir) {
-		return false, errors.New("the working directory cannot be told")
-	}
-	f, err := a.lookAtFolder(ctx, dir)
-	if err != nil && !errors.Is(err, errRepoConfig) {
-		return false, err
-	}
-	return exists(filepath.Join(f.top, ".git"))
-}
+var errNoWorkingDir = errors.New("the working directory cannot be told")
 
 // whyNotAsked is why the server is not asked for the settings of the repository at place,
-// "" when it is. The error means that this cannot be told now.
+// "" when it is. A checkout that needs a yes and has none is asked about, since the yes is
+// for what the answer names. A folder without a .git from it up is not, unless git names an
+// origin or there is a yes: it is in no repository. This says nothing of whose settings
+// apply. The error means that it cannot be told now.
 func (a *App) whyNotAsked(ctx context.Context, place repoPlace, id reposettings.Identity) (string, error) {
 	excluded, err := ownExcludes(ctx, a.ownSessionConfig(), place.dir, place.root)
 	switch {
@@ -191,10 +193,23 @@ func (a *App) whyNotAsked(ctx context.Context, place repoPlace, id reposettings.
 		return "", err
 	case !session.SafeID(place.project.Slug):
 		return "the name of the project cannot be the name of a file, so nothing can be kept for it", nil
-	case place.project.Source != clientcfg.ProjectFromOrigin && !a.repoStore().MayBeAllowed(id, place.root, place.project.Slug):
-		return "this checkout has no origin and nobody has allowed the settings of its project here, so none would apply", nil
+	case !a.needsYes(place, id):
+		return "", nil
 	}
-	return "", nil
+	f, err := a.lookAtFolder(ctx, place.dir)
+	if err != nil && !errors.Is(err, errRepoConfig) {
+		return "", err
+	}
+	if in, err := exists(filepath.Join(f.top, ".git")); err != nil || in {
+		return "", err
+	}
+	return "the folder is in no git repository, and nobody has allowed the settings of a project there", nil
+}
+
+// needsYes reports whether nothing of an answer could apply at place: the project is not
+// from an origin, and there is no yes for it, as far as the decisions can be read.
+func (a *App) needsYes(place repoPlace, id reposettings.Identity) bool {
+	return place.project.Source != clientcfg.ProjectFromOrigin && !a.repoStore().MayBeAllowed(id, place.root, place.project.Slug)
 }
 
 // refreshCopy starts the refresh of r's copy when that is missing or stale, at most once in
@@ -220,10 +235,11 @@ func (a *App) refreshCopy(r *repoState, now time.Time) {
 // command that stores or sends what sessions hold. It is the rule by which a hook sends the
 // data of another folder (findRepoStored): a repository without an answer of the server is
 // asked for first, and where the hook's data would wait the command gets an error, before
-// it has opened a store. In local mode, and on a machine that is not linked, it changes
-// nothing. A folder in no repository has the machine's configuration, without a request.
+// it has opened a store. Where nothing of an answer could apply it does not wait for one. In
+// local mode, and on a machine that is not linked, it changes nothing.
 func (a *App) settle(ctx context.Context, dir string) error {
-	if _, linked := reposettings.IdentityOf(a.ownSessionConfig()); !linked {
+	id, linked := reposettings.IdentityOf(a.ownSessionConfig())
+	if !linked {
 		return nil
 	}
 	refused := func(err error) error {
@@ -234,17 +250,24 @@ func (a *App) settle(ctx context.Context, dir string) error {
 	if err != nil {
 		return refused(err)
 	}
-	in, err := within(ctx, commandLookTimeout, func(ctx context.Context) (bool, error) { return a.isInOrGone(ctx, dir) })
-	if err != nil {
-		return refused(err)
+	if !filepath.IsAbs(dir) {
+		return refused(errNoWorkingDir)
 	}
 	a.sess.cfg = &cfg
-	if !in {
-		return nil
-	}
 	known, began := &a.sess.repos, time.Now()
+	place, err := within(ctx, repoFolderTimeout, func(ctx context.Context) (repoPlace, error) { return a.repoPlace(ctx, dir) })
+	if err != nil && time.Since(began) >= repoFolderTimeout {
+		return refused(fmt.Errorf("%w: %w", errRepoUntold, err))
+	}
 	known.mu.Lock()
+	skips := err == nil && a.needsYes(place, id)
+	if skips { // as if it had been asked for (askForRepo); the refresh asks
+		known.asked = map[string]error{place.project.Slug: nil}
+	}
 	r, err := a.findRepoStored(ctx, dir)
+	if skips { // another checkout of the project can have an origin
+		known.asked = nil
+	}
 	known.mu.Unlock()
 	asks := false
 	if err == nil && !r.state.strictest {
@@ -269,16 +292,6 @@ func (a *App) settle(ctx context.Context, dir string) error {
 		a.refreshCopy(r.state, time.Now())
 	}
 	return nil
-}
-
-// isInOrGone is inRepository, and true for a folder that is gone: the rule for that one is
-// findRepoStored's.
-func (a *App) isInOrGone(ctx context.Context, dir string) (bool, error) {
-	if in, err := a.inRepository(ctx, dir); in || err != nil {
-		return in, err
-	}
-	there, err := exists(dir)
-	return !there, err
 }
 
 // plainly is err in one sentence for the user or an agent: without a path of the config
@@ -322,17 +335,21 @@ func (a *App) storesByFolder() (stores tail.StoreFor, refused func() error) {
 	var mu sync.Mutex
 	var first error
 	known := &a.sess.repos
-	// The strictest settings are those of all repositories that are known now, and a load
-	// learns of more as it goes on.
+	// The strictest settings are those of all copies that are known now, and a load learns
+	// of more as it goes on: with each request they are worked out again.
+	learned := 0
 	forget := func() {
-		delete(known.folders, "")
+		maps.DeleteFunc(known.folders, func(_ string, f repoAnswered) bool {
+			return f.repo != nil && f.repo.state.strictest && f.repo.state != a.sess.repo
+		})
 		known.repos = slices.DeleteFunc(known.repos, func(r *repoStored) bool { return r.state.strictest && r.state != a.sess.repo })
 	}
 	stores = func(ctx context.Context, cwd string) (session.Store, error) {
 		known.mu.Lock()
 		known.took = 0 // the time for all folders together is for a hook, which an agent waits for
-		if cwd == "" {
+		if n := len(known.asked); n != learned {
 			forget()
+			learned = n
 		}
 		known.mu.Unlock()
 		to, err := a.storeFor(ctx, cwd)
@@ -452,9 +469,9 @@ expired (older than 24 hours: only what protects still applies).
 
 With --refresh it asks the server first, for at most 10 seconds, and refresh
 says what came of it, or why nothing was asked: in local mode, on a machine that
-is not linked, for a folder that the machine's own excludePaths cover, for one
-in no git repository, and for a checkout without an origin that nobody has
-allowed. Commands and MCP servers start it in the background when the copy is
+is not linked, for a folder that the machine's own excludePaths cover, and for one
+in no git repository where nobody has allowed a project. In a checkout without an origin that nobody has allowed it
+asks, and says that nothing of the answer applies there. Commands and MCP servers start it in the background when the copy is
 missing or older than 10 minutes. problem is there when something could not be
 read. The exit code is 0 in all these cases.`,
 		Args: cobra.NoArgs,
@@ -507,14 +524,10 @@ func (a *App) repoSettings(ctx context.Context, dir string, refresh bool) repoSe
 	ctx, cancel := context.WithTimeout(ctx, repoRefreshTimeout)
 	defer cancel()
 	type found struct {
-		in    bool
 		place repoPlace
 		why   string
 	}
 	f, err := within(ctx, repoRefreshTimeout, func(ctx context.Context) (f found, err error) {
-		if f.in, err = a.inRepository(ctx, dir); err != nil || !f.in {
-			return f, err
-		}
 		if f.place, err = a.repoPlace(ctx, dir); err != nil {
 			return f, err
 		}
@@ -531,8 +544,6 @@ func (a *App) repoSettings(ctx context.Context, dir string, refresh bool) repoSe
 	case err != nil:
 		problem(err)
 		not("nothing was asked, because it cannot be told whether it may be")
-	case !f.in:
-		return not("the folder is in no git repository, so nothing is set for it")
 	case f.why != "":
 		not(f.why)
 	case refresh:
@@ -553,7 +564,9 @@ func (a *App) repoSettings(ctx context.Context, dir string, refresh bool) repoSe
 	if err := a.unread(state, err); err != nil {
 		problem(err)
 	}
-	res.State = state.applied.State
+	if res.State = state.applied.State; refresh && err == nil && f.why == "" && res.State == reposettings.StateUndecided {
+		res.Refresh += "; nothing of it applies in this checkout, because no yes is recorded for it"
+	}
 	if at := state.copy.LastAnswered; !at.IsZero() {
 		res.LastAnswered = &at
 	}
@@ -569,7 +582,7 @@ func refreshed(how renewal, c reposettings.Copy, id reposettings.Identity, began
 	case how == askedNotKept:
 		return "the server answered, and its answer could not be kept"
 	case !c.LastAnswered.Before(began):
-		return "the server answered"
+		return "the server answered, and the copy is renewed"
 	case !c.LastAnswered.IsZero():
 		return "the server gave no answer, and the copy is as it was"
 	case c.Checked.Before(began):
