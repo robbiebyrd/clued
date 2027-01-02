@@ -1,6 +1,7 @@
 package reposettings
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
@@ -23,17 +25,83 @@ var ErrFoldersUnknown = errors.New("the excluded folders of other repositories a
 // in the checkout at Root, sorted, each once. A checkout can answer for more than one
 // project, as with a configuration of its own in a subfolder.
 type projectFolders struct {
-	Identity Identity `json:"identity"`
-	Root     string   `json:"root"` // as Root gives it
-	Slug     string   `json:"slug"`
-	Folders  []string `json:"folders,omitempty"`
-	// Retired is the folders that it excluded once and does not now, sorted by folder.
-	Retired []retired `json:"retired,omitempty"`
+	Identity Identity
+	Root     string // as Root gives it
+	Slug     string
+	Folders  []string
+	Retired  []retired // those that it excluded once and does not now, sorted by folder
 }
 
 type retired struct {
-	Folder string    `json:"folder"`
+	Folder string
+	Since  time.Time
+}
+
+// MarshalJSON writes each path so that it comes back byte for byte (pathText).
+func (p projectFolders) MarshalJSON() ([]byte, error) {
+	w := foldersOnDisk{Identity: p.Identity, Root: pathText(p.Root), Slug: p.Slug}
+	for _, folder := range p.Folders {
+		w.Folders = append(w.Folders, pathText(folder))
+	}
+	for _, r := range p.Retired {
+		w.Retired = append(w.Retired, retiredOnDisk{pathText(r.Folder), r.Since})
+	}
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON reads what MarshalJSON writes.
+func (p *projectFolders) UnmarshalJSON(data []byte) error {
+	var w foldersOnDisk
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*p = projectFolders{Identity: w.Identity, Root: string(w.Root), Slug: w.Slug}
+	for _, folder := range w.Folders {
+		p.Folders = append(p.Folders, string(folder))
+	}
+	for _, r := range w.Retired {
+		p.Retired = append(p.Retired, retired{string(r.Folder), r.Since})
+	}
+	return nil
+}
+
+// foldersOnDisk is projectFolders in the file.
+type foldersOnDisk struct {
+	Identity Identity        `json:"identity"`
+	Root     pathText        `json:"root"`
+	Slug     string          `json:"slug"`
+	Folders  []pathText      `json:"folders,omitempty"`
+	Retired  []retiredOnDisk `json:"retired,omitempty"`
+}
+
+type retiredOnDisk struct {
+	Folder pathText  `json:"folder"`
 	Since  time.Time `json:"since"`
+}
+
+// pathText is a path in JSON: a string, and {"base64": "…"} for one that is no valid
+// UTF-8, as JSON would change that.
+type pathText string
+
+type pathBytes struct {
+	Base64 []byte `json:"base64"`
+}
+
+func (p pathText) MarshalJSON() ([]byte, error) {
+	if utf8.ValidString(string(p)) {
+		return json.Marshal(string(p))
+	}
+	return json.Marshal(pathBytes{[]byte(p)})
+}
+
+func (p *pathText) UnmarshalJSON(data []byte) error {
+	if !bytes.HasPrefix(data, []byte("{")) {
+		return json.Unmarshal(data, (*string)(p))
+	}
+	var b pathBytes
+	err := json.Unmarshal(data, &b)
+	*p = pathText(b.Base64)
+	return err
 }
 
 // RetiredFolder is a folder that Clued Cloud no longer excludes for the project Slug in
@@ -42,6 +110,9 @@ type retired struct {
 type RetiredFolder struct {
 	Root, Slug, Folder string
 	Since              time.Time
+	// StillExcluded says that the copy of another checkout or project excludes it now, so
+	// that it is not free once this one lets it go.
+	StillExcluded bool
 }
 
 // sound reports whether p is as KeepFolders writes one.
@@ -73,8 +144,10 @@ func (a Applied) Excluded() []string { return slices.Clone(a.excluded) }
 
 // Told reports whether the copy says which folders it excludes, if only that there are
 // none: whether the server answered id about it. One that a request without an answer
-// wrote does not.
-func (c Copy) Told(id Identity) bool { return c.Identity == id && c.Fetch > 0 }
+// wrote does not, though its Fetch can be the number of another login's answer.
+func (c Copy) Told(id Identity) bool {
+	return c.Identity == id && c.Fetch > 0 && !c.OthersFetch
+}
 
 // JoinFolders is the excludePaths of every process of a linked machine: own, the
 // machine's entries, and then the folders that it does not hold, sorted, each once. What
@@ -117,7 +190,8 @@ func (s Store) Retired(id Identity) ([]RetiredFolder, error) {
 	for _, p := range list {
 		if p.Identity == id {
 			for _, r := range p.Retired {
-				folders = append(folders, RetiredFolder{Root: p.Root, Slug: p.Slug, Folder: r.Folder, Since: r.Since})
+				still := slices.ContainsFunc(list, func(o projectFolders) bool { return o.Identity == id && slices.Contains(o.Folders, r.Folder) })
+				folders = append(folders, RetiredFolder{Root: p.Root, Slug: p.Slug, Folder: r.Folder, Since: r.Since, StillExcluded: still})
 			}
 		}
 	}

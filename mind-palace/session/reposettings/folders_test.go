@@ -1,6 +1,7 @@
 package reposettings_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -373,6 +374,66 @@ func TestOnlyTheServersWordTellsTheFoldersOfACopy(t *testing.T) {
 		if s, _ := clock(t); !commit(t, s, n, dana, reposettings.Outcome{Kind: kind}).Told(dana) {
 			t.Errorf("outcome %d: a cleared copy does not tell that it has none", kind)
 		}
+	}
+}
+
+// The number of a copy can be of another login.
+func TestACopyTellsNothingToALoginThatHadNoAnswer(t *testing.T) {
+	s, _ := clock(t)
+	commit(t, s, 1, dana, fresh(answer("true", "project")))
+	commit(t, s, 2, erin, fresh(answer("true", "project")))
+	c := commit(t, s, 3, dana, reposettings.Outcome{Kind: reposettings.Failed})
+	if c.Told(dana) || c.Told(erin) || c.Fetch != 2 {
+		t.Errorf("the copy %+v tells folders, and nobody has had an answer", c)
+	}
+	// A later failure takes nothing away.
+	commit(t, s, 4, dana, reposettings.Outcome{Kind: reposettings.Gone})
+	if c := commit(t, s, 5, dana, reposettings.Outcome{Kind: reposettings.Failed}); !c.Told(dana) {
+		t.Errorf("the copy %+v does not tell what the server said", c)
+	}
+}
+
+// A name of a file system can be any bytes, and JSON takes only text.
+func TestAFolderThatIsNoTextComesBackAsItIs(t *testing.T) {
+	s, _ := clock(t)
+	root, folder, old := "/src/caf\xe9", "/src/caf\xe9/\xff<geheim>", "/src/caf\xe9/old\xfe"
+	keepFolders(t, s, dana, root, folder, old)
+	for range 3 {
+		keepFolders(t, s, dana, root, folder)
+	}
+	later := reposettings.Store{Dir: s.Dir}
+	wantFolders(t, later, dana, old, folder)
+	wantRetired(t, later, dana, reposettings.RetiredFolder{Root: root, Slug: slug, Folder: old, Since: start})
+	raw, err := os.ReadFile(foldersFile(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []any
+	if err := json.Unmarshal(raw, &list); err != nil || len(list) != 1 {
+		t.Errorf("the file = %s, %v; want one entry", raw, err)
+	}
+	freeFolders(t, later, dana, reposettings.RetiredFolder{Root: root, Slug: slug, Folder: old, Since: start})
+	wantFolders(t, later, dana, folder)
+}
+
+// A folder that another entry excludes is not free once this one has let it go.
+func TestARetiredFolderSaysWhetherItIsStillExcluded(t *testing.T) {
+	s, _ := clock(t)
+	keepFolders(t, s, dana, "/src/shop", "/srv/policy", "/src/shop/old")
+	keepFolders(t, s, dana, "/src/blog", "/srv/policy")
+	keepFolders(t, s, dana, "/src/shop")
+	wantRetired(t, s, dana,
+		reposettings.RetiredFolder{Root: "/src/shop", Slug: slug, Folder: "/src/shop/old", Since: start},
+		reposettings.RetiredFolder{Root: "/src/shop", Slug: slug, Folder: "/srv/policy", Since: start, StillExcluded: true})
+	keepFolders(t, s, dana, "/src/blog") // retired in both
+	got, err := s.Retired(dana)
+	for _, f := range got {
+		if f.StillExcluded {
+			t.Errorf("%+v, and no entry excludes it", f)
+		}
+	}
+	if len(got) != 3 || err != nil {
+		t.Errorf("Retired = %+v, %v", got, err)
 	}
 }
 

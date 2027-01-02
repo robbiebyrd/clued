@@ -1,7 +1,9 @@
 package reposettings_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -199,6 +201,100 @@ func TestJoinedListsKeepTheMachinesEntries(t *testing.T) {
 		if !reflect.DeepEqual(got, want[i].Value) {
 			t.Errorf("%s = %q, want %q", want[i].Key, got, want[i].Value)
 		}
+	}
+}
+
+// What the machine or an earlier entry has is not added again, and the folders of the
+// checkout are all there all the same.
+func TestAnEntryThatIsThereIsNotAddedAgain(t *testing.T) {
+	use := inSession()
+	use.Root = t.TempDir()
+	docs := filepath.Join(use.Root, "docs")
+	own, _ := json.Marshal([]string{"/home/u/own", docs})
+	path := machine(t, `"redactPatterns": ["own-[0-9]+"], "excludePaths": `+string(own)+`, "codeSyncExclude": ["own"]`)
+	list := func(values ...string) reposettings.Setting {
+		s := entries(values...)
+		s.Entries[0].From = reposettings.FromProject
+		return s
+	}
+	a := reposettings.Effective(path, holding(map[string]reposettings.Setting{
+		"redactPatterns": list("own-[0-9]+", "shop+", "shop+"), "excludePaths": list("docs", "docs/", "web", "web"), "codeSyncExclude": list("own", "own"),
+	}), true, dana, use)
+	want := []reposettings.Change{
+		{Key: "redactPatterns", Value: []string{"own-[0-9]+", "shop+"}, Own: []string{"own-[0-9]+"}, From: []string{"workspace"}},
+		{Key: "excludePaths", Value: []string{"/home/u/own", docs, filepath.Join(use.Root, "web")}, Own: []string{"/home/u/own", docs}, From: []string{"workspace"}},
+	}
+	if !reflect.DeepEqual(a.Changes, want) {
+		t.Errorf("Changes = %+v\nwant %+v", a.Changes, want)
+	}
+	if got := a.Config.CodeSyncExclude; !slices.Equal(got, []string{"own"}) {
+		t.Errorf("codeSyncExclude = %q", got)
+	}
+	if got := a.Excluded(); !slices.Contains(got, docs) || !slices.Contains(got, filepath.Join(use.Root, "web")) {
+		t.Errorf("Excluded = %q, want also what the machine has", got)
+	}
+}
+
+// A policy's pattern can be sound as it is written and not as the matcher reads it.
+func TestAnEntryThatTheMatcherCannotUseIsSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a / is no folder of this system")
+	}
+	path, bad := machine(t, ""), "/srv/[/x]/../y"
+	paths := entries("docs")
+	paths.Entries = append(paths.Entries, reposettings.Entry{Value: bad, From: reposettings.FromPolicy})
+	use := inSession()
+	use.Root = t.TempDir()
+	a := reposettings.Effective(path, holding(map[string]reposettings.Setting{"excludePaths": paths}), true, dana, use)
+	if got := changed(t, a, "excludePaths").Skipped; !slices.Equal(got, []string{bad}) || slices.Contains(a.Excluded(), bad) {
+		t.Errorf("Skipped = %q, Excluded = %q; want %q skipped", got, a.Excluded(), bad)
+	}
+}
+
+// Content that is switched on starts also what waited for it.
+func TestALooseningValueNamesWhatItStarts(t *testing.T) {
+	content := from(reposettings.FromWorkspace, "true")
+	for name, tc := range map[string]struct {
+		own      string
+		settings map[string]reposettings.Setting
+		want     []string
+	}{
+		"links, which are on by default":    {`"captureContent": false`, map[string]reposettings.Setting{"captureContent": content}, []string{"captureLinks"}},
+		"and the code sync of the machine":  {`"captureContent": false, "codeSync": true`, map[string]reposettings.Setting{"captureContent": content}, []string{"captureLinks", "codeSync"}},
+		"and that of the same answer":       {`"captureContent": false, "captureLinks": false`, map[string]reposettings.Setting{"captureContent": content, "codeSync": value("true")}, []string{"codeSync"}},
+		"nothing that the answer turns off": {`"captureContent": false, "codeSync": true`, map[string]reposettings.Setting{"captureContent": content, "captureLinks": value("false"), "codeSync": value("false")}, nil},
+		"nothing of a policy, which never loosens": {`"captureContent": false, "captureLinks": false`,
+			map[string]reposettings.Setting{"captureContent": content, "codeSync": from(reposettings.FromPolicy, "true")}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := reposettings.Effective(machine(t, tc.own), holding(tc.settings), true, dana, inSession())
+			for _, c := range a.Changes {
+				if want := map[bool][]string{true: tc.want}[c.Key == "captureContent"]; !slices.Equal(c.Brings, want) {
+					t.Errorf("%s brings %q, want %q", c.Key, c.Brings, want)
+				}
+			}
+			if !changed(t, a, "captureContent").Held {
+				t.Error("the value applies")
+			}
+		})
+	}
+}
+
+func TestAWarningOfTheLoaderIsGivenOnce(t *testing.T) {
+	for name, text := range map[string]string{"a damaged file": `{`, "a port that is taken": `{"serverUrl": "https://cloud.example", "port": 4500, "otlpPort": 4500}`} {
+		t.Run(name, func(t *testing.T) {
+			path := machine(t, "")
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+			reposettings.Effective(path, holding(map[string]reposettings.Setting{"peerGuard": value("false")}), true, dana, inSession())
+			if n := strings.Count(logged.String(), "\n"); n != 1 {
+				t.Errorf("logged %q, want one line", logged.String())
+			}
+		})
 	}
 }
 

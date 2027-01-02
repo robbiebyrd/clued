@@ -100,6 +100,7 @@ type Copy struct {
 	Client        string    `json:"client,omitempty"` // the version of the client that wrote Answer
 	Identity      Identity  `json:"identity"`
 	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch whose outcome was the server's own word on this copy
+	OthersFetch   bool      `json:"others_fetch,omitempty"`   // Fetch had the server's word to a login before this one, which has had none
 	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
 	Checked       time.Time `json:"checked,omitzero"`         // when a fetch last ended, also one that failed
 	Failed        bool      `json:"failed,omitempty"`         // the fetch at Checked brought no answer
@@ -269,9 +270,9 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
 		return stored, false, s.writeFailure(slug, Failure{Identity: started, At: s.now()})
 	}
-	next.Fetch = stored.Fetch
-	if answered {
-		next.Fetch = n
+	if next.Fetch = n; !answered {
+		next.Fetch = stored.Fetch
+		next.OthersFetch = stored.OthersFetch || stored.Identity != started && stored.Fetch > 0
 	}
 	if err := s.write(slug, next); err != nil {
 		return stored, false, err
@@ -319,12 +320,12 @@ func (c Copy) after(o Outcome, id Identity, client string, now time.Time) (next 
 	case NoRoute:
 		// A page of something in between must not take away the settings that protect.
 		if c.LastAnswered.IsZero() {
-			return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, false
+			return Copy{Identity: id, OthersFetch: c.OthersFetch, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, false
 		}
 	case Same:
 		// A cleared copy has no revision, so nothing confirms it.
 		if o.Revision != "" && o.Revision == c.Answer.Revision {
-			c.LastAnswered, answered = now, true
+			c.LastAnswered, c.OthersFetch, answered = now, false, true
 		}
 	}
 	c.Checked, c.Failed = now, o.Kind == Failed

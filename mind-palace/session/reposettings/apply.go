@@ -46,6 +46,9 @@ type Change struct {
 	// Value, since the matcher drops them or reads them as a path outside the
 	// repository. With nothing but skipped entries Value is Own.
 	Skipped []string
+	// Brings is what else starts on this machine once a Value that loosens applies, of
+	// captureLinks and codeSync, with every other value that loosens.
+	Brings []string
 
 	announced bool // there is a mark for it, if only of this session start
 }
@@ -97,12 +100,17 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 	}
 
 	settings := c.Answer.accepted(use.Root)
-	full := session.LoadConfigWith(configPath, layer(settings))
-	var applied []setting
-	for _, s := range settings {
+	for i, s := range settings {
 		if s.key.Name == "excludePaths" {
 			a.excluded, _ = s.value.([]string)
 		}
+		if s.key.Joined {
+			settings[i] = s.without(valueOf(own, s.key.Name))
+		}
+	}
+	full := session.LoadConfigAgain(configPath, layer(settings))
+	var applied, all []setting // all is with those that are held
+	for _, s := range settings {
 		change := Change{
 			Key: s.key.Name, Value: valueOf(full, s.key.Name), Own: valueOf(own, s.key.Name), From: s.from, Skipped: s.skipped,
 		}
@@ -122,10 +130,43 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 		if !change.Held {
 			applied = append(applied, s)
 		}
+		all = append(all, s)
 		a.Changes = append(a.Changes, change)
 	}
-	a.Config = session.LoadConfigWith(configPath, layer(applied))
+	a.Config = session.LoadConfigAgain(configPath, layer(applied))
+	for i, c := range a.Changes {
+		if c.Key == "captureContent" && c.Loosens {
+			a.Changes[i].Brings = starts(own, session.LoadConfigAgain(configPath, layer(all)))
+		}
+	}
 	return a
+}
+
+// starts is which of the switches that do nothing without content is off in own and on in then.
+func starts(own, then session.Config) []string {
+	var names []string
+	if then.CapturesLinks() && !own.CapturesLinks() {
+		names = append(names, "captureLinks")
+	}
+	if then.CodeSyncEnabled() && !own.CodeSyncEnabled() {
+		names = append(names, "codeSync")
+	}
+	return names
+}
+
+// without is s, a joined list, without the entries that are in own or before it in s.
+func (s setting) without(own any) setting {
+	has, _ := own.([]string)
+	has = slices.Clip(has)
+	values, _ := s.value.([]string)
+	var add, from []string
+	for i, v := range values {
+		if !slices.Contains(has, v) {
+			has, add, from = append(has, v), append(add, v), append(from, s.from[i])
+		}
+	}
+	s.value, s.from = add, from
+	return s
 }
 
 // Loosening is the changes that loosen, held or not.
@@ -223,12 +264,12 @@ func decodeAs[T any](data json.RawMessage) (any, bool) {
 }
 
 // excludePath is the pattern of an entry of excludePaths, and false when the matcher
-// drops it. An entry of a policy is used as it is written. Any other is below root, and
+// drops it or cannot use what it reads. An entry of a policy is used as it is written. Any other is below root, and
 // false also when the matcher reads it as a path outside, or root is not absolute.
 func excludePath(root string, e Entry) (string, bool) {
 	if e.From == FromPolicy {
 		read, _ := redact.NewPaths([]string{e.Value})
-		return e.Value, len(read) == 1
+		return e.Value, len(read) == 1 && checkPathGlob(read[0]) == nil
 	}
 	if !filepath.IsAbs(root) {
 		return "", false
@@ -236,7 +277,7 @@ func excludePath(root string, e Entry) (string, bool) {
 	top := literal(filepath.Clean(root))
 	pattern := filepath.Join(top, filepath.FromSlash(strings.TrimSpace(e.Value)))
 	read, _ := redact.NewPaths([]string{pattern})
-	if len(read) != 1 {
+	if len(read) != 1 || checkPathGlob(read[0]) != nil {
 		return "", false
 	}
 	const sep = string(filepath.Separator)

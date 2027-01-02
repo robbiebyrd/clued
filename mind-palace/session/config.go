@@ -364,11 +364,21 @@ func LoadConfig(path string) Config { return LoadConfigWith(path, nil) }
 // absent file means defaults, and an unparsable one means defaults plus a
 // warning on the log.
 func LoadConfigWith(path string, layer func(*Config)) Config {
+	return loadConfig(path, layer, log.Printf)
+}
+
+// LoadConfigAgain is LoadConfigWith without its warnings, for a caller that loaded the file
+// before.
+func LoadConfigAgain(path string, layer func(*Config)) Config {
+	return loadConfig(path, layer, func(string, ...any) {})
+}
+
+func loadConfig(path string, layer func(*Config), warn func(format string, args ...any)) Config {
 	cfg := defaultConfig()
 	if raw, err := os.ReadFile(path); err == nil {
 		fromFile := cfg
 		if err := json.Unmarshal(raw, &fromFile); err != nil {
-			log.Printf("clued: ignoring config file %s, using defaults: %v", path, err)
+			warn("clued: ignoring config file %s, using defaults: %v", path, err)
 		} else {
 			cfg = fromFile
 		}
@@ -409,7 +419,7 @@ func LoadConfigWith(path string, layer func(*Config)) Config {
 		if cfg.Port == want {
 			want++
 		}
-		log.Printf("clued: otlpPort %d is the daemon's port; the OTLP receiver uses %d", cfg.OTLPPort, want)
+		warn("clued: otlpPort %d is the daemon's port; the OTLP receiver uses %d", cfg.OTLPPort, want)
 		cfg.OTLPPort = want
 	}
 	if v := os.Getenv("CLUED_STATUS_LINE"); v != "" {
@@ -501,7 +511,7 @@ func LoadConfigWith(path string, layer func(*Config)) Config {
 	if v := os.Getenv("CLUED_WAL_PATH"); v != "" {
 		cfg.WalPath = expandHome(v)
 	} else {
-		cfg.WalPath = walPath(cfg.WalPath, path)
+		cfg.WalPath = walPath(cfg.WalPath, path, warn)
 	}
 	cfg.TokenCache = filepath.Join(filepath.Dir(path), "server-token.json")
 	cfg.OTLPCertDir = otlptls.Dir(path)
@@ -509,7 +519,7 @@ func LoadConfigWith(path string, layer func(*Config)) Config {
 		cfg.OTLPCertDir = abs
 	}
 	setFromEnv(&cfg.SocketPath, "CLUED_SOCKET_PATH")
-	cfg.SocketPath = socketPath(cfg.SocketPath, path)
+	cfg.SocketPath = socketPath(cfg.SocketPath, path, warn)
 	return cfg
 }
 
@@ -528,10 +538,10 @@ func ticketProjects(configured []string) []string {
 // walPath (absolute, or ~/ expanded) or events.wal next to the file. A
 // relative one is ignored with a warning, for the reason socketPath gives,
 // as hooks/event-relay does.
-func walPath(configured, configPath string) string {
+func walPath(configured, configPath string, warn func(format string, args ...any)) string {
 	p := expandHome(configured)
 	if p != "" && !filepath.IsAbs(p) {
-		log.Printf("clued: ignoring walPath %q: not an absolute path or ~/…; using the default", configured)
+		warn("clued: ignoring walPath %q: not an absolute path or ~/…; using the default", configured)
 		p = ""
 	}
 	if p == "" {
@@ -557,13 +567,13 @@ func (c Config) Dir() string {
 // file; none on Windows. A relative configured path would resolve against
 // each process's own directory (the hooks run in the project), so it is
 // ignored with a warning and the default is used, as the hooks do.
-func socketPath(configured, configPath string) string {
+func socketPath(configured, configPath string, warn func(format string, args ...any)) string {
 	if !daemonsock.Supported() {
 		return ""
 	}
 	p := expandHome(configured)
 	if p != "" && !filepath.IsAbs(p) {
-		log.Printf("clued: ignoring socketPath %q: not an absolute path or ~/…; using the default", configured)
+		warn("clued: ignoring socketPath %q: not an absolute path or ~/…; using the default", configured)
 		p = ""
 	}
 	if p == "" {

@@ -429,7 +429,7 @@ func TestRenewGivesNothingOfAnotherLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, now := clock(t)
 			commit(t, s, 1, erin, fresh(answer("true", "project")))
-			want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now, Failed: name == "a failed fetch"}
+			want := reposettings.Copy{Identity: dana, Fetch: 1, OthersFetch: true, Checked: *now, Failed: name == "a failed fetch"}
 			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
 				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}

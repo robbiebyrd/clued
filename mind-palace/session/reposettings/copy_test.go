@@ -347,7 +347,7 @@ func TestA304ForAnotherRevisionRenewsNothing(t *testing.T) {
 			want := commit(t, s, 1, dana, tc.before)
 			*now = now.Add(time.Minute)
 			if !tc.keeps {
-				want = reposettings.Copy{Answer: nothing, Identity: tc.id, Fetch: 1}
+				want = reposettings.Copy{Answer: nothing, Identity: tc.id, Fetch: 1, OthersFetch: true}
 			}
 			want.Checked = *now
 			if got := commit(t, s, 2, tc.id, tc.then); !reflect.DeepEqual(got, want) {
@@ -434,9 +434,9 @@ func TestAnotherIdentitysCopyIsDroppedByAnyOutcome(t *testing.T) {
 		o    reposettings.Outcome
 		want reposettings.Copy // without Identity and Checked
 	}{
-		"Failed":   {reposettings.Outcome{Kind: reposettings.Failed}, reposettings.Copy{Answer: nothing, Fetch: 1, Failed: true}},
-		"NoRoute":  {reposettings.Outcome{Kind: reposettings.NoRoute}, reposettings.Copy{Answer: nothing, Fetch: 1, NotFoundUntil: start.Add(time.Hour)}},
-		"Same":     {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, reposettings.Copy{Answer: nothing, Fetch: 1}},
+		"Failed":   {reposettings.Outcome{Kind: reposettings.Failed}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true, Failed: true}},
+		"NoRoute":  {reposettings.Outcome{Kind: reposettings.NoRoute}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true, NotFoundUntil: start.Add(time.Hour)}},
+		"Same":     {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true}},
 		"Gone":     {reposettings.Outcome{Kind: reposettings.Gone}, reposettings.Copy{Answer: nothing, Fetch: 2}},
 		"NotFound": {reposettings.Outcome{Kind: reposettings.NotFound}, reposettings.Copy{Answer: nothing, Fetch: 2, NotFoundUntil: start.Add(time.Hour)}},
 		"Fresh":    {fresh(other), reposettings.Copy{Answer: other, Client: remote.Version, Fetch: 2, LastAnswered: start}},

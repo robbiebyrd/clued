@@ -5403,7 +5403,8 @@ own configuration is left. When a copy or the excluded folders cannot be read, t
 
 The copy is `<config dir>/repositories/<slug>.json`, mode 0600. It holds the
 answer, when it was given and the server's address with a hash of the credential,
-never the credential itself.
+never the credential itself. `fetch` is the number of the last request with the server's own word; `others_fetch` says that it was to
+another login, and that this one has had none yet, so that the copy says nothing of the folders that it excludes.
 
 **Excluded folders.** A folder that Clued Cloud excludes in one repository is
 excluded in every process of the machine, as an entry of its own `excludePaths` is:
@@ -5422,6 +5423,7 @@ in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
   `excludePaths` has: a workspace's or project's entry below `root`, a policy's as it is
   written. Left out when there is none. The file holds no note, no guidance and no other
   setting.
+- A path that is no valid UTF-8 is `{"base64": "<its bytes>"}` in place of the text, in `root` and in both lists.
 - `retired` is the folders that it excluded before and does not now, with the time; left
   out when there is none. They are excluded all the same: a session that was in one would
   else be sent, with its lines from there, and nobody was told. One that is excluded again
