@@ -2,6 +2,7 @@ package cli
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,9 +14,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -326,7 +329,28 @@ func storing(t *testing.T, r *claudeRelay, dir string) map[string][]string {
 		"code-sync": {"code-sync", "--path", dir}, "remember": {"memory", "remember", "called " + customer},
 		"memory run": {"memory", "run"}, "memory edit": {"memory", "edit"}, "memory import": {"memory", "import", memories},
 		"digest": {"digest"}, "links": {"links", claudeSession, "--add", "ACME-9"}, "otel-export": {"otel-export"},
+		"plan review": {"plan", "review", "0001", "--reviewer", "claude"}, // whose text goes to another company
 	}
+}
+
+// runStoring runs one of storing.
+func runStoring(t *testing.T, config string, args ...string) run {
+	t.Helper()
+	if args[0] != "plan" {
+		return runSessionConfig(t, config, args...)
+	}
+	app := New()
+	var out, errb bytes.Buffer
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
+	root := app.Root()
+	app.sess.configPath = config // which plan has no flag for
+	root.SetArgs(args)
+	code := 0
+	if err := root.Execute(); err != nil {
+		code = ExitCode(err)
+	}
+	app.close()
+	return run{code: code, stdout: out.String(), stderr: errb.String()}
 }
 
 func TestACommandThatStoresRefusesWhenTheFoldersAreNotKnown(t *testing.T) {
@@ -339,7 +363,7 @@ func TestACommandThatStoresRefusesWhenTheFoldersAreNotKnown(t *testing.T) {
 		damage(t, r.configPath, foldersFile)
 		for name, args := range commands {
 			r.requests()
-			got := runSessionConfig(t, r.configPath, args...)
+			got := runStoring(t, r.configPath, args...)
 			if got.code != 10 || got.stdout != "" || strings.Count(got.stderr, foldersFile) < 1 || !strings.Contains(got.stderr, "remove") || strings.Contains(got.stderr, r.configDir) {
 				t.Errorf("%s = %+v, want an error that names the file and not its folder", name, got)
 			}
@@ -361,8 +385,8 @@ func TestACommandThatStoresRefusesWhenTheFoldersAreNotKnown(t *testing.T) {
 // Each of these has a hook keep its capture back.
 func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 	type machine struct {
-		r         *claudeRelay
-		dir, path string
+		r              *claudeRelay
+		top, dir, path string // dir is a folder of the checkout top
 	}
 	for name, tc := range map[string]struct {
 		origin string
@@ -372,10 +396,10 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 		"git does not answer": {shopOrigin, func(t *testing.T, m machine) { gitThat(t, gitHangs) }, "no answer within"},
 		"git fails":           {shopOrigin, func(t *testing.T, m machine) { gitThat(t, "exit 128") }, "git does not name the repository"},
 		"the repository's configuration": {shopOrigin, func(t *testing.T, m machine) {
-			writeIn(t, filepath.Join(m.dir, "mind-palace.config.json"), "{")
+			writeIn(t, filepath.Join(m.top, "mind-palace.config.json"), "{")
 		}, errRepoConfig.Error()},
 		"the decisions": {"", func(t *testing.T, m machine) {
-			slug := strings.ToLower(filepath.Base(m.dir))
+			slug := strings.ToLower(filepath.Base(m.top))
 			keep(t, appFor(m.path), slug, masking(slug, `CUSTOMER-[0-9]+`, nil), time.Now())
 			damage(t, m.path, "repositories-allowed.json")
 		}, "decisions about checkouts"},
@@ -386,19 +410,56 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 		"another process has the lock": {shopOrigin, func(t *testing.T, m machine) {
 			t.Cleanup(holdCopies(t, m.r.configDir))
 		}, reposettings.ErrAskLater.Error()},
+		"whether the machine excludes the folder": {shopOrigin, func(t *testing.T, m machine) {
+			withConfig(t, m.path, map[string]any{"excludePaths": []string{t.TempDir()}})
+			// Only the exclusion asks the file system for the top folder; the rest asks for dir.
+			t.Cleanup(realpath.Replace(func(dir string) (string, error) {
+				if dir == m.top {
+					return "", syscall.EIO
+				}
+				return filepath.EvalSymlinks(dir)
+			}))
+		}, "whether the machine excludes the folder cannot be told"},
+		"the login changed": {shopOrigin, func(t *testing.T, m machine) {
+			m.r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				req.Header.Set("Authorization", "Bearer "+relayToken) // both logins are good
+				if req.URL.Path != reposettings.Path(shopSlug) {
+					return false
+				}
+				raw, err := os.ReadFile(m.path)
+				from, to := relayToken, "another-login"
+				if !bytes.Contains(raw, []byte(from)) {
+					from, to = to, from
+				}
+				if err == nil {
+					err = os.WriteFile(m.path, bytes.Replace(raw, []byte(from), []byte(to), 1), 0o600)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return true
+			}
+		}, errLoginChanged.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := checkout(t, tc.origin)
+			top := checkout(t, tc.origin)
+			dir := top
+			if name == "whether the machine excludes the folder" {
+				if dir = filepath.Join(top, "web"); os.Mkdir(dir, 0o700) != nil {
+					t.Fatal("no folder")
+				}
+			}
 			startIn(t, dir)
 			r := newClaudeRelay(t, nil)
 			r.line(dir, "line "+customer)
 			commands := storing(t, r, dir)
 			r.worked("s-worked", dir, "") // whose folder the digest goes by
 			commands["digest"] = []string{"digest", "--day", time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)}
-			tc.set(t, machine{r, dir, r.configPath})
+			tc.set(t, machine{r, top, dir, r.configPath})
 			for command, args := range commands {
 				r.requests()
-				got := runSessionConfig(t, r.configPath, args...)
+				got := runStoring(t, r.configPath, args...)
 				if slices.Contains([]string{"otel-export", "memory import"}, command) {
 					// Of every repository: the strictest settings, which need all copies.
 					if refused := strings.Contains(got.stderr, "nothing was stored or sent: a copy of the settings"); refused != (name == "a damaged copy") {
@@ -412,6 +473,9 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 				sent := r.requests()
 				if command == "digest" { // it reads which sessions there are
 					sent = slices.DeleteFunc(sent, func(s string) bool { return strings.HasSuffix(s, "/sessions/find") })
+				}
+				if name == "the login changed" { // while the command asked
+					sent = slices.DeleteFunc(sent, func(s string) bool { return s == "GET "+reposettings.Path(shopSlug) })
 				}
 				if len(sent) != 0 {
 					t.Errorf("%s sent %q", command, sent)

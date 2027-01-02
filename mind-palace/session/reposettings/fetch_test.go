@@ -489,6 +489,38 @@ func TestRenewDoesNotAskForWhatItCannotKeep(t *testing.T) {
 	}
 }
 
+// overAfter is a context whose time is over once Err was asked n times, without a word on
+// Done: what a wait for the lock sees that gets it at the last moment.
+type overAfter struct {
+	context.Context
+	n int
+}
+
+func (c *overAfter) Err() error {
+	if c.n--; c.n < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A request without time brings no answer, and would count as a server that gave none: the
+// data of the repository would go out.
+func TestRenewAsksLaterWhenTheWaitForTheLockTookTheTime(t *testing.T) {
+	s, _ := clock(t)
+	var asked atomic.Int32
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		result(quoted(t, answer("true", "project")))(w, r)
+	})
+	_, written, err := s.Renew(&overAfter{t.Context(), 1}, c, slug, dana, linkedTo(&dana))
+	if written || !errors.Is(err, reposettings.ErrAskLater) || asked.Load() != 0 {
+		t.Errorf("Renew = %v, %v after %d requests; want ErrAskLater before one", written, err, asked.Load())
+	}
+	if _, there := s.Read(slug); there || s.FailedLately(slug, dana) {
+		t.Error("it is kept as a server without an answer")
+	}
+}
+
 // The lock can also be taken while the request is under way.
 func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
 	a := answer("true", "project")
