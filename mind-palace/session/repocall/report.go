@@ -303,6 +303,9 @@ func (p *Process) notAccepted(res Report, state *State, untold error, notAsked s
 	case !c.NotFoundUntil.IsZero():
 		return "the server has no settings for repositories" + changed + ask + " again"
 	}
+	if p.Copies().FailedLately(state.Project.Slug, state.ID) { // nothing asks it before that (Renew)
+		return "the server gave no answer about this project less than a minute ago; once that minute is over, " + ask + " again"
+	}
 	return "the server gave no answer about this project; " + ask + " again"
 }
 

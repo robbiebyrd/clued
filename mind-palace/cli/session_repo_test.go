@@ -120,6 +120,21 @@ func TestRepoSettingsChangesNothingWithoutAFlag(t *testing.T) {
 	}
 }
 
+// Without a flag nothing may be written, so a folder that the copy let go since the last hook
+// is not in the report. It is with --refresh.
+func TestRefreshShowsAFolderThatNothingRetiredYet(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop := checkout(t, shopOrigin)
+	path := repoApp(t, srv.linked(nil)).sess.configPath
+	keep(t, appFor(path), shopSlug, excludingAnswer(shopSlug, "secret"), time.Now())
+	hookIn(t, path, shop)
+	keep(t, appFor(path), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+	folders, _ := repoSettings(t, path, shop, "--refresh")["folders"].([]any)
+	if len(folders) != 1 || folders[0].(map[string]any)["retired"] != true || folders[0].(map[string]any)["folder"] != folderIn(t, shop, "secret") {
+		t.Errorf("folders = %v, want the one that waits", folders)
+	}
+}
+
 func TestRefreshRenewsAndPrints(t *testing.T) {
 	srv := newSettingsServer(t)
 	shop := checkout(t, shopOrigin)
@@ -600,6 +615,15 @@ func TestAcceptSaysWhyAValueWaitsAndNamesAWayOutThatWorks(t *testing.T) {
 			answersSlug(r, slug)(http.StatusForbidden, `{"ok":false,"error":{"kind":"Forbidden","message":"no"}}`)
 			r.event("PostToolUse", dir, "ls")
 		}, []string{"the server refused the request"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"the server gave no answer a moment ago": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			answersSlug(r, slug)(http.StatusInternalServerError, "")
+			repoSettings(t, r.configPath, dir, "--refresh")
+		}, []string{"the server gave no answer", "less than a minute ago", "once that minute is over"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"the server gave no answer a while ago": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			answersSlug(r, slug)(http.StatusInternalServerError, "")
+			repoSettings(t, r.configPath, dir, "--refresh")
+			aMinuteLater(t, appFor(r.configPath), slug)
+		}, []string{"the server gave no answer"}, []string{"nobody", "no yes", "--allow", "minute"}, "--refresh"},
 		"nobody has asked": {func(*testing.T, *claudeRelay, string, string) {}, []string{"this machine has no answer"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
 		"another login's answer": {func(t *testing.T, r *claudeRelay, _, slug string) { damageLogin(t, r.configPath, slug) },
 			[]string{"another server or login"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
@@ -644,6 +668,12 @@ func TestAcceptSaysWhyAValueWaitsAndNamesAWayOutThatWorks(t *testing.T) {
 			}
 			if len(named) != 1 || named[0][1] != tc.flag {
 				t.Fatalf("%s\nnames %q, want %s", got.stderr, named, tc.flag)
+			}
+			if strings.Contains(got.stderr, "minute") { // and not before
+				if res := repoSettings(t, r.configPath, bare, tc.flag); !strings.Contains(fmt.Sprint(res["refresh"]), "nothing was asked") {
+					t.Errorf("%s within the minute: %v, want no request", tc.flag, res)
+				}
+				aMinuteLater(t, appFor(r.configPath), slug)
 			}
 			// The reason is over, and the command that was named is all it takes, with the yes
 			// that it may have to ask for.

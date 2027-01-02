@@ -6088,6 +6088,7 @@ applies. `session logout` and `config-pull` always go by the machine's own.
 repositories, whichever login it is from (section 11.3); with `--keep-config` only the config file stays as it is. When that request fails nothing else is done; a token that the server no longer knows and a server without the route are no failure. When
 something of the last step cannot be removed, the token is revoked and the config written all the same: the exit code is 10 and the message names the files to remove by hand. A request
 for settings that was running meanwhile writes nothing afterwards, also on a machine that stays linked. There the call that made it still goes by the answer (section 8, "When the data waits").
+There is one exception on a machine that stays linked: the numbers of the requests begin again at 1 after the logout, and when they have reached that of the request that was running before it ends, that one writes its copy, unless one with the same or a higher number has done so.
 
 `session repo-settings [--cwd dir] [--refresh] [--allow | --deny] [--accept]` prints what Clued Cloud sets for the repository of `--cwd` (the working
 directory by default), and what of it applies there:
@@ -6125,6 +6126,7 @@ directory by default), and what of it applies there:
 | `problem` | What could not be read, written or told; with `--refresh` it is in `hook.log` too |
 
 Without another flag it only reads: it writes no file, also not the folders of the copy to `repositories-folders.json`, and sends nothing.
+So `folders` lacks one that the copy excludes no longer when nothing has retired it yet, although it is still excluded: a hook, a command that stores, `--refresh` or `--accept` in the checkout does that, and the two flags show it.
 
 - `--refresh` asks the server first, for at most 10 seconds. Nothing is asked in local mode, on a machine that is not linked, less than a minute after a request that brought no answer, and
   for a folder in no repository or in the machine's own `excludePaths`. In a checkout that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
