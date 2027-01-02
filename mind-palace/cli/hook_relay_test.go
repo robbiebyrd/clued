@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -41,6 +42,14 @@ type relayServer struct {
 
 func newRelayServer(t *testing.T, store session.Store) *relayServer {
 	t.Helper()
+	return newRelayServerFor(t, store, relayToken)
+}
+
+// newRelayServerFor takes token alone. A test that waits for a whoami request needs one of its
+// own (rand.Text): the process remembers who answered it, by address and token
+// (ctxsource.ServerPrincipal), and an earlier server can have had the same port.
+func newRelayServerFor(t *testing.T, store session.Store, token string) *relayServer {
+	t.Helper()
 	s := &relayServer{requests: map[string]int{}}
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/whoami", auth.WhoamiHandlerWith("test", func(_ context.Context, p auth.Principal) string { return "clued:" + p.AccountID }))
@@ -48,7 +57,7 @@ func newRelayServer(t *testing.T, store session.Store) *relayServer {
 		p, ok := auth.FromContext(r.Context())
 		return p.AccountID, ok
 	}}))
-	h := auth.Middleware(stubTokenSource{token: relayToken, account: testAccount})(mux)
+	h := auth.Middleware(stubTokenSource{token: token, account: testAccount})(mux)
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.requests[r.Method+" "+r.URL.Path]++
@@ -656,8 +665,9 @@ func TestHookRelayDoesNotWarmForOtherEventsOrMissingDirectories(t *testing.T) {
 }
 
 func TestHookRelayWarmsAfterCodeSync(t *testing.T) {
-	srv := newRelayServer(t, memsession.New())
-	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	token := rand.Text()
+	srv := newRelayServerFor(t, memsession.New(), token)
+	configPath, _ := relayConfig(t, srv.srv.URL, token)
 	withConfig(t, configPath, map[string]any{"codeSync": true})
 	root, _ := warmProject(t, configPath)
 	for _, args := range [][]string{
