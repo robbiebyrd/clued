@@ -111,12 +111,17 @@ type Copy struct {
 }
 
 // GuidanceRevision is a hash of the guidance alone, and empty without any: what
-// Announce takes as the guidance that was shown.
+// Announce takes as the guidance that was shown. Who changed it and when do not count,
+// since an author's name goes with that person's rights while the guidance stays.
 func (a Answer) GuidanceRevision() string {
 	if len(a.Guidance) == 0 {
 		return ""
 	}
-	return Answer{Guidance: a.Guidance}.WithRevision().Revision
+	texts := make([]Text, len(a.Guidance))
+	for i, text := range a.Guidance {
+		texts[i] = Text{From: text.From, Name: text.Name, Text: text.Text}
+	}
+	return Answer{Guidance: texts}.WithRevision().Revision
 }
 
 // OutcomeKind is how a fetch ended.

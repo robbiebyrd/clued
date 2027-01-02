@@ -589,6 +589,40 @@ func TestTheGuidanceRevisionIsOfTheGuidanceAlone(t *testing.T) {
 	}
 }
 
+// Clued Cloud changes an author's label with that person's rights, which changes no guidance.
+func TestTheGuidanceRevisionIsOfItsScopeAndItsText(t *testing.T) {
+	two := func(change func(texts []reposettings.Text)) string {
+		texts := []reposettings.Text{
+			{From: "workspace", Name: "Acme", Text: "One.", UpdatedAt: start, UpdatedBy: "Dana"},
+			{From: "project", Name: "github.com/acme/shop", Text: "Two.", UpdatedAt: start, UpdatedBy: "Dana"},
+		}
+		change(texts)
+		return reposettings.Answer{Guidance: texts}.GuidanceRevision()
+	}
+	first := two(func([]reposettings.Text) {})
+	for name, tc := range map[string]struct {
+		change func(texts []reposettings.Text)
+		same   bool
+	}{
+		"another author": {func(texts []reposettings.Text) { texts[0].UpdatedBy = "a former member" }, true},
+		"another time":   {func(texts []reposettings.Text) { texts[0].UpdatedAt = start.Add(time.Hour) }, true},
+		"another text":   {func(texts []reposettings.Text) { texts[1].Text = "Three." }, false},
+		"another name":   {func(texts []reposettings.Text) { texts[0].Name = "Apex" }, false},
+		"another source": {func(texts []reposettings.Text) { texts[1].From = "workspace" }, false},
+	} {
+		if got := two(tc.change); (got == first) != tc.same {
+			t.Errorf("%s: the revision is %q, and was %q; want the same: %v", name, got, first, tc.same)
+		}
+	}
+	one := reposettings.Answer{Guidance: []reposettings.Text{{From: "workspace", Name: "Acme", Text: "One.", UpdatedAt: start, UpdatedBy: "Dana"}}}
+	if one.GuidanceRevision() == first {
+		t.Error("a guidance that went away did not change it")
+	}
+	if one.Guidance[0].UpdatedBy != "Dana" {
+		t.Error("the answer itself was changed")
+	}
+}
+
 func TestNotFoundWaitsAnHour(t *testing.T) {
 	s, now := clock(t)
 	commit(t, s, 1, dana, fresh(answer("true", "project")))
