@@ -96,6 +96,9 @@ type Process struct {
 	// HookSession is the session of the hook that this process is, "" for none (Problem).
 	// BeforeListeners sets it, not cli.
 	HookSession string
+	// call is when this hook or storing command began, and whose background run it is: what
+	// its own event tells the user does not apply in it. BeforeListeners and Settle set it.
+	call reposettings.Call
 	// NoRefresh keeps this process from starting the refresh of a stale copy: it is that
 	// refresh (Host.Refresh), or a command that is documented to contact nobody or to
 	// read only what is on this machine. The entrypoint sets it.
@@ -151,7 +154,7 @@ func (p *Process) machineConfig() (session.Config, error) {
 // Copies keeps the copies beside the config file. It gets the folder as it is: a
 // relative one, which a hook would look for in the repository, is refused there.
 func (p *Process) Copies() reposettings.Store {
-	return reposettings.Store{Dir: filepath.Dir(p.host.ConfigPath()), Unkept: &p.unkept}
+	return reposettings.Store{Dir: filepath.Dir(p.host.ConfigPath()), Unkept: &p.unkept, Call: p.call}
 }
 
 // Problem writes a problem with the settings of a repository to hook.log, once as long as

@@ -210,8 +210,11 @@ func TestAnAnnouncedValueAppliesFromTheNextCall(t *testing.T) {
 	h.answer(shopSlug, cloudAnswer(shopSlug))
 	h.run(session.AgentClaudeCode, "SessionStart", shop, "sid-1")
 	loosened := func(kind agenthook.Kind, background bool) bool {
-		app := appFor(h.path)
-		app.beforeListeners(t.Context(), repoEvent(kind, shop), background)
+		app, ev := appFor(h.path), repoEvent(kind, shop)
+		if kind == agenthook.KindSessionStart {
+			ev.Session.Source = "startup" // the one that run started
+		}
+		app.beforeListeners(t.Context(), ev, background)
 		cfg := app.sessionConfig()
 		if cfg.CodeSyncEnabled() != !cfg.RedactsAtCapture() {
 			t.Errorf("%s: one value applies without the other", kind)
@@ -250,6 +253,14 @@ func TestCodexGetsTheMessageWithItsFirstPrompt(t *testing.T) {
 	wantMessage(t, "the first prompt", message, cloudNotice)
 	if marks := h.copyOf(shopSlug).Announced; len(marks) != 2 || marks[0].Session != "s1" {
 		t.Errorf("marks = %+v", marks)
+	}
+	for turn, applies := range map[string]bool{"t1": false, "t2": true} {
+		app, ev := appFor(h.path), repoEvent(agenthook.KindPromptSubmitted, shop)
+		ev.Agent, ev.Session.ID, ev.Session.TurnID, ev.Session.Source = session.AgentCodex, "s1", turn, "startup" // as run has it
+		app.beforeListeners(t.Context(), ev, true)
+		if got := app.sessionConfig().CodeSyncEnabled(); got != applies {
+			t.Errorf("the capture of the prompt %s: code sync %v, want %v", turn, got, applies)
+		}
 	}
 	if !hookIn(t, h.path, shop).sessionConfig().CodeSyncEnabled() {
 		t.Error("the value does not apply after the user was told")

@@ -2,6 +2,8 @@ package repocall
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,6 +52,10 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 		return
 	}
 	p.HookSession = ev.Session.ID
+	p.call = reposettings.Call{Began: p.host.Now()}
+	if background {
+		p.call.Event = eventKey(ev)
+	}
 	limit := time.NewTimer(RenewTimeout)
 	defer limit.Stop()
 	ctx, cancel := context.WithTimeout(ctx, RenewTimeout-applyReserve)
@@ -90,6 +96,14 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 		}
 		p.Problem(problem)
 	}
+}
+
+// eventKey names an event so that both of its runs, which get the same payload, have the same
+// key, and no other event has: a prompt of Codex has a turn. Two starts of one session from the
+// same source look alike, and reposettings.HoldFor is for that. It holds nothing of a prompt.
+func eventKey(ev *agenthook.Event) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{ev.Agent, string(ev.Kind), ev.Session.ID, ev.Session.TurnID, ev.Session.Source}))
+	return hex.EncodeToString(sum[:8])
 }
 
 // waiting is the problem that makes the capture wait, and until when it does.
@@ -141,8 +155,7 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 	if err != nil {
 		return p.untoldFor(o, err, dir, id)
 	}
-	starts := ev.Kind == agenthook.KindSessionStart
-	renew := starts && !background
+	renew := !background && ev.Kind == agenthook.KindSessionStart
 	if background {
 		// Without an answer each call asks again, a minute after the last request: until there
 		// is one the data goes out by the machine's own configuration.
@@ -169,9 +182,7 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
-	// The capture of a session start runs beside the listener that tells the user of a value
-	// (Tell), or after it, so it is a call of that start as well.
-	state, err := p.at(ctx, place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: p.host.Now()})
+	state, err := p.at(ctx, place, id, reposettings.Use{Now: p.host.Now()})
 	// The folders that cannot be read have a word of their own (BeforeListeners).
 	if untold := p.unread(state, err); background && untold != nil && state.foldersErr == nil {
 		o.Problems = append(o.Problems, untold)

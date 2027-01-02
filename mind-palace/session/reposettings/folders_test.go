@@ -53,7 +53,11 @@ func wantRetired(t *testing.T, s reposettings.Store, id reposettings.Identity, w
 
 func freeFolders(t *testing.T, s reposettings.Store, id reposettings.Identity, shown ...reposettings.RetiredFolder) {
 	t.Helper()
-	if err := s.FreeFolders(t.Context(), id, shown, linkedTo(&id)); err != nil {
+	told := reposettings.Told{Event: "e1", At: start}
+	if s.Now != nil {
+		told.At = s.Now()
+	}
+	if err := s.FreeFolders(t.Context(), id, shown, told, linkedTo(&id)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -190,7 +194,7 @@ func TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed(t *testing.T) {
 	wantFolders(t, s, dana, "/new", "/stays")
 	wantRetired(t, s, dana)
 
-	// Nothing is left of a checkout that has none.
+	// Nothing is left of a checkout that has none, once no call goes without that any more.
 	keepFolders(t, s, dana, "/src/shop")
 	last, err := s.Retired(dana)
 	if err != nil {
@@ -198,8 +202,15 @@ func TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed(t *testing.T) {
 	}
 	freeFolders(t, s, dana, last...)
 	wantFolders(t, s, dana)
-	if data, err := os.ReadFile(foldersFile(s)); string(data) != "[]" || err != nil {
-		t.Errorf("the file holds %q, %v", data, err)
+	for _, step := range []struct {
+		after time.Duration
+		left  bool
+	}{{reposettings.HoldFor - time.Second, true}, {reposettings.HoldFor, false}} {
+		*now = start.Add(3*time.Hour + step.after)
+		keepFolders(t, s, dana, "/src/blog", step.after.String()) // a write
+		if data, err := os.ReadFile(foldersFile(s)); strings.Contains(string(data), "/src/shop") != step.left || err != nil {
+			t.Errorf("%v after it the file holds %q, %v", step.after, data, err)
+		}
 	}
 }
 
@@ -216,7 +227,7 @@ func TestAnotherLoginKeepsAndFreesNothing(t *testing.T) {
 			if err := s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/b"}, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
 				t.Errorf("KeepFolders = %v, want ErrNotLinked", err)
 			}
-			if err := s.FreeFolders(t.Context(), dana, shown, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
+			if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{At: start}, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
 				t.Errorf("FreeFolders = %v, want ErrNotLinked", err)
 			}
 			wantFolders(t, s, dana, "/a")
@@ -246,7 +257,7 @@ func wantUnknown(t *testing.T, s reposettings.Store) {
 	_, errs["Retired"] = s.Retired(dana)
 	errs["KeepFolders"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/a"}, linkedTo(&dana))
 	errs["KeepFolders of none"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, nil, linkedTo(&dana))
-	errs["FreeFolders"] = s.FreeFolders(t.Context(), dana, []reposettings.RetiredFolder{{Root: "/src/shop", Slug: slug, Folder: "/a"}}, linkedTo(&dana))
+	errs["FreeFolders"] = s.FreeFolders(t.Context(), dana, []reposettings.RetiredFolder{{Root: "/src/shop", Slug: slug, Folder: "/a"}}, reposettings.Told{At: start}, linkedTo(&dana))
 	for name, err := range errs {
 		if !errors.Is(err, reposettings.ErrFoldersUnknown) {
 			t.Errorf("%s = %v, want ErrFoldersUnknown", name, err)
@@ -657,4 +668,39 @@ func TestAllowedTellsDecisionsThatCannotBeRead(t *testing.T) {
 	if allowed, err := ask(); allowed || err == nil {
 		t.Errorf("a file that cannot be read: %v, %v; want an error", allowed, err)
 	}
+}
+
+// A folder that was freed stays excluded in the calls that go without that.
+func TestAFreedFolderIsFreeFromTheNextCallOn(t *testing.T) {
+	s, _ := clock(t)
+	keepFolders(t, s, dana, "/src/shop", "/a")
+	keepFolders(t, s, dana, "/src/shop")
+	shown, err := s.Retired(dana)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"e1", "e9"} { // two at the same time
+		if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{Event: event, At: start}, linkedTo(&dana)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantRetired(t, s, dana)
+	for _, step := range append(toldSteps, toldSteps[1]) {
+		s.Call = step.call
+		got, err := s.Folders(dana)
+		if err != nil || slices.Contains(got, "/a") != step.held {
+			t.Errorf("%s: %q, %v; want it excluded %v", step.name, got, err, step.held)
+		}
+		cfg, err := s.Strictest(filepath.Join(s.Dir, "config.json"), dana)
+		if err != nil || slices.Contains(cfg.ExcludePaths, "/a") != step.held {
+			t.Errorf("%s: the strictest settings exclude %q, %v; want it excluded %v", step.name, cfg.ExcludePaths, err, step.held)
+		}
+	}
+	s.Call = reposettings.Call{Began: start.Add(time.Minute), Event: "e9"}
+	wantFolders(t, s, dana, "/a")
+	// Once it is excluded again the telling is over.
+	s.Call = reposettings.Call{}
+	keepFolders(t, s, dana, "/src/shop", "/a")
+	keepFolders(t, s, dana, "/src/shop")
+	wantFolders(t, s, dana, "/a")
 }

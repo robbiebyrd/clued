@@ -23,6 +23,7 @@ func (p *Process) Settle(ctx context.Context, dir string) error {
 	if !linked {
 		return nil
 	}
+	p.begins()
 	cfg, err := p.machineConfig()
 	if err != nil {
 		return p.refused(err)
@@ -71,6 +72,14 @@ func (p *Process) Settle(ctx context.Context, dir string) error {
 	return nil
 }
 
+// begins is the start of a command that stores or sends. What a hook tells while it runs, as
+// the session start does beside which the backfill is started, does not apply in it.
+func (p *Process) begins() {
+	if p.call.Began.IsZero() {
+		p.call.Began = p.host.Now()
+	}
+}
+
 // refused is the error of a command that cannot tell by which settings it stores or sends.
 func (p *Process) refused(err error) error {
 	p.Cfg = nil
@@ -109,6 +118,7 @@ func (p *Process) SettleStrictest() error {
 	if !linked {
 		return nil
 	}
+	p.begins()
 	return p.settleStrictest(id)
 }
 

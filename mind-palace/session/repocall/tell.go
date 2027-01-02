@@ -18,9 +18,11 @@ import (
 const judgeTimeout = 150 * time.Millisecond * timescale.Factor
 
 // Telling is what one hook event tells of the settings that Clued Cloud gives its repository,
-// and what this machine records of that once the reply was written (Keep). A value that loosens applies once it is
-// recorded as shown, and a folder is captured again once it is freed, so both are only for what
-// the user gets with this very reply.
+// and what this machine records of that once the reply was written (Keep). A value that
+// loosens applies once it is recorded as shown, and a folder is captured again once it is
+// freed, so both are only for what the user gets with this very reply. Both begin with the
+// next call: the record names the event, and its background run goes by neither
+// (reposettings.Call).
 type Telling struct {
 	// The texts, "" for none: the notice of loosened values, the line for folders that are
 	// captured again, the guidance, and the question about the checkout.
@@ -32,6 +34,7 @@ type Telling struct {
 	Revision string                       // of Guidance, when it is not the one recorded
 	Asked    string                       // the session, when Question or Freed are for its first prompt alone
 	Free     []reposettings.RetiredFolder // those that Freed names, when it is for the user, and those that stay excluded
+	event    string                       // eventKey of the event that tells
 }
 
 // Context is the text for the agent.
@@ -72,7 +75,7 @@ func (p *Process) Tell(ctx context.Context, ev *agenthook.Event, agent agenthook
 		return Telling{}
 	}
 	a, id := r.Applied, ev.Session.ID
-	t := Telling{ToUser: shows(ev.Kind)}
+	t := Telling{ToUser: shows(ev.Kind), event: eventKey(ev)}
 	unannounced := a.Unannounced()
 	if starts || len(unannounced) > 0 {
 		t.Notice = reposettings.Notice(a)
@@ -170,6 +173,11 @@ func (p *Process) Keep(ctx context.Context, t Telling) {
 	if now, linked := current(); !linked || now != r.ID {
 		return
 	}
+	told := reposettings.Told{Event: t.event, At: p.host.Now()}
+	shown := slices.Clone(t.Shown)
+	for i := range shown {
+		shown[i].Told = told
+	}
 	write := func(do func() error) {
 		err := errNoTime
 		if ctx.Err() == nil {
@@ -180,10 +188,10 @@ func (p *Process) Keep(ctx context.Context, t Telling) {
 		}
 	}
 	if len(t.Free) > 0 {
-		write(func() error { return store.FreeFolders(ctx, r.ID, t.Free, current) })
+		write(func() error { return store.FreeFolders(ctx, r.ID, t.Free, told, current) })
 	}
 	if len(t.Shown) > 0 || t.Revision != "" || t.Asked != "" {
-		write(func() error { return store.Announce(ctx, r.Project.Slug, r.ID, t.Shown, t.Revision, t.Asked) })
+		write(func() error { return store.Announce(ctx, r.Project.Slug, r.ID, shown, t.Revision, t.Asked) })
 	}
 }
 

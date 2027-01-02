@@ -446,10 +446,11 @@ off, content captured, a larger file size) is held back until clued has told you
 clued cloud changed what leaves this machine in this repository: codeSync on (project github.com/acme/shop, machine: off); redactAtCapture off (workspace "Acme", machine: on). CLUED_CODE_SYNC and CLUED_REDACT_AT_CAPTURE override it.
 ```
 
-- Claude Code shows you this at a session start. The value applies from the next hook of
-  that session on; the session start itself is still captured with your own value.
-- Codex shows no message of a hook at a session start, so it comes with your first prompt,
-  and the value applies after that.
+- Claude Code shows you this at a session start. Codex shows no message of a hook at a
+  session start, so there it comes with your first prompt.
+- The value applies from the next hook on, in this session and in others. The session start or
+  the prompt that told you is still captured with your own value, and so is what clued sends with it,
+  such as an event that was waiting.
 - You see it again when a value in it is new or changes, or comes from another source. Your agent
   gets the line at each session start. Nothing that Clued Cloud sets turns it off.
 - To keep your own value, set the variable that the line names. It wins over the config file and
@@ -465,13 +466,16 @@ clued cloud changed what leaves this machine in this repository: codeSync on (pr
 
 **A folder that is captured again.** When Clued Cloud no longer excludes a folder, it stays
 excluded until a line of the same message has named it: `clued cloud no longer excludes
-"/src/shop/fixtures" on this machine; …`. Sessions in it are captured from then on, also
-those that were in it before. To keep them out, add the folder to your own `excludePaths`
+"/src/shop/fixtures" on this machine; …`. The session start or the prompt that showed you the
+line sends nothing of the folder. From the next hook on sessions in it are captured, also
+those that were in it before; the import of older sessions that a start of Claude Code also begins
+can send them too when it begins after the line was shown. To keep them out, add the folder to your own `excludePaths`
 before you start a session; the line then does not come.
 
 **A question about a checkout.** When the project of a folder is not from its git origin but from
 a configuration file or the folder's name, nothing of the settings applies there until you
-decide. The message names the project, whose settings they are and the two commands.
+decide. When Clued Cloud has a setting, a note or a guidance for that project, a message names
+the project, whose settings they are and the two commands.
 Claude Code shows it at each session start until then, Codex once a session.
 
 **Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each

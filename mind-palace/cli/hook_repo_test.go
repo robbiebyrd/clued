@@ -866,7 +866,7 @@ func TestAnAnswerWithoutTheFolderKeepsItUntilItIsFreed(t *testing.T) {
 			}
 			id, _ := reposettings.IdentityOf(app.ownSessionConfig())
 			current := func() (reposettings.Identity, bool) { return id, true }
-			if err := app.proc.Copies().FreeFolders(t.Context(), id, shown, current); err != nil {
+			if err := app.proc.Copies().FreeFolders(t.Context(), id, shown, reposettings.Told{At: time.Now()}, current); err != nil {
 				t.Fatal(err)
 			}
 			wantExcluded(t, hookIn(t, path, blog))

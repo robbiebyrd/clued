@@ -36,6 +36,15 @@ type projectFolders struct {
 type retired struct {
 	Folder string
 	Since  time.Time
+	// Told is the events that told the user that it is free, none while nobody did. It is
+	// excluded in the calls that go without that (Call), and its entry goes with the next
+	// write once it can hold none.
+	Told []Told
+}
+
+// over reports whether nothing of r is needed at now.
+func (r retired) over(now time.Time) bool {
+	return len(r.Told) > 0 && !slices.ContainsFunc(r.Told, func(t Told) bool { return now.Sub(t.At).Abs() < HoldFor })
 }
 
 // MarshalJSON writes each path so that it comes back byte for byte (pathText).
@@ -45,7 +54,7 @@ func (p projectFolders) MarshalJSON() ([]byte, error) {
 		w.Folders = append(w.Folders, pathText(folder))
 	}
 	for _, r := range p.Retired {
-		w.Retired = append(w.Retired, retiredOnDisk{pathText(r.Folder), r.Since})
+		w.Retired = append(w.Retired, retiredOnDisk{pathText(r.Folder), r.Since, r.Told})
 	}
 	return json.Marshal(w)
 }
@@ -61,7 +70,7 @@ func (p *projectFolders) UnmarshalJSON(data []byte) error {
 		p.Folders = append(p.Folders, string(folder))
 	}
 	for _, r := range w.Retired {
-		p.Retired = append(p.Retired, retired{string(r.Folder), r.Since})
+		p.Retired = append(p.Retired, retired{string(r.Folder), r.Since, r.Told})
 	}
 	return nil
 }
@@ -78,6 +87,7 @@ type foldersOnDisk struct {
 type retiredOnDisk struct {
 	Folder pathText  `json:"folder"`
 	Since  time.Time `json:"since"`
+	Told   []Told    `json:"told,omitempty"`
 }
 
 // pathText is a path in JSON: a string, and {"base64": "…"} for one that is no valid
@@ -131,7 +141,7 @@ func (p projectFolders) with(folders []string, now time.Time) projectFolders {
 	}
 	for _, folder := range p.Folders {
 		if !slices.Contains(folders, folder) {
-			old = append(old, retired{folder, now})
+			old = append(old, retired{Folder: folder, Since: now})
 		}
 	}
 	slices.SortFunc(old, func(a, b retired) int { return cmp.Compare(a.Folder, b.Folder) })
@@ -167,7 +177,8 @@ func sortedOnce(folders []string) []string {
 }
 
 // Folders is the folders that this machine keeps for the login id, of every checkout and
-// project, the retired ones too, sorted, each once. It is nil without the file and for a
+// project, the retired ones too, sorted, each once. One that was freed is among them as long
+// as s.Call goes without that. It is nil without the file and for a
 // file of another login, and ErrFoldersUnknown (wrapped) for one that cannot be read.
 func (s Store) Folders(id Identity) ([]string, error) {
 	list, err := s.known()
@@ -176,21 +187,26 @@ func (s Store) Folders(id Identity) ([]string, error) {
 		if p.Identity == id {
 			folders = append(folders, p.Folders...)
 			for _, r := range p.Retired {
-				folders = append(folders, r.Folder)
+				if len(r.Told) == 0 || s.Call.holdsAny(r.Told) {
+					folders = append(folders, r.Folder)
+				}
 			}
 		}
 	}
 	return sortedOnce(folders), err
 }
 
-// Retired is those of Folders that no longer are in the answer they came with, by root,
-// slug and folder. The error is that of Folders.
+// Retired is those of Folders that no longer are in the answer they came with and that were
+// not freed, by root, slug and folder. The error is that of Folders.
 func (s Store) Retired(id Identity) ([]RetiredFolder, error) {
 	list, err := s.known()
 	var folders []RetiredFolder
 	for _, p := range list {
 		if p.Identity == id {
 			for _, r := range p.Retired {
+				if len(r.Told) > 0 {
+					continue
+				}
 				still := slices.ContainsFunc(list, func(o projectFolders) bool { return o.Identity == id && slices.Contains(o.Folders, r.Folder) })
 				folders = append(folders, RetiredFolder{Root: p.Root, Slug: p.Slug, Folder: r.Folder, Since: r.Since, StillExcluded: still})
 			}
@@ -265,23 +281,27 @@ func (s Store) KeepFolders(ctx context.Context, id Identity, root, slug string, 
 	})
 }
 
-// FreeFolders removes the folders of shown, as Retired gave them when the user was told. One that
-// was excluded again since stays, also when it is retired once more. The errors are those
-// of KeepFolders.
-func (s Store) FreeFolders(ctx context.Context, id Identity, shown []RetiredFolder, current func() (Identity, bool)) error {
+// FreeFolders lets go the folders of shown, as Retired gave them when the user was told. They
+// are excluded no longer but in the calls that go without what told says (Call). One that was
+// excluded again since stays, also when it is retired once more. The errors are those of
+// KeepFolders.
+func (s Store) FreeFolders(ctx context.Context, id Identity, shown []RetiredFolder, told Told, current func() (Identity, bool)) error {
 	return s.changeFolders(ctx, id, current, func(list []projectFolders) ([]projectFolders, bool) {
 		changed := false
 		for i, p := range list {
 			if p.Identity != id {
 				continue
 			}
-			left := slices.DeleteFunc(slices.Clone(p.Retired), func(r retired) bool {
-				return slices.ContainsFunc(shown, func(f RetiredFolder) bool {
+			list[i].Retired = slices.Clone(p.Retired)
+			for j, r := range p.Retired {
+				named := slices.ContainsFunc(shown, func(f RetiredFolder) bool {
 					return f.Root == p.Root && f.Slug == p.Slug && f.Folder == r.Folder && f.Since.Equal(r.Since)
 				})
-			})
-			changed = changed || len(left) < len(p.Retired)
-			list[i].Retired = left
+				if named && !slices.ContainsFunc(r.Told, func(t Told) bool { return t.Event == told.Event }) {
+					list[i].Retired[j].Told = append(slices.Clip(r.Told), told)
+					changed = true
+				}
+			}
 		}
 		return list, changed
 	})
@@ -289,7 +309,8 @@ func (s Store) FreeFolders(ctx context.Context, id Identity, shown []RetiredFold
 
 // changeFolders writes what change makes of the file's entries, unless it reports no
 // change. It asks once without the lock, and then again under it. A write drops the
-// entries of another login than id, and those without a folder.
+// entries of another login than id, those without a folder, and the freed folders that no call
+// can go without any more.
 func (s Store) changeFolders(ctx context.Context, id Identity, current func() (Identity, bool), change func([]projectFolders) ([]projectFolders, bool)) error {
 	if err := s.checkDir(); err != nil {
 		return err
@@ -315,6 +336,10 @@ func (s Store) changeFolders(ctx context.Context, id Identity, current func() (I
 	list, changed := change(list)
 	if !changed {
 		return nil
+	}
+	now := s.now()
+	for i := range list {
+		list[i].Retired = slices.DeleteFunc(list[i].Retired, func(r retired) bool { return r.over(now) })
 	}
 	data, err := json.Marshal(slices.DeleteFunc(list, func(p projectFolders) bool { return p.Identity != id || !p.sound() }))
 	if err != nil {

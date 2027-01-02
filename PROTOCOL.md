@@ -464,7 +464,7 @@ Each call works in this order, with and without `--background`:
    the copy applies without a yes to it for that checkout. In this release no command records such a yes, so nothing of a copy
    applies in these repositories yet. A value that would let
    more be captured or sent than the machine's own is held back until the listener `cloud-settings` (below) has told the user of it. It applies from the next
-   call on, and to no session start of the session in which it was told, in neither of its runs. More than 24
+   call on, and not to the event that told of it, in neither of its runs. More than 24
    hours after the server's last answer only the values that tighten and the
    joined lists apply. The folders that the copy excludes, also one that the machine's own `excludePaths` has, are kept for
    the other processes, and theirs are in this configuration too. An event from a folder
@@ -1004,7 +1004,7 @@ the settings that Clued Cloud gives the repository of the event (section 8), in 
 | The notice: `clued cloud changed what leaves this machine in this repository: <key> <value> (<source>, machine: <own value>); … <variables> override it.` | A value of the copy lets more be captured or sent than the machine's own, held back or not | The agent at each session start; the user when a value in it is new, or has another value or source |
 | The line for folders: `clued cloud no longer excludes "<folder>" on this machine; sessions there are captured from now on, also those that were in it before.` | A folder is retired (section 8, "Excluded folders") and nothing else excludes it | The agent and the user. At most ten folders, and how many are left for the next session start |
 | The guidance: `Guidance for this repository from clued cloud, written by …`, and each part set in | The copy has a guidance, it is not older than 24 hours, and `cloudContext` is not off | The agent at each session start. The first line also says `It changed since the last session here.` when it is not the one shown last |
-| The question: `clued cloud has settings for <project> from <whose>. …` | The project is not from a git origin, the copy's answer sets something, and there is neither a yes nor a no to it for this checkout | The user |
+| The question: `clued cloud has settings for <project> from <whose>. …` | The project is not from a git origin, the copy's answer has a setting, a note or a guidance, and there is neither a yes nor a no to it for this checkout | The user |
 
 The context is the notice, the line for folders and the guidance, joined by a blank line, after the
 status review and before the prime report, which gets what is left of the agent's
@@ -1018,6 +1018,14 @@ it away, and `cloudContext` only the guidance. When the user is told depends on 
 | `SessionStart`, recorded | the new values as announced, the guidance as shown, the named folders as free | the guidance as shown |
 | `UserPromptSubmit` | nothing | new values and folders as context and message, the question as message. The values are recorded as announced and the named folders as free. Folders and question come with one prompt of a session, the first that has any |
 
+- **What an event tells the user applies from the next call on**, that is for every hook call, of this session or another, and every command that begins after the telling
+  was recorded. The event that tells of a value, or that names a folder, goes by neither: not in the run that the agent waits for, not in its background run, whichever of the two
+  comes first, and not for a waiting event or a file of another checkout that it sends. So Claude Code's session start and Codex's prompt that tell are
+  captured by the machine's own value, and nothing of a folder that they name is sent with them. A call that was running meanwhile goes without it too.
+  `session backfill`, which `hooks/session-start` starts beside the event, is a command of its own: it goes by what was told when it begins after the record.
+- For that the record names the event, by a hash of the agent, the kind, the session, the turn and the source of a start, and the time. Both runs
+  of an event have the same hash. It holds a call back only within 10 minutes of the telling: a session that is resumed or compacted twice in that time has two
+  events that look alike, and the background run of the second then goes without it as well.
 - A value that loosens applies once it is recorded as announced, and a named folder is captured again once it is free, so both are recorded by the call that gives
   the text to the user and by no other. A retired folder that something else still excludes, such as the machine's own
   `excludePaths`, is let go at a session start without a word, for either agent: nothing changes for it.
@@ -5515,7 +5523,7 @@ answer, when it was given and the server's address with a hash of the credential
 never the credential itself. `fetch` is the number of the last request with the server's own word; `others_fetch` says that it was to
 another login, and that this one has had none yet, so that the copy says nothing of the folders that it excludes.
 It also holds what this machine told of the answer (section 2.6, the listener `cloud-settings`): `announced`, the values that loosen and that the user was told of,
-each with its key, value, source and session; `guidance_shown`, a hash of the guidance that was shown last; and `asked_session`, the last session in which a
+each with its key, value, source and session, and with the event that told of it and when (`event`, `at`); `guidance_shown`, a hash of the guidance that was shown last; and `asked_session`, the last session in which a
 prompt asked about the checkout or named folders. A value of `announced` that a later answer no longer has is dropped, and an answer of another workspace or account drops all of them.
 
 **Excluded folders.** A folder that Clued Cloud excludes in one repository is
@@ -5525,7 +5533,7 @@ in. That begins when a hook has run in that checkout with the copy there, since 
 
 ```json
 [{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "slug": "github.com__acme__shop",
-  "folders": ["/src/shop/fixtures/customers"], "retired": [{"folder": "/src/shop/old", "since": "<RFC3339>"}]}]
+  "folders": ["/src/shop/fixtures/customers"], "retired": [{"folder": "/src/shop/old", "since": "<RFC3339>", "told": [{"event": "<hash>", "at": "<RFC3339>"}]}]}]
 ```
 
 - There is one entry for each server and login, checkout (`root`, its top folder) and
@@ -5539,8 +5547,9 @@ in. That begins when a hook has run in that checkout with the copy there, since 
 - `retired` is the folders that it excluded before and does not now, with the time; left
   out when there is none. They are excluded all the same: a session that was in one would
   else be sent, with its lines from there, and nobody was told. One that is excluded again
-  goes back to `folders`. The listener `cloud-settings` removes one from the list with the message that names it, or without a word when something else
-  excludes the folder all the same (section 2.6). No command does in this release. Another login ends it, as its entry then counts for nothing.
+  goes back to `folders`. The listener `cloud-settings` lets one go with the message that names it, or without a word when something else
+  excludes the folder all the same (section 2.6): the entry gets `told`, the events that said so and when. It is then excluded only in the calls that go without what these told,
+  and the next write after 10 minutes removes it. No command does in this release. Another login ends it, as its entry then counts for nothing.
   `session logout` leaves this file on disk in this release, with the copies and the decisions: in local mode nothing reads them, and after
   a login with another credential they count for nothing.
 - A hook writes the file, under the lock of the copies, when the copy for the repository of

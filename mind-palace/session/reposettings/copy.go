@@ -92,6 +92,7 @@ type Mark struct {
 	Value   json.RawMessage `json:"value"`
 	From    string          `json:"from"`
 	Session string          `json:"session"` // the one it was announced in
+	Told
 }
 
 // Copy is what a client keeps of a repository's settings.
@@ -152,6 +153,7 @@ type Store struct {
 	LockWait time.Duration    // 0 is 500 ms
 	Client   string           // the version of this client; empty is remote.Version
 	Unkept   *Unkept          // of this process; nil keeps none
+	Call     Call             // the one that asks; Folders goes by it
 }
 
 // Unkept is the copies with the server's own word that could not be written, for the process
@@ -439,7 +441,8 @@ func sameValue(a, b json.RawMessage) bool {
 // shown, the guidance by its GuidanceRevision, and asked, the session in which a prompt
 // put the question about the checkout or named folders that are captured again. An empty
 // one leaves what is recorded. Of the first two it records only what the copy still
-// holds, and nothing at all when there is no copy of id.
+// holds, and nothing at all when there is no copy of id. A value that two events told at the
+// same time has a mark of each, as it holds for the runs of both.
 func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []Mark, guidance, asked string) error {
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -452,7 +455,7 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	}
 	for _, m := range shown {
 		known := slices.ContainsFunc(c.Announced, func(k Mark) bool {
-			return k.Key == m.Key && k.From == m.From && sameValue(k.Value, m.Value)
+			return k.Key == m.Key && k.From == m.From && sameValue(k.Value, m.Value) && k.Event == m.Event
 		})
 		if !known && c.Answer.holds(m) {
 			c.Announced = append(c.Announced, m)

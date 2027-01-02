@@ -41,7 +41,7 @@ func (p *Process) strictest(dir string, id reposettings.Identity) (*State, error
 }
 
 // StateFor is the settings of the repository that dir is in, from the copy on disk,
-// over the machine's own configuration. use says when they are used; Root and Allowed
+// over the machine's own configuration. use says when they are used; Root, Allowed and Call
 // are filled in here. It is nil when the machine is not linked to a server, and after
 // a problem, which is in hook.log.
 func (p *Process) StateFor(ctx context.Context, dir string, use reposettings.Use) *State {
@@ -72,7 +72,7 @@ func (p *Process) at(ctx context.Context, place Place, id reposettings.Identity,
 	r := &State{Dir: place.Dir, Root: place.Root, Project: place.Project, ID: id}
 	store := p.Copies()
 	r.Copy, r.Has = store.Read(r.Project.Slug)
-	use.Root = r.Root
+	use.Root, use.Call = r.Root, p.call
 	use.Allowed = r.Project.Source == clientcfg.ProjectFromOrigin
 	var err error
 	if !use.Allowed && r.Has {

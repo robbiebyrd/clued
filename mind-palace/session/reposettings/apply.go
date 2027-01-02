@@ -23,11 +23,10 @@ const (
 
 // Use is where and when the settings are used.
 type Use struct {
-	Allowed      bool   // the checkout needs no yes, or has one
-	Root         string // the repository's top folder, an absolute path
-	Session      string // the agent's session, if any
-	SessionStart bool   // this call is a start of Session
-	Now          time.Time
+	Allowed bool   // the checkout needs no yes, or has one
+	Root    string // the repository's top folder, an absolute path
+	Call    Call
+	Now     time.Time
 }
 
 // Change is a key that the answer sets to another value than the machine has. Its
@@ -41,7 +40,7 @@ type Change struct {
 	// answer added, in their order.
 	From    []string
 	Loosens bool // Value lets more be captured or sent than Own
-	Held    bool // Value does not apply yet: it loosens and was not announced before this call
+	Held    bool // Value does not apply yet: it loosens and was not announced before this call (Call)
 	// Skipped is the entries of excludePaths, as the answer has them, that are not in
 	// Value, since the matcher drops them or reads them as a path outside the
 	// repository. With nothing but skipped entries Value is Own.
@@ -50,7 +49,7 @@ type Change struct {
 	// captureLinks and codeSync, with every other value that loosens.
 	Brings []string
 
-	announced bool // there is a mark for it, if only of this session start
+	announced bool // there is a mark for it, if only one that does not count in this call
 }
 
 // Applied is a machine's configuration with the settings of a repository over it.
@@ -125,7 +124,7 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 			}
 		}
 		if change.Loosens {
-			change.announced, change.Held = c.announced(change.Key, use)
+			change.announced, change.Held = c.announced(change.Key, use.Call)
 		}
 		if !change.Held {
 			applied = append(applied, s)
@@ -180,8 +179,8 @@ func (a Applied) Loosening() []Change {
 	return loosening
 }
 
-// Unannounced is a mark, without its session, for each change that is held because it
-// was never announced. One that this very session start announced has its mark.
+// Unannounced is a mark, without its session and its Told, for each change that is held
+// because it was never announced.
 func (a Applied) Unannounced() []Mark {
 	var marks []Mark
 	for _, c := range a.Changes {
@@ -195,18 +194,15 @@ func (a Applied) Unannounced() []Mark {
 
 // announced reports whether a mark names key with the value and the source it has in
 // the answer, and whether the value is held all the same, as without a mark, because
-// it was announced only in the session start that use is a call of.
-func (c Copy) announced(key string, use Use) (marked, held bool) {
-	held = true
+// one of them does not count in the call yet.
+func (c Copy) announced(key string, call Call) (marked, held bool) {
 	for _, m := range c.Announced {
 		if m.Key == key && c.Answer.holds(m) {
 			marked = true
-			if !use.SessionStart || m.Session != use.Session {
-				held = false
-			}
+			held = held || call.holds(m.Told)
 		}
 	}
-	return marked, held
+	return marked, held || !marked
 }
 
 // accepted is the settings of a that Accept takes, in the order of Keys. A copy may be

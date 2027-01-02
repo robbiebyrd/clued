@@ -129,8 +129,9 @@ func TestTheStartThatTellsOfAValueIsCapturedWithoutIt(t *testing.T) {
 	for i, tc := range []struct {
 		kind    agenthook.Kind
 		id      string
+		source  string
 		applies bool
-	}{{start, "s1", false}, {start, "s1", false}, {prompt, "s1", true}, {start, "s2", true}} {
+	}{{start, "s1", "", false}, {start, "s1", "", false}, {prompt, "s1", "", true}, {start, "s1", "compact", true}, {start, "s2", "", true}} {
 		if i == 1 { // the first capture ran before the record was written
 			told.Keep(t.Context(), got)
 			if len(m.copyOf(shopSlug).Announced) != 1 {
@@ -139,10 +140,52 @@ func TestTheStartThatTellsOfAValueIsCapturedWithoutIt(t *testing.T) {
 		}
 		p := m.call()
 		p.LoadMachine()
-		p.BeforeListeners(t.Context(), &agenthook.Event{Agent: session.AgentClaudeCode, Kind: tc.kind, Session: agenthook.Session{ID: tc.id, CWD: shop}}, true, (*Process).LookUp)
+		p.BeforeListeners(t.Context(), &agenthook.Event{Agent: session.AgentClaudeCode, Kind: tc.kind, Session: agenthook.Session{ID: tc.id, CWD: shop, Source: tc.source}}, true, (*Process).LookUp)
 		if got := p.Config().CodeSyncEnabled(); got != tc.applies {
-			t.Errorf("the capture of %s of %s: codeSync %v, want %v", tc.kind, tc.id, got, tc.applies)
+			t.Errorf("the capture of %s %s of %s: codeSync %v, want %v", tc.kind, tc.source, tc.id, got, tc.applies)
 		}
+	}
+}
+
+// A call that ran while the user was told goes without it to its end, also for the data of a
+// checkout that it looks at later: an earlier event's capture, and the backfill that is started
+// beside a session start.
+func TestACallThatRanWhileTheUserWasToldGoesWithoutIt(t *testing.T) {
+	for name, begin := range map[string]func(t *testing.T, m *machine, dir string) *Process{
+		"a hook": func(t *testing.T, m *machine, dir string) *Process {
+			p := m.call()
+			p.LoadMachine()
+			p.BeforeListeners(t.Context(), &agenthook.Event{Agent: session.AgentClaudeCode, Kind: agenthook.KindToolPost, Session: agenthook.Session{ID: "s0", CWD: dir}}, true, (*Process).LookUp)
+			return p
+		},
+		"a command": func(t *testing.T, m *machine, dir string) *Process {
+			p := m.call()
+			if err := p.Settle(t.Context(), dir); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, shop, _ := freed(t, nil, "web")
+			clone := checkout(t, shopOrigin)
+			m.answers[shopSlug] = loosens(shopSlug)
+			early := begin(t, m, shop)
+			if got := m.tells(session.AgentClaudeCode, start, shop, "s1"); got.Notice == "" || got.Freed == "" {
+				t.Fatalf("told = %+v", got)
+			}
+			late := begin(t, m, shop)
+			for _, step := range []struct {
+				name    string
+				p       *Process
+				applies bool
+			}{{"the one that ran", early, false}, {"the next", late, true}} {
+				cfg, err := step.p.ConfigFor(t.Context(), clone)
+				if err != nil || cfg.CodeSyncEnabled() != step.applies || (len(cfg.ExcludePaths) == 0) != step.applies {
+					t.Errorf("%s: code sync %v, excluded %q, %v; want what was told to apply %v", step.name, cfg.CodeSyncEnabled(), cfg.ExcludePaths, err, step.applies)
+				}
+			}
+		})
 	}
 }
 
