@@ -397,6 +397,13 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 			for command, args := range commands {
 				r.requests()
 				got := runSessionConfig(t, r.configPath, args...)
+				if slices.Contains([]string{"digest", "otel-export", "memory import"}, command) {
+					// Sessions of every repository: the strictest settings, which need all copies.
+					if refused := strings.Contains(got.stderr, "nothing was stored or sent: a copy of the settings"); refused != (name == "a damaged copy") {
+						t.Errorf("%s = %+v", command, got)
+					}
+					continue
+				}
 				if got.code != 10 || got.stdout != "" || !strings.Contains(got.stderr, tc.why) || !strings.Contains(got.stderr, "nothing was stored or sent") || strings.Contains(got.stderr, r.configDir) {
 					t.Errorf("%s = %+v, want the reason %q", command, got, tc.why)
 				}

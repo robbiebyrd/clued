@@ -304,11 +304,15 @@ func startMemoryFor(cfg session.Config, ev *agenthook.Event) error {
 	if ev.Session.ID == "" || os.Getenv(session.MemoryOffEnv) == "off" || cfg.Memory.Engine == "off" {
 		return nil
 	}
+	args := []string{"session", "memory", "run", "--session", ev.Session.ID}
+	if ev.Session.CWD != "" { // whose settings apply; this process can run in another folder
+		args = append(args, "--cwd", ev.Session.CWD)
+	}
 	switch ev.Kind {
 	case agenthook.KindSessionEnd:
-		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--delay", "10s"})
+		return startMemoryRun(append(args, "--quiet", "--delay", "10s"))
 	case agenthook.KindCompactPre:
-		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--checkpoint"})
+		return startMemoryRun(append(args, "--quiet", "--checkpoint"))
 	}
 	return nil
 }

@@ -345,7 +345,8 @@ func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) b
 // renewPlace asks the server for the settings of the repository at place, for a call of a
 // machine linked as id, and reports whether the outcome is in the copy. It asks nothing
 // for a folder that the machine's own excludePaths cover, and not now when that cannot be
-// told: not even the name of such a repository leaves the machine. A server that gave no answer is no error; the copy has
+// told: not even the name of such a repository leaves the machine. Nor does it in an
+// engine's own run, which cannot ask now. A server that gave no answer is no error; the copy has
 // the time.
 func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.Identity) (how renewal, written bool, err error) {
 	own := a.ownSessionConfig()
@@ -360,6 +361,9 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.I
 	}
 	if !session.SafeID(place.project.Slug) { // no copy can have this name
 		return askNothing, false, fmt.Errorf("the project slug %q is no safe file name", place.project.Slug)
+	}
+	if session.NoCapture() {
+		return askLater, false, errors.New("nothing is asked with " + session.NoCaptureEnv + "=1")
 	}
 	client, ok := remote.FromConfig(own)
 	if !ok {

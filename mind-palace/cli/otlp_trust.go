@@ -62,6 +62,7 @@ localhost, 127.0.0.1 and ::1, so trusting it vouches for nothing else.
 /clued-uninstall); --dry-run lists the steps.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			a.sess.noRefresh = true // it changes this machine's trust stores alone, and --check nothing
 			cfg := a.sessionConfig()
 			dir := cfg.OTLPCertDir
 			caPath := otlptls.CAPath(dir)

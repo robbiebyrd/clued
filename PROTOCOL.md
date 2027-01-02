@@ -261,7 +261,7 @@ at once.
   `http://127.0.0.1:<port>/event`), bounded to 2 s, with the write-ahead log
   as its fallback; in remote mode the server, the transcript delta and the
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
-  (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
+  (`SessionEnd`: `scripts/clued session memory run --session <session_id> --cwd <cwd> --quiet --delay 10s`, without `--cwd` when the event names no folder; `PreCompact`: the same with `--checkpoint` in place of `--delay 10s`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
   body is written to a new event file beside the write-ahead log,
   `<log>.<pid>-<random>.event`, and the hook exits 0 (section 4.2.1).
@@ -956,8 +956,8 @@ over its Unix socket (section 4.1; the TCP port only on Windows), falling
 back on the write-ahead log the daemon replays, bounded at 2 s; it posts and
 buffers nothing in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`);
 after the post, for `session.end` it starts `scripts/clued session memory run
---session <id> --quiet --delay 10s` and for `compact.pre` the same with
-`--checkpoint`, detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
+--session <id> --cwd <cwd> --quiet --delay 10s` and for `compact.pre` the same with
+`--checkpoint` in place of the delay (the event's `cwd`, by whose settings the run goes; left out when it has none), detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
 unless the call cannot tell its repository (above: then the event only goes into the
@@ -2803,7 +2803,13 @@ UTC day counted in `~/.claude/plugins/data/clued/memory/runs.json`, then
 anywhere else the call fails and the work falls back to `extract`), `off`.
 Every engine process gets `CLUED_NO_CAPTURE=1`, with which
 `hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and every
-listener of `hook run` but the write guard read their input and do nothing. A session whose events carry `"clued_memory": "off"`
+listener of `hook run` but the write guard read their input and do nothing. On a
+machine that is linked to a server it also gets `CLUED_RUN_SETTINGS`, with the masking that the
+run that started it goes by (section 8):
+`{"redactAtCapture": bool, "captureContent": bool, "captureLinks": bool, "redactPatterns": ["<regex>"]}`.
+What the agent of that process stores, by a command or a tool, goes by these values, in whatever folder it
+runs, with the excluded folders of the machine. When the variable is there and cannot be read, or lacks one of the four, it
+stores nothing and fails. It holds no credential, and counts only with `CLUED_NO_CAPTURE=1`. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -5302,12 +5308,23 @@ Commands and MCP servers ask for the repository of their working directory (sect
 in a detached process of its own when the copy is missing or the last request ended more than 10
 minutes ago, and, before they store or send what sessions hold, in the process itself, by the rule of the paragraph above.
 
+So on a linked machine these contact the server for a repository's settings, and tell it the name of the project (its slug):
+
+- every command and MCP server, also one that only reads, through that detached process. The exceptions are in section 9;
+- every command and tool that stores or sends, when it has no answer for its repository;
+- `session backfill`, which each session start runs, and `session import`: for each repository without an answer that a
+  transcript, a rollout file or an imported session names.
+
+The requests go to the server that the machine is linked to, and to nobody else.
+
 A request, with the exchange of an environment key before it (section 7.11), has
 what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
 asked:
 
 - in local mode;
-- with `CLUED_NO_CAPTURE=1`, a memory engine's own run;
+- with `CLUED_NO_CAPTURE=1`, a memory engine's own run. What such a run stores goes by the settings of the run that
+  started it (section 5). Without these a command that stores goes by the copy on disk, and where it would need an answer that is not
+  there it stores nothing: it cannot ask now (the table below);
 - for a folder that the machine's own `excludePaths` cover (section 11.1, without
   what Clued Cloud adds to them): the event's `cwd` or the top folder of its
   repository, by its name or by where its symlinks lead. The copy on disk still applies there.
@@ -5786,7 +5803,9 @@ folders, and never waits for the server. An MCP server looks at the files at eac
 when one of them changed, and after 10 minutes at the latest (after a minute where the repository could not be told).
 
 When the copy is missing or older than 10 minutes, the process starts `session repo-settings --refresh --cwd <dir>
---config <file>` detached, without output and at most once in 10 minutes, and does not wait for it. It starts none for a
+--config <file>` detached, without output and at most once in 10 minutes, and does not wait for it. It starts none in the commands that contact nobody, ask the server nothing or read only what is
+on this machine, which go by the copy that is there: `plan reviewers`, `plan review` with `--dry-run` or `--results`,
+`session code-sync --dry-run`, `code-sync status`, `session status` and `session otlp-trust`. Nor for a
 folder in no repository (no `.git` from it up, no origin from git and no yes), one that the machine's own `excludePaths` cover, and with `CLUED_NO_CAPTURE=1`. It
 does for a checkout that needs a yes and has none (section 2.6, step 4), though nothing of the copy applies there.
 
@@ -5799,8 +5818,10 @@ a folder in no repository. The message then names the file, and removing it is t
 
 | Goes by this rule | The folder |
 |---|---|
-| `session import`, `backfill`, `otel-export`, `digest` (not with `--show` or `--engine none`), `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
-| `session memory run`, `edit` and `remember`; `memory import` | `--cwd`, else the working directory; the working directory |
+| `session import`, `backfill`, `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
+| `session memory remember`; `memory run` and `edit` without `--project`, `--all` and `--session` | `--cwd`, else the working directory |
+| `session memory run --session` | `--cwd`, which a hook gives with the folder of its event, else the `cwd` of the session's record. The strictest settings (section 8) when the record cannot be read, names no folder or one on the network, or is from another machine |
+| `session digest` (not with `--show` or `--engine none`), `otel-export`, `memory import`; `memory run` and `edit` with `--project`, `memory run --all` | none: the sessions can be of more than one repository, so the strictest settings apply. They ask nothing. When a copy on this machine cannot be read the reason is `a copy of the settings of a repository cannot be read` |
 | `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
 | the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
 | the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1). The reason is the tool's error; for the snapshot it is in the server's log |
@@ -5808,8 +5829,8 @@ a folder in no repository. The message then names the file, and removing it is t
 `session import` and `session backfill` also find the settings of each folder that the sessions name, as a hook does for the data of
 another repository. In a backfill of Claude Code's transcripts and of rollout files each line goes by those of its folder, and the session's record by
 those of its first. An imported session goes as a whole by those of its folders, and by the strictest settings (section 8) when these differ,
-when it names none, and when it is from another machine or names a folder on the network. The strictest settings are worked out from the
-copies that are there when the session is loaded, also those that the same load has fetched before it. A session with a
+when it names none, and when it is from another machine or names a folder on the network. Each write under the strictest settings goes by the
+copies that are there then, also those that the same load has fetched for another line or another session. What it wrote before stays as it is. A session with a
 folder whose settings cannot be told is left out: a zip has it in `failed`, a backfill counts it in `untold`, and with `--codex` has the file in
 `stopped` as `settings-unknown`. The result is then printed with `"ok": false`, the first reason is the
 error on stderr, and the exit code is 10. Run the command again.
@@ -6158,6 +6179,10 @@ first. `lines` counts the lines sent, without the too large ones; a line
 number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
+
+On a linked machine it asks the server for the settings of each repository that a transcript names and that has no
+answer on this machine, also when a session start runs it ("The settings of the repository" above). That tells the server the
+name of the project (its slug), and nobody else.
 
 With `excludePaths`, whether a session is excluded is told before anything of it is stored,
 its record included: by the folder of its transcript, by a line of the transcript or of those of

@@ -64,6 +64,8 @@ type Engine interface {
 type ClaudeEngine struct {
 	// Command is the executable, "claude" by default.
 	Command string
+	// Env is added to the environment, each entry as name=value.
+	Env []string
 }
 
 func (ClaudeEngine) Name() string { return "claude" }
@@ -82,6 +84,7 @@ func (e ClaudeEngine) Run(ctx context.Context, prompt, model string) (string, fl
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Env = append(os.Environ(), session.NoCaptureEnv+"=1")
+	cmd.Env = append(cmd.Env, e.Env...)
 	cmd.Stdin = strings.NewReader(prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

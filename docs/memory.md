@@ -104,6 +104,11 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   replaces the stored digest of its period with a new one. A range digest is
   written from the digests of its days, so renew or forget the days first, then
   the range.
+- On a machine that is linked to a server, the settings that Clued Cloud gives a
+  repository count for its notes too. A digest, and a run with `--all` or
+  `--project`, reads sessions of more than one repository, so it goes by the
+  strictest of the settings that this machine has: the `redactPatterns` of all
+  repositories together.
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the stored text of the notes, the roll-ups and the

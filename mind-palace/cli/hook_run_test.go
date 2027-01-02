@@ -351,8 +351,8 @@ func TestHookRunBackgroundCapturesToTheDaemonInLocalMode(t *testing.T) {
 	runRelay(t, configPath, hookEvent("SessionEnd", "sid-l1", ""))
 	runRelay(t, configPath, hookEvent("PreCompact", "sid-l1", ""))
 	want := [][]string{
-		{"session", "memory", "run", "--session", "sid-l1", "--quiet", "--delay", "10s"},
-		{"session", "memory", "run", "--session", "sid-l1", "--quiet", "--checkpoint"},
+		{"session", "memory", "run", "--session", "sid-l1", "--cwd", "/work/alpha", "--quiet", "--delay", "10s"},
+		{"session", "memory", "run", "--session", "sid-l1", "--cwd", "/work/alpha", "--quiet", "--checkpoint"},
 	}
 	if len(*runs) != 2 || !slices.Equal((*runs)[0], want[0]) || !slices.Equal((*runs)[1], want[1]) {
 		t.Errorf("memory runs = %v, want %v", *runs, want)
@@ -555,8 +555,8 @@ func TestHookRunBackgroundStartsTheMemoryRunInRemoteMode(t *testing.T) {
 			t.Fatalf("got %+v", r)
 		}
 	}
-	note := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--delay", "10s"}
-	checkpoint := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--checkpoint"}
+	note := []string{"session", "memory", "run", "--session", "sid-r1", "--cwd", "/work/alpha", "--quiet", "--delay", "10s"}
+	checkpoint := []string{"session", "memory", "run", "--session", "sid-r1", "--cwd", "/work/alpha", "--quiet", "--checkpoint"}
 
 	run("claude-code", "PostToolUse")
 	if len(*runs) != 0 {

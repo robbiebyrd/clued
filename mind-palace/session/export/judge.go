@@ -59,7 +59,7 @@ func judge(ctx context.Context, store session.Store, accountID string, b bundle,
 // asking is ctx for a look at the folders of the session: the file system is not asked for
 // those of another machine, nor for any on the network.
 func asking(ctx context.Context, b bundle) context.Context {
-	if ofThisMachine(b.session) {
+	if OfThisMachine(b.session) {
 		return redact.NetworkByName(ctx)
 	}
 	return redact.ByName(ctx)
@@ -111,12 +111,12 @@ func judgeLine(ctx context.Context, rule *redact.Store, d session.Doc, cwd strin
 	return false, nil
 }
 
-// ofThisMachine reports whether the record of a session can be from this machine: it
+// OfThisMachine reports whether the record of a session can be from this machine: it
 // has the same host name, or none that says otherwise, as one from a JSONL, one that
 // session backfill or an import stored, or one that is masked. Only the first part
 // counts and no case, because the rest can change with the network. In doubt it is
 // from here, which excludes more.
-func ofThisMachine(record session.Doc) bool {
+func OfThisMachine(record session.Doc) bool {
 	named, _ := record.Map("host").String("hostname")
 	own, err := os.Hostname()
 	if err != nil || named == "" || own == "" || strings.Contains(named, "[REDACTED:") || strings.Contains(named, "[PRIVATE]") {

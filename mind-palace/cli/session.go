@@ -115,7 +115,8 @@ type sessionState struct {
 	// refresh is shared by the calls of an MCP server.
 	refresh *repoRefresh
 	// noRefresh keeps this process from starting the refresh of a stale copy: it is that
-	// refresh (startRepoRefresh).
+	// refresh (startRepoRefresh), or a command that is documented to contact nobody or to
+	// read only what is on this machine.
 	noRefresh bool
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
@@ -684,7 +685,8 @@ older sessions or resends after an outage. Spans sent before are skipped
 (the state is under <config dir>/otel).`,
 		Args: cobra.NoArgs,
 	}
-	run := a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+	strictest := func(context.Context) error { return a.settleStrictest() } // the sessions can be of every project
+	run := a.storingAction(strictest, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
 		exp := otel.New(cfg)
 		if exp == nil {
@@ -762,7 +764,7 @@ import stops, and not_tried counts the sessions that are left. In both cases
 the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+			return a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 				// Imported hook events can hold memory records: the memory is
 				// marked stale once for the import, also when it fails part way.
 				var mu sync.Mutex
@@ -1052,7 +1054,7 @@ each folder that cannot be read, with the reason. too_large, unfinished
 the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
 		Args: cobra.NoArgs,
-		RunE: a.storingAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		RunE: a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			cfg := a.sessionConfig()
 			stores, refused := a.storesByFolder()
 			git := func(ctx context.Context, dir string) (string, string) {
@@ -1071,7 +1073,7 @@ is refused before anything is sent.`,
 				}
 				host := hostinfo.Read()
 				stats, err := backfill.RunCodex(ctx, &codex.Capture{
-					Store: store, StoreFor: stoppedStores(stores), AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
+					Store: store, StoreFor: stores, AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
 					Git: git, Excluded: redact.FolderRule(cfg.ExcludePaths),
 					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
@@ -1245,6 +1247,7 @@ func (a *App) sessionStatusCmd() *cobra.Command {
 		Short: "Show how the daemon's capture of Codex sessions goes: sessions without hook events and files not stored further",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			a.sess.noRefresh = true // it asks the daemon alone
 			cfg := a.sessionConfig()
 			report, err := cfg.DaemonEndpoint().Report(cmd.Context())
 			down := errors.Is(err, daemonsock.ErrDown)

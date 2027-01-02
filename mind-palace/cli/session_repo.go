@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +16,6 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/session"
-	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
@@ -242,22 +239,21 @@ func (a *App) settle(ctx context.Context, dir string) error {
 	if !linked {
 		return nil
 	}
-	refused := func(err error) error {
-		a.sess.cfg = nil
-		return fmt.Errorf("nothing was stored or sent: %s", a.plainly(err))
+	if told, err := a.settleAsParent(); told {
+		return err
 	}
 	cfg, err := a.machineConfig()
 	if err != nil {
-		return refused(err)
+		return a.refused(err)
 	}
 	if !filepath.IsAbs(dir) {
-		return refused(errNoWorkingDir)
+		return a.refused(errNoWorkingDir)
 	}
 	a.sess.cfg = &cfg
 	known, began := &a.sess.repos, time.Now()
 	place, err := within(ctx, repoFolderTimeout, func(ctx context.Context) (repoPlace, error) { return a.repoPlace(ctx, dir) })
 	if err != nil && time.Since(began) >= repoFolderTimeout {
-		return refused(fmt.Errorf("%w: %w", errRepoUntold, err))
+		return a.refused(fmt.Errorf("%w: %w", errRepoUntold, err))
 	}
 	known.mu.Lock()
 	skips := err == nil && a.needsYes(place, id)
@@ -281,7 +277,7 @@ func (a *App) settle(ctx context.Context, dir string) error {
 		if !errors.Is(err, errRepoUntold) && !errors.Is(err, reposettings.ErrFoldersUnknown) {
 			err = fmt.Errorf("%w: %w", errRepoUntold, err)
 		}
-		err = refused(err)
+		err = a.refused(err)
 		if time.Since(began) < repoFolderTimeout { // else git does not answer there either
 			a.commandConfig() // a copy that cannot be read is fetched again for the next try
 		}
@@ -292,6 +288,12 @@ func (a *App) settle(ctx context.Context, dir string) error {
 		a.refreshCopy(r.state, time.Now())
 	}
 	return nil
+}
+
+// refused is the error of a command that cannot tell by which settings it stores or sends.
+func (a *App) refused(err error) error {
+	a.sess.cfg = nil
+	return fmt.Errorf("nothing was stored or sent: %s", a.plainly(err))
 }
 
 // plainly is err in one sentence for the user or an agent: without a path of the config
@@ -313,11 +315,15 @@ func (a *App) plainly(err error) string {
 	return text
 }
 
-// storingAction is sessionAction for a command that stores or sends what sessions hold.
-func (a *App) storingAction(fn func(ctx context.Context, store session.Store, svc *query.Service) (any, error)) func(*cobra.Command, []string) error {
+// settleHere is settle for the working directory.
+func (a *App) settleHere(ctx context.Context) error { return a.settle(ctx, workingDir()) }
+
+// storingAction is sessionAction for a command that stores or sends what sessions hold,
+// once settled is done.
+func (a *App) storingAction(settled func(context.Context) error, fn func(ctx context.Context, store session.Store, svc *query.Service) (any, error)) func(*cobra.Command, []string) error {
 	run := a.sessionAction(fn)
 	return func(cmd *cobra.Command, args []string) error {
-		if err := a.settle(cmd.Context(), workingDir()); err != nil {
+		if err := settled(cmd.Context()); err != nil {
 			return a.sessionFail(err)
 		}
 		return run(cmd, args)
@@ -325,44 +331,50 @@ func (a *App) storingAction(fn func(ctx context.Context, store session.Store, sv
 }
 
 // storesByFolder gives a command that loads the sessions of many folders the store for each
-// of them (storeFor), nil when the machine is not linked: then all go to the command's own.
-// settle has to come first. refused is why the data of a folder was left out, the first
-// one's reason, or nil.
+// of them (storeFor), nil when settle found no repository: in local mode, on a machine that
+// is not linked, and in an engine's own run. Then all go to the command's own. Data of which
+// nothing tells the repository goes to a strictestStore, the same one for all. refused is
+// why data was left out, the first reason, or nil.
 func (a *App) storesByFolder() (stores tail.StoreFor, refused func() error) {
-	if _, linked := reposettings.IdentityOf(a.sessionConfig()); !linked {
+	if a.sess.repo == nil {
 		return nil, func() error { return nil }
 	}
 	var mu sync.Mutex
 	var first error
-	known := &a.sess.repos
-	// The strictest settings are those of all copies that are known now, and a load learns
-	// of more as it goes on: with each request they are worked out again.
-	learned := 0
-	forget := func() {
-		maps.DeleteFunc(known.folders, func(_ string, f repoAnswered) bool {
-			return f.repo != nil && f.repo.state.strictest && f.repo.state != a.sess.repo
-		})
-		known.repos = slices.DeleteFunc(known.repos, func(r *repoStored) bool { return r.state.strictest && r.state != a.sess.repo })
-	}
-	stores = func(ctx context.Context, cwd string) (session.Store, error) {
-		known.mu.Lock()
-		known.took = 0 // the time for all folders together is for a hook, which an agent waits for
-		if n := len(known.asked); n != learned {
-			forget()
-			learned = n
-		}
-		known.mu.Unlock()
-		to, err := a.storeFor(ctx, cwd)
-		if err == nil {
-			return to, nil
-		}
+	leftOut := func(ctx context.Context, err error) error {
 		err = errors.New(a.plainly(err))
 		mu.Lock()
 		defer mu.Unlock()
 		if first == nil && ctx.Err() == nil {
 			first = err
 		}
-		return nil, err
+		return settingsUntold{err}
+	}
+	known, now := &a.sess.repos, a.strictestNow(a.sess.repo.id)
+	var strictest *strictestStore
+	stores = func(ctx context.Context, cwd string) (session.Store, error) {
+		known.mu.Lock()
+		known.took = 0 // the time for all folders together is for a hook, which an agent waits for
+		known.mu.Unlock()
+		to, err := a.storeFor(ctx, cwd)
+		if err != nil {
+			return nil, leftOut(ctx, err)
+		}
+		known.mu.Lock()
+		defer known.mu.Unlock()
+		if !known.folders[cwd].repo.state.strictest {
+			return to, nil
+		}
+		if strictest == nil {
+			strictest = &strictestStore{to, func(ctx context.Context) (session.Store, error) {
+				to, err := now(ctx)
+				if err != nil {
+					return nil, leftOut(ctx, err)
+				}
+				return to, nil
+			}}
+		}
+		return strictest, nil
 	}
 	return stores, func() error {
 		mu.Lock()
@@ -389,24 +401,6 @@ func watchedStores(stores tail.StoreFor, watch func(session.Store) session.Store
 			known[store] = watch(store)
 		}
 		return known[store], nil
-	}
-}
-
-// settingsUnknown is the reason in stopped for a rollout file of a folder whose settings
-// cannot be told. The others are those of the packages codex and backfill.
-const settingsUnknown = "settings-unknown"
-
-// stoppedStores is stores for a backfill of Codex, which goes on with the next file.
-func stoppedStores(stores tail.StoreFor) tail.StoreFor {
-	if stores == nil {
-		return nil
-	}
-	return func(ctx context.Context, cwd string) (session.Store, error) {
-		store, err := stores(ctx, cwd)
-		if err != nil {
-			return nil, &codex.Stopped{Reason: settingsUnknown}
-		}
-		return store, nil
 	}
 }
 

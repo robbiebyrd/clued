@@ -229,6 +229,11 @@ const (
 // prime nothing, so an engine's own run never becomes a session.
 const NoCaptureEnv = "CLUED_NO_CAPTURE"
 
+// RunSettingsEnv is the variable that tells such a run on a linked machine by which
+// settings of Clued Cloud its parent goes (CLUED_RUN_SETTINGS, JSON): what the run itself
+// stores goes by the same. It holds no credential.
+const RunSettingsEnv = "CLUED_RUN_SETTINGS"
+
 // NoCapture reports whether this process runs inside a memory engine run.
 func NoCapture() bool { return os.Getenv(NoCaptureEnv) == "1" }
 

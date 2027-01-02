@@ -133,7 +133,7 @@ is built from its days' digests, generating the missing ones first.
 		}
 		opts.Kinds = splitKinds(include)
 		if !show && engine != "none" {
-			if err := a.settle(cmd.Context(), workingDir()); err != nil {
+			if err := a.settleStrictest(); err != nil { // the sessions are of every repository
 				return a.sessionFail(err)
 			}
 		}
@@ -174,7 +174,7 @@ is built from its days' digests, generating the missing ones first.
 			return nil
 		}
 		svc.Store = memory.Watch(store, a.memoryChanged)
-		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{}, model, force)
+		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{Env: a.engineEnv()}, model, force)
 		if err != nil {
 			if errors.Is(err, digest.ErrNoSessions) {
 				return a.fail(&service.Error{Kind: service.KindNotFound, Message: err.Error()})
