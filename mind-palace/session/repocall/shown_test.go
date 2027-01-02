@@ -44,7 +44,7 @@ func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 		"the excluded folders cannot be read": {func(_ *testing.T, m *machine, shop string) string {
 			m.damages(reposettings.FoldersFile)
 			return shop
-		}, CaptureWaits, CaptureByTheServer},
+		}, CaptureWaits, CaptureWaits},
 		"the decisions cannot be read": {func(t *testing.T, m *machine, _ string) string {
 			dir := checkout(t, "")
 			m.keeps(filepath.Base(dir), masks(filepath.Base(dir), "WORD"))

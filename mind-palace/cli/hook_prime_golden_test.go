@@ -540,11 +540,108 @@ func TestTheReportOutsideAHookDoesNotSayTheCaptureWaitsWhileItIsSent(t *testing.
 	}
 }
 
+// refuses has the relay's server answer for the settings of slug with an error of its own.
+func (r *claudeRelay) refuses(slug string, status int, kind string) {
+	r.srv.mu.Lock()
+	defer r.srv.mu.Unlock()
+	r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != reposettings.Path(slug) {
+			return false
+		}
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"ok":false,"error":{"kind":%q,"message":"no"}}`, kind)
+		return true
+	}
+}
+
+// Without the folders that are excluded in other repositories a hook sends nothing, whatever the
+// server answers, so a report outside a hook has the line of the hook's own.
+func TestOutsideAHookTheCaptureWaitsWithoutTheExcludedFolders(t *testing.T) {
+	const want = captureWaits + "the excluded folders of other repositories are not known, because repositories-folders.json is damaged; " +
+		"remove the file to end this, and the folders are kept again at the next hook in each checkout; the capture waits until then"
+	for name, prepare := range map[string]func(t *testing.T, r *claudeRelay){
+		"settings":        func(_ *testing.T, r *claudeRelay) { r.answers(shopSlug, repoAnswer(shopSlug, nil), 0) },
+		"no such project": func(_ *testing.T, r *claudeRelay) { r.refuses(shopSlug, http.StatusNotFound, "not_found") },
+		"no answer":       func(_ *testing.T, r *claudeRelay) { r.answers(shopSlug, reposettings.Answer{}, http.StatusBadGateway) },
+		"settings, and the copy is damaged": func(t *testing.T, r *claudeRelay) {
+			r.answers(shopSlug, repoAnswer(shopSlug, nil), 0)
+			damage(t, r.configPath, filepath.Join("repositories", shopSlug+".json"))
+		},
+		"settings, and git is slow": func(t *testing.T, r *claudeRelay) {
+			r.answers(shopSlug, repoAnswer(shopSlug, nil), 0)
+			gitThat(t, slowHere)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shop := checkout(t, shopOrigin)
+			r := newClaudeRelay(t, nil)
+			// A stale copy, about which each hook asks.
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now().Add(-2*time.Hour))
+			damage(t, r.configPath, reposettings.FoldersFile)
+			prepare(t, r)
+			if got := outside(t, r.configPath, shop); got != want {
+				t.Errorf("outside a hook: %q\nwant %q", got, want)
+			}
+			r.requests()
+			r.event("PostToolUse", shop, "words")
+			if asked := strings.Join(r.requests(), " "); !strings.Contains(asked, reposettings.Path(shopSlug)) {
+				t.Errorf("requests = %s, want one for the settings", asked)
+			}
+			r.waiting(1)
+			if events, record := r.eventsOf(claudeSession); events+record != "" {
+				t.Errorf("sent = %s %s, want nothing", events, record)
+			}
+			if got := cloudLines(t, (&cloudHooks{t: t, path: r.configPath}).start(shop, "sid-2")); got != want {
+				t.Errorf("in a hook: %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// Without the decisions a hook waits when the server answers with settings, whose yes cannot be
+// read, and sends when it says that there are none for this login.
+func TestOutsideAHookTheDecisionsThatCannotBeReadAreACondition(t *testing.T) {
+	const want = byTheServer + "the decisions about checkouts are not all known, because repositories-allowed.json is damaged; remove the file to end this, and the decisions must be made again"
+	for name, tc := range map[string]struct {
+		prepare       func(r *claudeRelay, slug string)
+		waiting, sent int
+		after         string
+	}{
+		"settings":        {func(r *claudeRelay, slug string) { r.answers(slug, repoAnswer(slug, nil), 0) }, 1, 0, want},
+		"no answer":       {func(r *claudeRelay, slug string) { r.answers(slug, reposettings.Answer{}, http.StatusBadGateway) }, 1, 0, want},
+		"no such project": {func(r *claudeRelay, slug string) { r.refuses(slug, http.StatusNotFound, "not_found") }, 0, 1, ""},
+		"no such login":   {func(r *claudeRelay, slug string) { r.refuses(slug, http.StatusUnauthorized, "unauthorized") }, 0, 1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := checkout(t, "")
+			slug := filepath.Base(dir)
+			r := newClaudeRelay(t, nil)
+			keep(t, appFor(r.configPath), slug, repoAnswer(slug, nil), time.Now().Add(-2*time.Hour))
+			damage(t, r.configPath, reposettings.DecisionsFile)
+			tc.prepare(r, slug)
+			if got := outside(t, r.configPath, dir); got != want {
+				t.Errorf("before the hook: %q\nwant %q", got, want)
+			}
+			r.event("PostToolUse", dir, "words")
+			r.waiting(tc.waiting)
+			if events, _ := r.eventsOf(claudeSession); strings.Count(events, "\n") != tc.sent {
+				t.Errorf("sent = %s, want %d events", events, tc.sent)
+			}
+			if got := outside(t, r.configPath, dir); got != tc.after {
+				t.Errorf("after the hook: %q\nwant %q", got, tc.after)
+			}
+		})
+	}
+}
+
+// slowHere is a git that has too little time outside a hook, and enough in one.
+const slowHere = `case "$*" in *show-toplevel*) sleep 1 >/dev/null 2>&1;; esac; exec %s "$@"`
+
 func TestGitThatIsSlowHereIsNotAWaitingCapture(t *testing.T) {
 	shop := checkout(t, shopOrigin)
 	r := newClaudeRelay(t, nil)
 	r.answers(shopSlug, repoAnswer(shopSlug, nil), 0)
-	gitThat(t, `case "$*" in *show-toplevel*) sleep 1 >/dev/null 2>&1;; esac; exec %s "$@"`)
+	gitThat(t, slowHere)
 	const want = "capture: depends on the next hook (it looks again, git has more time there, and it waits when it finds the same), git did not answer in time"
 	if got := outside(t, r.configPath, shop); got != want {
 		t.Errorf("outside a hook: %q\nwant %q", got, want)

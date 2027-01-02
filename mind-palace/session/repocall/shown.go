@@ -77,12 +77,13 @@ func (p *Process) ShownFor(ctx context.Context, dir string) (Shown, bool) {
 		o = Outcome{Problems: []error{err}}
 	}
 	var cfg session.Config
+	var foldersErr error
 	if o.State != nil {
-		cfg = o.State.Applied.Config
+		cfg, foldersErr = o.State.Applied.Config, o.State.foldersErr
 	} else {
-		cfg, _ = p.machineConfig() // as LoadMachine, for a hook that cannot tell the repository
+		cfg, foldersErr = p.machineConfig() // as LoadMachine, for a hook that cannot tell the repository
 	}
-	return p.shown(ctx, o.State, o.becomes().outside(o.State != nil), cfg, dir), true
+	return p.shown(ctx, o.State, o.becomes().outside(o.State != nil, foldersErr), cfg, dir), true
 }
 
 // shown is what a report shows of r, nil when the repository cannot be told, with fate for what
@@ -153,17 +154,23 @@ func waits(err error) fate { return fate{CaptureWaits, err} }
 
 // outside is the fate f, found outside a hook, as far as it is that of a hook too. It is when a
 // reason lasts, when the repository's own configuration does not load, and when git lets nobody
-// ask about the repository and the strictest settings cannot be read. told is whether the
-// repository was told: then a hook asks the server when something cannot be read.
-func (f fate) outside(told bool) fate {
+// ask about the repository and the strictest settings cannot be read. It is as well with
+// foldersErr, Process.FoldersErr of the call: no answer has the folders of the other
+// repositories, and git says nothing of them. told is whether the repository was told: then a
+// hook goes by the server's answer in place of a copy that cannot be read, and needs no
+// decision when the server knows no such project.
+func (f fate) outside(told bool, foldersErr error) fate {
 	if f.capture != CaptureWaits {
 		return f
 	}
 	_, unreadable := errors.AsType[*reposettings.Unreadable](f.why)
 	switch {
-	case unreadable && told:
+	case errors.Is(f.why, ErrConfig), unreadable && !told:
+	case foldersErr != nil:
+		return waits(foldersErr)
+	case unreadable:
 		f.capture = CaptureByTheServer
-	case !unreadable && !errors.Is(f.why, ErrConfig):
+	default:
 		f.capture = CaptureByTheHook
 	}
 	return f

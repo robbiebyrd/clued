@@ -1004,12 +1004,14 @@ They make no request of their own, and git has 0.8 s. So the line about the capt
 |---|---|
 | git cannot be run or fails in the repository (a lasting reason), or the folder is gone | as in a hook, `under the strictest settings this machine has`, or `waiting` when a file that these need cannot be read |
 | The repository's own configuration does not load | as in a hook, `waiting` |
-| The copy, the folder `repositories`, `repositories-folders.json` or a decision that counts cannot be read | `capture: depends on the server (a hook here goes by an answer that settles this, and waits without one), <reason>` |
+| `repositories-folders.json` cannot be read, also when git did not answer in time: no answer of the server has the folders of the other repositories | as in a hook, `waiting`, with the reason of that file |
+| The copy or the folder `repositories` cannot be read: a hook goes by what the server answers | `capture: depends on the server (a hook here goes by an answer that settles this, and waits without one), <reason>` |
+| `repositories-allowed.json` cannot be read, and a decision in it counts: a hook sends when the server says that it knows no such project or refuses the login, and waits when it answers with settings, since a yes to them cannot be read | the same |
 | git did not answer in 0.8 s, or anything else that can be over for the next hook | `capture: depends on the next hook (it looks again, git has more time there, and it waits when it finds the same), <reason>` |
 | A lock or a number of the fetch that cannot be written | none, since only a request shows it |
 | Nothing is captured, as above | none |
 
-The reason of the third and the fourth is that of `hook.log`, with what ends it, but without `; the capture waits until …` at its end. In local mode there is none of all this.
+With `depends on` the reason is that of `hook.log`, with what ends it, but without `; the capture waits until …` at its end. In local mode there is none of all this.
 
 **Listener `status-review`** (`SessionStart`, `UserPromptSubmit`). Reads
 `hook_event_name` and `cwd`. On `UserPromptSubmit` only, nothing when the
