@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-28T18:35:55.713Z"
+updated: "2027-01-02T15:35:32.934Z"
 tags:
   - codex
   - manual
@@ -104,6 +104,10 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] [0359-exk] In VSCode with the build of the fix (clued-vscode after 1.3.0, or the .vsix built in the worktree), run `scripts/clued story set-status <id> <status>` in a terminal: the Stories section shows the new status within a second or two without a press on Refresh, and Open as Text on a row opens the file.
 - [ ] [MANUAL] [0360-mir] In VSCode with the same build, leave the Plans and Stories sections open for three minutes with nothing changing: no progress bar shows and no row flickers or loses its place.
 - [ ] [MANUAL] From 0361-ys6: two pull requests merged within a few seconds of the first one's release job both end green, and every change is in a release (the release job's retry on a rejected push, scripts/release-bump.sh, was only tested against a local remote)
+- [ ] [MANUAL] From plan 0072-bp4, task 4.2: with a copy whose value loosens the machine's own (for example `redactAtCapture` off in Clued Cloud, on in `config.json`), a session start in Claude Code shows the notice "clued cloud changed what leaves this machine" to the user, not only to the agent; in Codex the same notice is shown with the session's first prompt and not at the second.
+- [ ] [MANUAL] Settings from Clued Cloud, a session nobody watches: with a loosened value waiting for its notice, run `claude -p "hello"` in the repository; note whether the notice is anywhere in that run's output, and that `mind-palace session repo-settings` shows the value as applying afterwards (the documents say such a run counts as told)
+- [ ] [MANUAL] From plan 0072-bp4, task 6.3: with guidance set in Clued Cloud for a repository, a real Claude Code session holds the guidance block before the prime report in its context at the start, and a real Codex session holds both in its context at its start
+- [ ] [MANUAL] From plan 0072-bp4, task 6.3: a value set on a page of the deployed Clued Cloud reaches `mind-palace session repo-settings` on a linked machine within 10 minutes, and at once with `--refresh`
 
 ## Work Log
 
