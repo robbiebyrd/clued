@@ -9,6 +9,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // bundle is a Bundle to import, whose lists need not be in memory.
@@ -184,7 +185,7 @@ func (im *importer) add(ctx context.Context, list string, d session.Doc, size in
 		if err != nil {
 			return err
 		}
-		im.n.Subagents += 1 - len(refused)
+		im.took(&im.n.Subagents, &im.n.ContentLeftOut.SubagentLines, 1-len(refused))
 		im.n.TooLarge += len(refused)
 	case session.ListBlobs:
 		blob := session.Blob{SessionID: im.id, AccountID: im.accountID, Redacted: strs(d["redacted"])}
@@ -195,7 +196,7 @@ func (im *importer) add(ctx context.Context, list string, d session.Doc, size in
 		if err := im.store.UpsertBlob(ctx, blob); err != nil {
 			return err
 		}
-		im.n.Blobs++
+		im.took(&im.n.Blobs, &im.n.ContentLeftOut.Blobs, 1)
 	case session.ListHookEvents:
 		if !im.events {
 			return nil
@@ -218,6 +219,15 @@ func (im *importer) add(ctx context.Context, list string, d session.Doc, size in
 	return nil
 }
 
+// took counts n lines or blobs that the store took without an error: as stored, or as left
+// out by a store that keeps no content.
+func (im *importer) took(stored, leftOut *int, n int) {
+	if redact.LeavesContentOut(im.store) {
+		stored = leftOut
+	}
+	*stored += n
+}
+
 // flush stores the lines that are waiting. The last batch can still grow, so it
 // waits on unless all is set.
 func (im *importer) flush(ctx context.Context, all bool) error {
@@ -231,7 +241,7 @@ func (im *importer) flush(ctx context.Context, all bool) error {
 		if err != nil {
 			return err
 		}
-		im.n.Lines += len(batch) - len(refused)
+		im.took(&im.n.Lines, &im.n.ContentLeftOut.Lines, len(batch)-len(refused))
 		im.n.TooLarge += len(refused)
 	}
 	return nil

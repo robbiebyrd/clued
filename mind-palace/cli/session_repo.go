@@ -11,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
@@ -57,6 +58,21 @@ func (a *App) loaded(result any, err error, refused func() error) (any, error) {
 		return result, why
 	}
 	return result, err
+}
+
+// sayLeftOut writes a line on stderr when a load left out content, as the settings say. The
+// command succeeds then, and nothing but this line and its counts tells that the files still
+// are the only place of it. keep names them.
+func (a *App) sayLeftOut(n redact.ContentLeftOut, keep string) {
+	if n == (redact.ContentLeftOut{}) {
+		return
+	}
+	where, whose := "in the store", "the machine's own configuration"
+	if a.sessionConfig().Remote() {
+		where, whose = "on the server", whose+" or in the settings that Clued Cloud gives a repository"
+	}
+	fmt.Fprintf(a.Stderr, "mind-palace: content was left out and is not %s (transcript lines: %d, subagent lines: %d, blobs: %d), because the settings that apply on this machine store no content: captureContent is off in %s. Keep %s.\n",
+		where, n.Lines, n.SubagentLines, n.Blobs, whose, keep)
 }
 
 // storingCalls is the sessionmcp.Tools.Storing of a server that started with the login

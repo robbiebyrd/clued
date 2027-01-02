@@ -176,6 +176,10 @@ type Imported struct {
 	// TooLarge counts the transcript and subagent lines skipped because they
 	// are too large to store.
 	TooLarge int `json:"too_large,omitempty"`
+	// ContentLeftOut counts the lines and blobs that are not stored, because the settings
+	// store no content. The counts above leave them out, and a hook event is stored without
+	// its content.
+	ContentLeftOut redact.ContentLeftOut `json:"content_left_out,omitempty,omitzero"` // session.JSONTimes reads omitempty
 	// LeftOut counts the sessions that the store does not take, because they are
 	// excluded or stored under another account. Nothing of them is stored, and
 	// nothing else counts them. FirstLeftOut is the id of the first.
@@ -463,6 +467,7 @@ func importBundle(ctx context.Context, store session.Store, stores tail.StoreFor
 	out.TooLarge += im.n.TooLarge
 	out.Blobs += im.n.Blobs
 	out.HookEvents += im.n.HookEvents
+	out.ContentLeftOut.Add(im.n.ContentLeftOut)
 	return nil
 }
 

@@ -6405,6 +6405,26 @@ take, because they are excluded or, on a server, stored under another account
 (section 7.3): the other counts leave them out, nothing of them is imported, and
 one warning on stderr names the first. The exit code is 0.
 
+Each count is of what was stored. Where the settings that apply store no content
+(`captureContent: false`, from the machine's own configuration or, for the folders of a
+session, from what Clued Cloud gives a repository), the lines and blobs are not stored.
+`content_left_out`, there only when one of its counts is not zero, has them:
+
+```json
+{"ok": true, "result": {"sessions": ["a", "b"], "lines": 2, "subagent_lines": 1, "blobs": 1, "hook_events": 2,
+ "content_left_out": {"lines": 2, "subagent_lines": 1, "blobs": 1}}}
+```
+
+The session's record and its hook events are stored without their content, and are in
+`sessions` and `hook_events`. One line on stderr then says it too, and the exit code stays 0, since the command did what the
+settings say (in local mode it says `in the store` in place of `on the server`, and does not name Clued Cloud):
+
+```
+mind-palace: content was left out and is not on the server (transcript lines: 2, subagent lines: 1, blobs: 1), because the settings that apply on this machine store no content: captureContent is off in the machine's own configuration or in the settings that Clued Cloud gives a repository. Keep the file.
+```
+
+A clued up to v1.2.122 counts these lines and blobs as stored and says nothing.
+
 With `excludePaths`, whether a session is excluded is told before anything of it is
 stored, its record included, by the rule of `session backfill`: by its markers (section 4.3)
 and the events that wait in the write-ahead log, by the `cwd` and `project_path` of its
@@ -6457,11 +6477,12 @@ The exit code is 10 there too, and when the store cannot be opened.
 
 `session backfill` upserts every transcript under `projectsDir` (Claude Code's
 only) and prints
-`{"sessions", "lines", "left_out"}`, and `too_large` as `session import`
-does. `left_out` counts the sessions the store
+`{"sessions", "lines", "left_out"}`, and `too_large` and `content_left_out` as `session import`
+does, the latter with the line on stderr, which ends in `Keep the transcript files.`
+(`subagent_lines` and `blobs` are 0 in it, as this command loads neither). `left_out` counts the sessions the store
 does not take, for the same reasons as in `session import`; they are not in
 `sessions`, nothing of them is stored, and one warning on stderr names the
-first. `lines` counts the lines sent, without the too large ones; a line
+first. `lines` counts the lines sent, without the too large ones and those of `content_left_out`; a line
 number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
@@ -6497,9 +6518,9 @@ skipped. `left_out` counts the sessions in an excluded folder and those of
 another account, with one warning as above. `stopped` names each file that is not
 stored, or not to its end, with the `reason` of section 4.3.1; its session
 still counts in `sessions`. A folder that cannot be read is there too, with its path
-in `file` and the reason `unreadable`, and is not in `files`. `too_large` is as
-above, `unfinished` counts the files whose first line has no end yet, and
-`not_tried` those that were left when the store did not answer; the three are
+in `file` and the reason `unreadable`, and is not in `files`. `too_large` and `content_left_out` are as
+above (the line on stderr ends in `Keep the files of Codex.`), `unfinished` counts the files whose first line has no end yet, and
+`not_tried` those that were left when the store did not answer; the four are
 there only when they are not zero. An error of the file system or the store is on
 stderr too. The exit code is 0 in all these cases, but for a file in `stopped` as `settings-unknown`.
 

@@ -706,7 +706,10 @@ of it is stored, and what is stored of it stays. A session of which it cannot
 be told is not imported: it is in failed, or for a JSONL the error. The folders
 of a session from another machine count by their names only, symlinks not
 followed, and so does every folder on the network. A line too large to store
-is skipped and counted in too_large, which is there only then.
+is skipped and counted in too_large, which is there only then. When the
+settings that apply store no content (captureContent), the lines and blobs are
+not stored: content_left_out counts them, the other counts do not, and a line on
+stderr says so. Keep the file then.
 A session of a zip that cannot be imported is named in failed, with its file
 in the zip and the reason, and the others are still imported. When every
 session would fail (the store does not answer, or refuses the login), the
@@ -740,6 +743,7 @@ the result has "ok": false, and the exit code is 10.`,
 				if got.LeftOut > 0 {
 					warnings(a.Stderr).Warn("import left out sessions that are excluded or stored under another account", "sessions", got.LeftOut, "first_session_id", got.FirstLeftOut)
 				}
+				a.sayLeftOut(got.ContentLeftOut, "the file")
 				if len(got.Failed) > 0 || got.NotTried > 0 {
 					a.print(a.Stdout, map[string]any{"ok": false, "result": got})
 				}
@@ -990,7 +994,9 @@ left_out. It is excluded when its transcript or that of a subagent names an
 excluded folder, or when a hook event named one; what is stored of it
 stays. When a file cannot be read that says so, the session is not stored in
 this run, and counted in untold. A line too large to store is skipped and
-counted in too_large. Both are there only when they are not zero.
+counted in too_large. Lines that are not stored because the settings that apply
+store no content (captureContent) are counted in content_left_out, not in lines,
+and a line on stderr says so. The three are there only when they are not zero.
 
 With --codex it loads Codex's rollout files under codexSessionsDir instead,
 and nothing of Claude Code: run both commands for both. It works with
@@ -999,7 +1005,7 @@ that are stored already are not written again. It prints the folder
 (sessions_dir), the files found, the sessions, lines and subagent_lines it
 wrote, left_out, compressed (.jsonl.zst files, which are not read), and
 stopped, which names each file that is not stored, or not to its end, and
-each folder that cannot be read, with the reason. too_large, unfinished
+each folder that cannot be read, with the reason. too_large, content_left_out, unfinished
 (files without a whole first line) and not_tried (files that were left when
 the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
@@ -1027,6 +1033,7 @@ is refused before anything is sent.`,
 					Git: git, Excluded: redact.FolderRule(cfg.ExcludePaths),
 					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
+				a.sayLeftOut(stats.ContentLeftOut, "the files of Codex")
 				return a.loaded(struct {
 					SessionsDir string `json:"sessions_dir"`
 					backfill.CodexStats
@@ -1037,12 +1044,16 @@ is refused before anything is sent.`,
 				known = append(known, e.Known)
 			}
 			stats, err := backfill.RunByFolder(ctx, store, stores, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
-			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
+			counts := map[string]any{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
 			if stats.TooLarge > 0 {
 				counts["too_large"] = stats.TooLarge
 			}
 			if stats.Untold > 0 {
 				counts["untold"] = stats.Untold
+			}
+			if left := (redact.ContentLeftOut{Lines: stats.ContentLeftOut}); left.Lines > 0 {
+				counts["content_left_out"] = left
+				a.sayLeftOut(left, "the transcript files")
 			}
 			return a.loaded(counts, err, refused)
 		}),
