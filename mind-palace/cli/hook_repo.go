@@ -391,7 +391,7 @@ var errRepoConfig = errors.New("the repository's mind-palace configuration does 
 
 // repoPlace finds the repository that dir is in and the slug of its project. It is an
 // error when git did not answer in time, since the slug would be a guess. So is one where
-// git fails beside a .git, unless this machine knows the checkout (knownPlace).
+// git fails beside a .git, but for a project that needs no git (knownPlace).
 func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	repo, err := a.loadConfigIn(dir)
 	if err != nil {
@@ -411,9 +411,10 @@ func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 
 // knownPlace is p, the place for a folder that git names no top folder of, when there is
 // no .git from it up: then it is in no repository. Else git is not there, or refuses the
-// folder, and the project is what this machine wrote down of the checkout, with a yes to
-// its settings or with the folders that they exclude. It is an error when that is nothing,
-// or more than one.
+// folder, and the project is known only when the repository's own configuration names it,
+// which needs no git, and a decision for it confirms the top folder. The name of the
+// directory does not count, whatever was decided for it, nor do the folders that were
+// excluded there: an origin can have been added or changed since.
 func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 	f, err := a.lookAtFolder(ctx, p.dir)
 	if err != nil {
@@ -425,18 +426,11 @@ func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 		return p, nil
 	}
 	id, _ := reposettings.IdentityOf(a.ownSessionConfig())
-	decided, fromOrigin, err := a.repoStore().KnownAt(id, f.top)
-	p.root = f.top
-	switch {
-	case err != nil:
-		return repoPlace{}, fmt.Errorf("git does not name the repository of the folder, and %w", err)
-	case slices.Contains(decided, p.project.Slug) && (p.project.Source == clientcfg.ProjectFromConfig || len(fromOrigin) == 0):
-		return p, nil
-	case p.project.Source == clientcfg.ProjectFromDirectory && !slices.Contains(decided, p.project.Slug) && len(fromOrigin) == 1:
-		p.project = clientcfg.Project{Slug: fromOrigin[0], Source: clientcfg.ProjectFromOrigin}
-		return p, nil
+	if p.project.Source != clientcfg.ProjectFromConfig || !a.repoStore().HasDecision(id, f.top, p.project.Slug) {
+		return repoPlace{}, errors.New("git does not name the repository of the folder")
 	}
-	return repoPlace{}, errors.New("git does not name the repository of the folder")
+	p.root = f.top
+	return p, nil
 }
 
 // ownExcludes reports whether the excludePaths of own, the machine's configuration

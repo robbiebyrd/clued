@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -351,5 +352,32 @@ func TestRootOutsideARepositoryIsTheFolderItself(t *testing.T) {
 	}
 	if got := reposettings.Root(t.Context(), link); got != plain {
 		t.Errorf("Root(%q) = %q, want %q", link, got, plain)
+	}
+}
+
+func TestHasDecision(t *testing.T) {
+	s, _ := clock(t)
+	d := yes()
+	no := d
+	no.Slug, no.Allowed = "refused", false
+	writeDecisions(t, s, quoted(t, []reposettings.Decision{d, no}))
+	for name, tc := range map[string]struct {
+		id         reposettings.Identity
+		root, slug string
+		want       bool
+	}{
+		"a yes":            {d.Identity, d.Root, d.Slug, true},
+		"a no":             {d.Identity, d.Root, no.Slug, true},
+		"another login":    {reposettings.Identity{Server: d.Identity.Server, Credential: "another"}, d.Root, d.Slug, false},
+		"another checkout": {d.Identity, d.Root + "/in", d.Slug, false},
+		"another project":  {d.Identity, d.Root, "another", false},
+	} {
+		if got := s.HasDecision(tc.id, tc.root, tc.slug); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	writeDecisions(t, s, strings.TrimSuffix(quoted(t, []reposettings.Decision{d}), "]")+`, {"root": 3}]`)
+	if s.HasDecision(d.Identity, d.Root, d.Slug) {
+		t.Error("a file of which not all can be read decides")
 	}
 }

@@ -92,30 +92,13 @@ func (s Store) MayBeAllowed(id Identity, root, slug string) bool {
 	})
 }
 
-// KnownAt is the projects that this machine wrote down for the checkout at root and the
-// login id, sorted, each once: decided those with a yes or a no to their settings, and
-// fromOrigin the others of which a folder is excluded there. As only a project that is not
-// from the origin needs a yes, those are. The error says that it cannot be told.
-func (s Store) KnownAt(id Identity, root string) (decided, fromOrigin []string, err error) {
+// HasDecision reports whether there is a yes or a no for the checkout at root and the project
+// slug, whoever's settings it is for. It is false when the decisions cannot all be read.
+func (s Store) HasDecision(id Identity, root, slug string) bool {
 	list, err := s.decisions()
-	if err != nil {
-		return nil, nil, errDamagedDecisions // without a path
-	}
-	for _, d := range list {
-		if d.Identity == id && d.Root == root {
-			decided = append(decided, d.Slug)
-		}
-	}
-	excluding, err := s.known()
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, p := range excluding {
-		if p.Identity == id && p.Root == root && !slices.Contains(decided, p.Slug) {
-			fromOrigin = append(fromOrigin, p.Slug)
-		}
-	}
-	return sortedOnce(decided), sortedOnce(fromOrigin), nil
+	return err == nil && slices.ContainsFunc(list, func(d Decision) bool {
+		return d.Identity == id && d.Root == root && d.Slug == slug
+	})
 }
 
 // decided is Decided, with the error of decisions.

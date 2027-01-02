@@ -2702,12 +2702,12 @@ func TestALoginThatChangesDuringTheCallHoldsItsDataBack(t *testing.T) {
 	})
 }
 
-// allow records a yes to the settings of answer in the checkout dir.
-func allow(t *testing.T, app *App, dir, slug string, answer reposettings.Answer) {
+// decide records a yes or a no to the settings of answer in the checkout dir.
+func decide(t *testing.T, app *App, dir, slug string, answer reposettings.Answer, allowed bool) {
 	t.Helper()
 	id, _ := reposettings.IdentityOf(app.ownSessionConfig())
 	err := app.repoStore().Decide(t.Context(), reposettings.Decision{
-		Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: true, At: time.Now(),
+		Identity: id, Root: reposettings.Root(t.Context(), dir), Slug: slug, Authority: answer.Authority(), Allowed: allowed, At: time.Now(),
 	}, func() (reposettings.Identity, bool) { return id, true })
 	if err != nil {
 		t.Fatal(err)
@@ -2730,7 +2730,7 @@ func TestACallWhoseDecisionsCannotBeReadHoldsItsCaptureBack(t *testing.T) {
 	r := newClaudeRelay(t, nil)
 	app, answer := appFor(r.configPath), masking(slug, `CUSTOMER-[0-9]+`, nil)
 	keep(t, app, slug, answer, time.Now())
-	allow(t, app, plain, slug, answer)
+	decide(t, app, plain, slug, answer, true)
 	r.event("PostToolUse", plain, customer)
 	r.sentMasked("with its yes", claudeSession, 1, customer)
 
@@ -2897,130 +2897,157 @@ func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
 	})
 }
 
-// What this machine wrote down of a checkout tells its project without git.
-func TestAKnownCheckoutNeedsNoGit(t *testing.T) {
-	const customer = "CUSTOMER-123"
+// With a git that fails only the repository's own configuration names its project, and a
+// decision confirms the checkout. What was written down of it earlier does not: an origin
+// can have been added or changed since.
+func TestWhatIsKnownOfACheckoutWithoutGit(t *testing.T) {
+	const customer, untold = "CUSTOMER-123", "git does not name the repository of the folder"
 	shop := checkout(t, shopOrigin)
-	secret := func(slug string) reposettings.Answer {
-		a := masking(slug, `CUSTOMER-[0-9]+`, nil)
-		a.Settings["excludePaths"] = excludingAnswer(slug, "secrets").Settings["excludePaths"]
-		return a
+	strict := func(slug string) reposettings.Answer { return masking(slug, `CUSTOMER-[0-9]+`, nil) }
+	dirSlug := func(dir string) string { return strings.ToLower(filepath.Base(dir)) }
+	git := func(t *testing.T, dir string, args ...string) {
+		t.Helper()
+		if out, err := osexec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git: %v: %s", err, out)
+		}
 	}
-	configured := func(t *testing.T, dir, project string) {
+	configured := func(t *testing.T, dir string) {
 		t.Helper()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte("remote:\n  project: "+project+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte("remote:\n  project: inner\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// decided has the directory's project decided, with a copy that masks nothing, and then
+	// an origin whose project masks.
+	decided := func(yes bool) func(*testing.T, *claudeRelay, string) string {
+		return func(t *testing.T, r *claudeRelay, dir string) string {
+			app, slug := appFor(r.configPath), dirSlug(dir)
+			keep(t, app, slug, repoAnswer(slug, nil), time.Now())
+			decide(t, app, dir, slug, repoAnswer(slug, nil), yes)
+			git(t, dir, "remote", "add", "origin", blogOrigin)
+			keep(t, app, blogSlug, strict(blogSlug), time.Now())
+			return dir
+		}
+	}
+	// excludes has the folders of the checkout written down for the origin's project.
+	excludes := func(t *testing.T, r *claudeRelay, dir, slug string) {
+		t.Helper()
+		keep(t, appFor(r.configPath), slug, excludingAnswer(slug, "secrets"), time.Now())
+		hookIn(t, r.configPath, dir)
 	}
 	for name, tc := range map[string]struct {
 		origin string
 		// prepare has hooks with git in the checkout dir, and returns the folder of the event.
 		prepare func(t *testing.T, r *claudeRelay, dir string) string
-		waits   bool
+		sent    string // "masked" or "as it is", and "" when it waits
 	}{
-		"by its excluded folders": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+		"its configuration names the project, with a yes": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			sub := folderIn(t, dir, "sub")
+			configured(t, sub)
+			keep(t, appFor(r.configPath), "inner", strict("inner"), time.Now())
+			decide(t, appFor(r.configPath), dir, "inner", strict("inner"), true) // for the top folder
+			return sub
+		}, "masked"},
+		"its configuration names the project, with a no": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, dir)
+			keep(t, appFor(r.configPath), "inner", strict("inner"), time.Now())
+			decide(t, appFor(r.configPath), dir, "inner", strict("inner"), false)
+			return dir
+		}, "as it is"},
+		"its configuration names the project, and nothing is decided": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, dir)
+			keep(t, appFor(r.configPath), "inner", strict("inner"), time.Now())
+			return dir
+		}, ""},
+		"a yes to the directory's project, then an origin": {"", decided(true), ""},
+		"a no to the directory's project, then an origin":  {"", decided(false), ""},
+		"a yes to the directory's project": {"", func(t *testing.T, r *claudeRelay, dir string) string {
+			slug := dirSlug(dir)
+			keep(t, appFor(r.configPath), slug, repoAnswer(slug, nil), time.Now())
+			decide(t, appFor(r.configPath), dir, slug, repoAnswer(slug, nil), true)
+			return dir
+		}, ""},
+		"folders of its origin's project": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			excludes(t, r, dir, blogSlug)
+			return dir
+		}, ""},
+		"folders of an earlier origin's project": {shopOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			excludes(t, r, dir, shopSlug)
+			git(t, dir, "remote", "set-url", "origin", blogOrigin)
+			keep(t, appFor(r.configPath), blogSlug, strict(blogSlug), time.Now())
+			return dir
+		}, ""},
+		"only folders that are excluded no more": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			excludes(t, r, dir, blogSlug)
+			keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
 			hookIn(t, r.configPath, dir)
-			return filepath.Join(dir, "sub")
-		}, false},
-		"by its yes": {"", func(t *testing.T, r *claudeRelay, dir string) string {
-			slug := strings.ToLower(filepath.Base(dir))
-			keep(t, appFor(r.configPath), slug, masking(slug, `CUSTOMER-[0-9]+`, nil), time.Now())
-			allow(t, appFor(r.configPath), dir, slug, masking(slug, "x", nil))
 			return dir
-		}, false},
-		"by its yes, with a project of its own": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			configured(t, dir, "inner")
-			keep(t, appFor(r.configPath), "inner", masking("inner", `CUSTOMER-[0-9]+`, nil), time.Now())
-			allow(t, appFor(r.configPath), dir, "inner", masking("inner", "x", nil))
+		}, ""},
+		"a project of a subfolder": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, filepath.Join(dir, "in"))
+			keep(t, appFor(r.configPath), "inner", repoAnswer("inner", nil), time.Now())
+			decide(t, appFor(r.configPath), dir, "inner", repoAnswer("inner", nil), true)
 			return dir
-		}, false},
-		"by its yes, beside that of its origin": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			keep(t, appFor(r.configPath), blogSlug, excludingAnswer(blogSlug, "secrets"), time.Now())
-			hookIn(t, r.configPath, dir)
-			configured(t, dir, "inner")
-			keep(t, appFor(r.configPath), "inner", masking("inner", `CUSTOMER-[0-9]+`, nil), time.Now())
-			allow(t, appFor(r.configPath), dir, "inner", masking("inner", "x", nil))
+		}, ""},
+		"a decision for another checkout": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, dir)
+			keep(t, appFor(r.configPath), "inner", repoAnswer("inner", nil), time.Now())
+			decide(t, appFor(r.configPath), shop, "inner", repoAnswer("inner", nil), true)
 			return dir
-		}, false},
-		"a yes from before it had an origin": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			slug := strings.ToLower(filepath.Base(dir))
-			allow(t, appFor(r.configPath), dir, slug, secret(slug))
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
-			hookIn(t, r.configPath, dir)
-			return dir
-		}, true},
-		"only a project of a subfolder is known": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			inner := filepath.Join(dir, "in")
-			configured(t, inner, "inner")
-			keep(t, appFor(r.configPath), "inner", secret("inner"), time.Now())
-			allow(t, appFor(r.configPath), dir, "inner", secret("inner"))
-			hookIn(t, r.configPath, inner)
-			return dir
-		}, true},
-		"its project is another one now": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
-			hookIn(t, r.configPath, dir)
-			configured(t, dir, "inner")
-			return dir
-		}, true},
-		"two projects": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			for _, origin := range []string{shopOrigin, blogOrigin} {
-				if out, err := osexec.Command("git", "-C", dir, "remote", "set-url", "origin", origin).CombinedOutput(); err != nil {
-					t.Fatalf("git: %v: %s", err, out)
-				}
-				slug := map[string]string{shopOrigin: shopSlug, blogOrigin: blogSlug}[origin]
-				keep(t, appFor(r.configPath), slug, secret(slug), time.Now())
-				hookIn(t, r.configPath, dir)
-			}
-			return dir
-		}, true},
-		"another login": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+		}, ""},
+		"a decision of another login": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
+			configured(t, dir)
 			withConfig(t, r.configPath, map[string]any{"serverToken": "another-login"})
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
-			hookIn(t, r.configPath, dir)
+			decide(t, appFor(r.configPath), dir, "inner", repoAnswer("inner", nil), true)
 			withConfig(t, r.configPath, map[string]any{"serverToken": relayToken})
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
+			keep(t, appFor(r.configPath), "inner", repoAnswer("inner", nil), time.Now())
 			return dir
-		}, true},
+		}, ""},
 		"damaged decisions": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
-			keep(t, appFor(r.configPath), blogSlug, secret(blogSlug), time.Now())
-			hookIn(t, r.configPath, dir)
+			configured(t, dir)
+			keep(t, appFor(r.configPath), "inner", repoAnswer("inner", nil), time.Now())
 			r.file(filepath.Join(r.configDir, "repositories-allowed.json"), "[")
 			return dir
-		}, true},
+		}, ""},
 	} {
 		for _, own := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: "", false: ", as another one"}[own], func(t *testing.T) {
 				r := newClaudeRelay(t, nil)
 				dir := checkout(t, tc.origin)
 				folder := tc.prepare(t, r, dir)
-				if err := os.MkdirAll(folder, 0o755); err != nil {
-					t.Fatal(err)
-				}
 				r.wait("sid-b", folder, map[string]any{"prompt": customer})
 				from := shop
 				if own {
 					from = folder
 				}
+				r.requests()
 				gitThat(t, fmt.Sprintf(`case "$2" in '%s'*) exit 128;; esac; exec %%s "$@"`, dir))
 				r.event("PostToolUse", from, "ls")
-				if events, _ := r.eventsOf("sid-b"); tc.waits {
-					if events != "" {
-						t.Errorf("sent = %s, want it to wait", events)
+				events, _ := r.eventsOf("sid-b")
+				if tc.sent != "" {
+					r.waiting(0)
+					if strings.Count(events, "\n") != 1 || strings.Contains(events, customer) != (tc.sent == "as it is") {
+						t.Errorf("sent = %s, want one event, %s", events, tc.sent)
 					}
-					if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], "git does not name the repository of the folder") || strings.Contains(lines[0], dir) || strings.Contains(lines[0], r.configDir) {
-						t.Errorf("hook.log = %q, want one line without a folder", lines)
+					if lines := r.log(); len(lines) != 0 {
+						t.Errorf("hook.log = %q", lines)
 					}
 					return
 				}
-				r.waiting(0)
-				r.sentMasked("without git", "sid-b", 1, customer)
-				if lines := r.log(); len(lines) != 0 {
-					t.Errorf("hook.log = %q", lines)
+				if events != "" {
+					t.Errorf("sent = %s, want it to wait", events)
+				}
+				got := r.requests()
+				if own && len(got) != 0 || slices.ContainsFunc(got, func(s string) bool {
+					return slices.ContainsFunc([]string{dirSlug(dir), blogSlug, "inner"}, func(slug string) bool { return strings.HasSuffix(s, reposettings.Path(slug)) })
+				}) {
+					t.Errorf("requests = %q, want none for the folder", got)
+				}
+				if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], untold) || strings.Contains(lines[0], dir) || strings.Contains(lines[0], r.configDir) {
+					t.Errorf("hook.log = %q, want one line without a folder", lines)
 				}
 			})
 		}

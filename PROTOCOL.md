@@ -502,16 +502,15 @@ does not answer are no such case. In such a call, and in one in which
 - the one line of the problem ends, in the background run, in `; the capture waits until a hook can
   tell the repository`, or `; the capture waits until the file is repaired or removed`.
 
-**When git fails.** A folder without a `.git` in it or above it is in no repository, whatever git says. With one, and
-neither a top folder nor an origin from git (there is no git on the hook's `PATH`, git refuses the owner of
-the folder), the project is the one that this machine wrote down for that checkout and this login: the one
-of `remote.project` or of the folder's name when `repositories-allowed.json` has a yes or a no for it there, or
-the only one that `repositories-folders.json` has there without such an entry, which is that of the
-origin. When there is none, or more than one, or one of the files cannot be read, the repository cannot be told, and the
-data waits: `git does not name the repository of the folder`.
-
 The next call that can tell its repository sends its event and the new lines of its
 session, and then what waits (section 4.2.1). In local mode nothing is held back.
+
+**When git fails.** A folder without a `.git` in it or above it is in no repository, whatever git says. With one, and
+neither a top folder nor an origin from git (there is no git on the hook's `PATH`, git refuses the owner of
+the folder), the project is known in one case only: `remote.project` in the repository's `mind-palace.config.yaml` names it, and
+`repositories-allowed.json` has a yes or a no for it in that top folder and for this login. In every other case the repository cannot
+be told, and the data waits: `git does not name the repository of the folder`. The folder's name does not
+count, whatever was decided for it, and neither do the folders in `repositories-folders.json`, since an origin can have been added or changed since.
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
