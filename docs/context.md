@@ -42,7 +42,7 @@ Each source has a rule for when its last answer is still good: a fingerprint (fo
 
 In remote mode the `context-warm` listener of the event relay keeps the cache warm after `SessionStart`, each prompt, a file-writing, file-editing or shell tool call, `FileChanged`, `Stop` and `CwdChanged`, within what is left of the relay's budget and at most 2 s; in local mode the daemon warms it itself. So the report at the next session start is mostly a read of the cache.
 
-When the daemon is running (local mode), the rendered report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that.
+When the daemon is running (local mode), the rendered report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that. In remote mode `context prime` and the `prime_context` tool store it on the server, next to the session, in the account of whoever ran them. The stored report is the whole one, so it also holds the notes of Clued Cloud (`CLOUD NOTES`). The report is masked and left out by the same rules as any event, so none is stored from a folder that `excludePaths` cover. The hook of a session start stores no report, in either mode.
 
 ## Probes
 

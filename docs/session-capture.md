@@ -326,7 +326,7 @@ prints JSON.
 | `session daemon [--addr host:port]` | Run the capture daemon (local mode only) |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
-| `session repo-settings [--cwd dir] [--refresh]` | Remote mode: what this machine has of the settings that Clued Cloud gives the repository, how old it is, and what is wrong with it; `--refresh` asks the server first |
+| `session repo-settings [--cwd dir] [--refresh] [--allow \| --deny] [--accept]` | Remote mode: [what Clued Cloud sets for the repository](#settings-that-clued-cloud-gives-a-repository), what of it applies here and why not, with the notes and the guidance. Without a flag it changes nothing. `--refresh` asks the server first, `--allow` and `--deny` answer for a checkout whose project is not from its git origin, and `--accept` records that you were told of the values that let more out and of the folders that are captured again |
 | `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version), and name the `project` the plan and story tools use in this folder; exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
 
 The remote-mode commands are described with the server: `session login` and
@@ -425,7 +425,7 @@ notes, which it reads as facts. It is on by default. `CLUED_CLOUD_CONTEXT`
 overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. Sessions get
 the guidance at their start, and the notes as the section `CLOUD NOTES` of the
 [prime report](context.md#the-prime-report). The notice of a setting that
-lets more leave this machine does not depend on this key.
+lets more leave this machine does not depend on this key, and neither do the settings.
 
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
@@ -433,11 +433,35 @@ repository, not here: see
 
 ### Settings that Clued Cloud gives a repository
 
-On a machine that is linked to Clued Cloud, a workspace or a project can set
-`excludePaths`, `redactPatterns` and `captureContent`, among others, for its
-repositories. The hooks fetch these settings and keep a copy beside the config file.
-A value that makes the capture stricter than your own settings applies at once.
-`excludePaths`, `redactPatterns` and `codeSyncExclude` can only add to your own lists.
+On a machine that is linked to Clued Cloud, a workspace or a project can set these keys of
+the configuration for its repositories:
+
+| What | Keys |
+|---|---|
+| What is masked and left out | `redactAtCapture`, `redactPatterns`, `excludePaths` |
+| What is captured and sent | `captureContent`, `captureLinks`, `codeSync`, `codeSyncMaxFileBytes`, `codeSyncExclude`, `ticketProjects` |
+| How your sessions begin and run | `primeOnStart`, `primeTemplate`, `peerGuard`, `memory.budgetTokens` |
+
+Nothing else of an answer is taken. The hooks fetch these settings, and commands and MCP servers
+renew them in the background; a copy is kept beside the config file.
+
+- **Order.** A value of the workspace wins over one of the project, and both win over the file on
+  your machine. A `CLUED_*` variable wins over all of them. What a policy of a workspace enforces wins over the
+  workspace's value, and never lets more leave your machine than your own configuration does.
+- **Lists.** `excludePaths`, `redactPatterns` and `codeSyncExclude` are joined: a workspace and a
+  project can only add to yours. A folder that you excluded stays excluded, whatever they set, and
+  a folder that they exclude in one repository is excluded everywhere on your machine.
+- **Stricter or looser.** A value that makes the capture stricter than your own settings applies at
+  once. One that lets more leave this machine waits until you were told (below).
+- **24 hours.** When the server has not answered for that long, only what protects still applies: the stricter
+  values and the three lists. The rest, the notes and the guidance come back with its next answer.
+- **Which checkouts.** The settings are for the project that the git origin names. In any other
+  checkout nothing of them applies without your yes (below).
+
+`session repo-settings` shows all of it for the repository you are in: each key with its value, yours, where it is
+from, and why it does not apply when it does not; the texts; and the folders. It changes nothing unless you add a flag.
+`session logout` removes the copies, your answers and the list of folders.
+
 As long as your Clued Cloud does not serve such settings, your own apply alone.
 
 **A value that lets more leave this machine** than your own (code sync on, redaction
@@ -470,14 +494,21 @@ excluded until a line of the same message has named it: `clued cloud no longer e
 "/src/shop/fixtures" on this machine; …`. The session start or the prompt that showed you the
 line sends nothing of the folder. From the next hook on sessions in it are captured, also
 those that were in it before; the import of older sessions that a start of Claude Code also begins
-can send them too when it begins after the line was shown. To keep them out, add the folder to your own `excludePaths`
-before you start a session; the line then does not come.
+can send them too when it begins after the line was shown. A line names ten folders at most, the next one the others.
+To keep a folder out, add it to your own `excludePaths` when you read the line: from the next hook on nothing more of it is captured,
+and a session that was in it is not sent any further. What was sent in between stays on the server until you delete it there.
 
 **A question about a checkout.** When the project of a folder is not from its git origin but from
 a configuration file or the folder's name, nothing of the settings applies there until you
 decide. When Clued Cloud has a setting, a note or a guidance for that project, a message names
-the project, whose settings they are and the two commands.
-Claude Code shows it at each session start until then, Codex once a session.
+the project, whose settings they are and the two commands, `session repo-settings --allow` and
+`session repo-settings --deny`. The answer holds for the whole checkout, for that project and for the workspace or account that the settings are from;
+when one of them changes, you are asked again. Until then `session repo-settings` shows what a yes would bring.
+Claude Code shows the question at each session start until you answer, Codex with your first prompt of a session. Two
+Codex sessions side by side in one repository ask again at each prompt until you answer, and each names the next ten folders that are captured again.
+
+**An agent without hooks** shows you none of these messages. `session repo-settings --accept` stands in for them: it prints the values
+that let more out and the folders that are captured again, and records that you were told ([other agents](other-agents.md#what-works-without-capture)).
 
 **Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each
 session start and before the prime report; `cloudContext: false` keeps it out.
@@ -511,7 +542,9 @@ report at a session start says it in its section `CLUED`, as `capture: waiting, 
 `capture: under the strictest settings this machine has, …`, with the reason. The
 reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or
-`WAL flush: …`, comes with each hook); `session repo-settings` shows the state of one repository.
+`WAL flush: …`, comes with each hook). `session repo-settings` says the same for one repository, in `capture` and `problem`.
+It asks no server, so it can say that the capture `depends on the server (…)`; with `--refresh` it asks, and says what that settled, or
+which file beside the config file cannot be written.
 
 ### What a pattern sees
 

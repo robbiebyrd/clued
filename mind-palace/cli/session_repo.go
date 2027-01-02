@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -9,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
@@ -73,32 +76,56 @@ func (a *App) storingCalls(began reposettings.Identity, opened func() session.St
 // runSettingsEnv is the value of session.RunSettingsEnv, and whether it is set.
 func runSettingsEnv() (string, bool) { return os.LookupEnv(session.RunSettingsEnv) }
 
-// sessionRepoSettingsCmd is `session repo-settings`: what this machine has of the settings
-// that Clued Cloud gives a repository, and the request for them.
+// sessionRepoSettingsCmd is `session repo-settings`: what Clued Cloud sets for a repository and
+// what of it applies, and what a person decides about it. The rules are repocall.Process.Report's.
 func (a *App) sessionRepoSettingsCmd() *cobra.Command {
 	var cwd string
-	var refresh bool
+	var ask repocall.Ask
+	var deny bool
 	c := &cobra.Command{
-		Use:   "repo-settings [--cwd dir] [--refresh]",
-		Short: "Show whether this machine has settings of Clued Cloud for a repository, and ask for them with --refresh",
-		Long: `Prints the project of the repository of --cwd (the working directory by
-default), the state of the copy that this machine keeps of its settings, and
-when the server last gave or confirmed them (null for never). The state is none
-(no answer), other (the answer is for another server or login), undecided (a
-checkout without an origin, whose settings nobody has allowed here), fresh, or
-expired (older than 24 hours: only what protects still applies).
+		Use:   "repo-settings [--cwd dir] [--refresh] [--allow | --deny] [--accept]",
+		Short: "Show what Clued Cloud sets for a repository and what of it applies here, and decide about it",
+		Long: `Prints what Clued Cloud sets for the repository of --cwd (the working directory
+by default), from the copy on this machine. settings has each key with its
+value, the machine's own, where it is from, whether it applies, and why not.
+notes and guidance are the texts of the workspace and the project (none with
+cloudContext off). folders are the ones that Clued Cloud excludes here, and
+those of any repository that it no longer excludes and that stay excluded until
+you were told. capture is there when what a session captures here waits, or
+goes out under stricter settings, and capture_reason says why. problem is there
+when something could not be read.
 
-With --refresh it asks the server first, for at most 10 seconds, and refresh
-says what came of it, or why nothing was asked: in local mode, on a machine that
-is not linked, less than a minute after a request that brought no answer, for a
-folder that the machine's own excludePaths cover, and for one in no git
-repository where nobody has allowed a project. In a checkout without an origin
-that nobody has allowed it asks, and says that nothing of the answer applies there. Commands and MCP servers start it in the background when the copy is
-missing or older than 10 minutes. problem is there when something could not be
-read. The exit code is 0 in all these cases.`,
+state is local (local mode), none (no answer), other (the answer is for another
+server or login), undecided (a checkout whose project is not that of its git
+origin, and nobody has allowed its settings here), fresh, or expired (older
+than 24 hours: only what protects still applies).
+
+Without another flag it changes nothing and asks no server.
+
+--refresh asks the server first, for at most 10 seconds; refresh says what came
+of it, or why nothing was asked. Commands and MCP servers start it in the
+background when the copy is missing or older than 10 minutes.
+
+--allow and --deny record whether the settings may apply in a checkout whose
+project is not that of its git origin. They hold for the whole checkout, for
+the project, and for the workspace or account that the settings are from
+(authority). When no copy names one the server is asked first.
+
+--accept is for an agent without clued's hooks, which tells you nothing at the
+start of a session. It prints, in accepted, the values that let more leave this
+machine and the folders that are captured again, ten at most, and then records
+that you were told: from the next call on they apply. What could not be printed
+is not recorded.
+
+The exit code is 0 whatever the state is, 2 when a flag makes no sense here, and
+10 when something could not be recorded or printed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.proc.NoRefresh = true
+			if ask.Allow && deny {
+				return a.sessionBadRequest("--allow and --deny exclude each other")
+			}
+			ask.Decide = ask.Allow || deny
 			dir := workingDir()
 			if cwd != "" {
 				var err error
@@ -106,12 +133,29 @@ read. The exit code is 0 in all these cases.`,
 					return a.sessionBadRequest(err.Error())
 				}
 			}
-			a.ok(a.proc.Report(cmd.Context(), dir, refresh))
+			res, told, err := a.proc.Report(cmd.Context(), dir, ask)
+			if refusal, ok := errors.AsType[*repocall.Refusal](err); ok {
+				return a.sessionBadRequest(refusal.Error())
+			} else if err != nil {
+				return a.sessionFail(errors.New(a.proc.Plainly(err)))
+			}
+			if err := a.write(a.Stdout, map[string]any{"ok": true, "result": session.JSONTimes(res)}); err != nil {
+				if ask.Accept {
+					err = fmt.Errorf("nothing was recorded as accepted, because it could not be printed: %w", err)
+				}
+				return a.sessionFail(err)
+			}
+			if err := a.proc.KeepAccepted(cmd.Context(), told); err != nil {
+				return a.sessionFail(fmt.Errorf("what was printed in accepted could not be recorded, or not all of it, and what was not does not apply: %s", a.proc.Plainly(err)))
+			}
 			return nil
 		},
 	}
 	f := c.Flags()
 	f.StringVar(&cwd, "cwd", "", "a directory of the repository (default: the working directory)")
-	f.BoolVar(&refresh, "refresh", false, "ask the server for the settings first")
+	f.BoolVar(&ask.Refresh, "refresh", false, "ask the server for the settings first")
+	f.BoolVar(&ask.Allow, "allow", false, "let the settings apply in this checkout, whose project is not that of its git origin")
+	f.BoolVar(&deny, "deny", false, "refuse them in this checkout")
+	f.BoolVar(&ask.Accept, "accept", false, "record that you were told of the values and folders it prints in accepted, so that they apply")
 	return c
 }

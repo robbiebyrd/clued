@@ -246,6 +246,27 @@ With the MCP servers registered and no hooks:
   points at, so a second agent can search and restore Claude Code's sessions
   and memory.
 
+- **The settings and notes of Clued Cloud** for the repository
+  ([what they are](session-capture.md#settings-that-clued-cloud-gives-a-repository)),
+  on a linked machine: the servers and commands go by the settings, and the
+  report of `prime_context` has the notes. The guidance is not added to a
+  session, since that is what a hook does; `session repo-settings` prints it.
+
+On a machine where no agent has clued's hooks nobody tells you two things, so they wait
+until you ask: a value that lets more leave this machine than your own, and a
+folder that Clued Cloud no longer excludes. Run this in the repository:
+
+```bash
+mind-palace session repo-settings --accept
+```
+
+It prints both in `accepted` and records that you were told. From the next call
+on the values apply and the folders are captured again. Ten folders are named
+at most; run it again for the others. When an agent runs it for you, have it show
+you `accepted`: nobody else tells you. Without `--accept` the command shows what
+waits and changes nothing. In a checkout whose project is not from its git
+origin, `--allow` comes first.
+
 What does not work: **nothing records the other agent's own sessions**. There
 are no hooks, no transcript tailing and no usage or limits for Cursor, Gemini
 CLI or Copilot, so they never show up as sessions of their own. Codex is the

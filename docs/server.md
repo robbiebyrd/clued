@@ -370,7 +370,7 @@ expires after 15 minutes. Beside the code, the command prints the link the
 server returned; a self-hosted server's is `GET /api/v1/device?user_code=…`,
 a plain-text page that repeats the `server device approve` command, served
 without a token like the two device routes the new machine calls. `session logout` revokes a machine's own token on
-the server and takes the keys out of its config file; `session config-pull`
+the server, takes the keys out of its config file and removes what the machine keeps of the settings of repositories; `session config-pull`
 (run by the session-start hook) applies the enricher settings of the
 server's session config to the machine. The routes behind this are in
 [PROTOCOL.md](../PROTOCOL.md), section 7.9.
@@ -788,8 +788,10 @@ the cloud (the host name by default); `--wait` bounds the wait (15 minutes).
 
 - `session logout` revokes the machine's token on the cloud
   (`DELETE /api/v1/me/tokens/current`) and removes the server keys from the
-  file, which puts the plugin back in local mode (`--keep-config` revokes
-  only).
+  file, which puts the plugin back in local mode (`--keep-config` leaves the
+  file alone). Either way it removes what this machine keeps of the settings
+  that Clued Cloud gives repositories: the copies, your yes or no for a
+  checkout, and the folders that were excluded.
 - `session config-pull` fetches the account's client settings
   (`GET /api/v1/me/config`: `enabledEnrichers`, `disabledEnrichers`,
   `projectsDir`, `fileHistoryDir`, `redactAtCapture`, `redactPatterns`,
@@ -800,6 +802,13 @@ the cloud (the host name by default); `--wait` bounds the wait (15 minutes).
   it with `--quiet` in remote mode, so settings changed in the cloud's web
   app reach every linked machine at its next session. Against a plain clued
   server the route does not exist and the command is a no-op.
+- A workspace and a project can also give their repositories settings, notes
+  and guidance (`GET /api/v1/projects/{project}/client-settings`). These stay
+  out of `config.json`: each machine keeps a copy for each repository beside
+  it, and lays it over its own configuration there.
+  `session repo-settings` shows what applies in a repository and why
+  ([Settings that Clued Cloud gives a repository](session-capture.md#settings-that-clued-cloud-gives-a-repository)).
+  A plain clued server has no such route.
 
 ### What runs on the client
 

@@ -135,7 +135,12 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
 	outcome := Fetch(ctx, c, slug, revision)
-	renewed, written, err := s.Commit(ctx, slug, n, started, current, outcome)
+	renewed, written, err := s.Commit(ctx, slug, n, started, func() (Identity, bool) {
+		if s.numberGone(n) { // a logout came in between, which can leave the machine linked
+			return Identity{}, false
+		}
+		return current()
+	}, outcome)
 	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
 		err = fmt.Errorf("%w: %w", ErrNotKept, err)
 	}

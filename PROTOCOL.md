@@ -461,8 +461,7 @@ Each call works in this order, with and without `--background`:
 4. It builds the configuration: the defaults, the config file, the copy, the
    environment variables, later over earlier. Of a repository without a git
    origin (a slug from `remote.project` or from the folder's name) nothing of
-   the copy applies without a yes to it for that checkout. In this release no command records such a yes, so nothing of a copy
-   applies in these repositories yet. A value that would let
+   the copy applies without a yes to it for that checkout, which `session repo-settings --allow` records (section 9). A value that would let
    more be captured or sent than the machine's own is held back until the listener `cloud-settings` (below) has told the user of it. It applies from the next
    call on, and not to the event that told of it, in neither of its runs. More than 24
    hours after the server's last answer only the values that tighten and the
@@ -1034,7 +1033,7 @@ the settings that Clued Cloud gives the repository of the event (section 8), in 
 |---|---|---|
 | The notice: `clued cloud changed what leaves this machine in this repository: <key> <value> (<source>, machine: <own value>); … <variables> override it.` | A value of the copy lets more be captured or sent than the machine's own, held back or not | The agent at each session start; the user when a value in it is new, or has another value or source |
 | The line for folders: `clued cloud no longer excludes "<folder>" on this machine; sessions there are captured from now on, also those that were in it before.` | A folder is retired (section 8, "Excluded folders") and nothing else excludes it | The agent and the user. At most ten folders, and how many are left for the next session start |
-| The guidance: `Guidance for this repository from clued cloud, written by …`, and each part set in | The copy has a guidance, it is not older than 24 hours, and `cloudContext` is not off | The agent at each session start. The first line also says `It changed since the last session here.` when it is not the one shown last |
+| The guidance: `Guidance for this repository from clued cloud, written by …`, and each part set in | The copy has a guidance, it is not older than 24 hours, and `cloudContext` is not off | The agent at each session start. The first line also says `It changed since the last session here.` when it is not the one shown last. One that is cut to fit the agent's limit counts as shown too: it comes whole at the next session start, without that sentence |
 | The question: `clued cloud has settings for <project> from <whose>. …` | The project is not from a git origin, the copy's answer has a setting, a note or a guidance, and there is neither a yes nor a no to it for this checkout | The user |
 
 The context is the notice, the line for folders and the guidance, joined by a blank line, after the
@@ -1047,7 +1046,7 @@ it away, and `cloudContext` only the guidance (and the notes of the prime report
 | `SessionStart`, context | notice, folders, guidance | notice, folders, guidance |
 | `SessionStart`, message | new values, folders, question | none |
 | `SessionStart`, recorded | the new values as announced, the guidance as shown, the named folders as free | the guidance as shown |
-| `UserPromptSubmit` | nothing | new values and folders as context and message, the question as message. The values are recorded as announced and the named folders as free. Folders and question come with one prompt of a session, the first that has any |
+| `UserPromptSubmit` | nothing | new values and folders as context and message, the question as message. The values are recorded as announced and the named folders as free. Folders and question come with one prompt of a session, the first that has any. The copy holds one session for that (`asked_session`), so two sessions side by side in one repository take turns: each of their prompts asks again until there is a yes or a no, and names the next ten folders |
 
 - **What an event tells the user applies from the next call on**, that is for every hook call, of this session or another, and every command that begins after the telling
   was recorded. The event that tells of a value, or that names a folder, goes by neither: not in the run that the agent waits for, not in its background run, whichever of the two
@@ -1065,6 +1064,7 @@ it away, and `cloudContext` only the guidance (and the notes of the prime report
 - The records are in the copy (`announced`, `guidance_shown`, `asked_session`) and in `repositories-folders.json`. They have what the
   listener left of its 0.5 s. What cannot be recorded in that time, or at all, is a line in `hook.log`: the value stays held back, the folder stays excluded although it was named, and the message comes again.
 - Whether something else excludes a folder is asked of the file system for 150 ms in all. A folder that is not judged by then is named.
+- An agent without hooks gets none of this. There `session repo-settings --accept` prints the notice and the line for folders and records them by the same rules (section 9).
 - It adds, says and records nothing in local mode, in a call that cannot tell its repository, and in one that goes by the strictest settings for a
   lasting reason (both above).
 
@@ -4303,8 +4303,10 @@ seconds on `slow_down`), writes `serverUrl` and `serverToken` (plus
 checks the token with `/api/v1/whoami`. Against a server without these
 routes (an older one answers 401 or 404 there) it tells the user to put a
 token in the config file by hand. `session logout` calls
-`DELETE /api/v1/me/tokens/current` and removes the remote keys from the
-config file. `session config-pull` reads `GET /api/v1/me/config` and copies
+`DELETE /api/v1/me/tokens/current`, removes the remote keys from the
+config file (not with `--keep-config`) and then, either way, what this
+machine keeps of the settings of repositories (section 11.3).
+`session config-pull` reads `GET /api/v1/me/config` and copies
 `enabledEnrichers`, `disabledEnrichers`, `projectsDir`, `fileHistoryDir`,
 `redactAtCapture`, `redactPatterns`, `excludePaths`, `captureContent`,
 `codeSync`, `codeSyncMaxFileBytes` and `codeSyncExclude` into the config
@@ -5469,6 +5471,7 @@ a request, answered or not: then each background hook in a repository without a 
 So on a linked machine these contact the server for a repository's settings, and tell it the name of the project (its slug):
 
 - every command and MCP server, also one that only reads, through that detached process. The exceptions are in section 9;
+- `session repo-settings` with `--refresh`, and with `--allow` or `--deny` when no copy says whose settings they are, also in a folder in no repository;
 - every command and tool that stores or sends, when it has no answer for its repository;
 - `session backfill`, which each session start runs, and `session import`: for each repository without an answer that a
   transcript, a rollout file or an imported session names;
@@ -5519,7 +5522,9 @@ machine does not have any more. The hook compares the login that the call began 
 configuration that it built. The next call begins with the new login. When this is found while the data of another repository is
 looked at, or that the excluded folders changed, what was sent before stays sent, and nothing more of the call goes
 out: no waiting event, also none that names no folder, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
-next call. The code sync runs again at the next event that starts one, and the trace only at another end of
+next call, which begins with the changed list. Where `repositories-folders.json` can never be replaced (an immutable file, a bind mount, a folder whose sticky bit keeps another
+user's file) the folders that it lacks are new in every call that comes to data of their repository from another one. Each such call sends its own event and then stops in this way, so the waiting events, and the lines of a
+session that was in that repository, stay on this machine until the file can be replaced. The code sync runs again at the next event that starts one, and the trace only at another end of
 the session (`session otel-export` sends it by hand).
 
 **A file that cannot be read.** Three files beside the config file make data wait, and a command refuse, while they are there and cannot be read,
@@ -5534,7 +5539,7 @@ it and say `remove the file to end this`, with what is lost:
 
 **The folder `repositories` can be such a thing too**: it is there, and this user cannot list it or read what is in it, as after a run as root or in a container that
 mounts the config folder. Copies that mask or exclude can be in it, so the data of each repository without an answer in hand waits, unless it can be told that there is no copy for it, as does all that goes by the strictest settings, and a command
-refuses. The command itself does not ask the server for that repository then; the detached process that a command starts when the copy of its repository is missing (section 9, "The settings of the repository") does. The same three places name the folder, and no file in it:
+refuses. The command itself does not ask the server for that repository then; the detached process that a command starts when the copy of its repository is missing (section 9, "The settings of the repository") does, when it can: not while the number of the fetch or the lock is another user's too. The same three places name the folder, and no file in it:
 `the folder repositories cannot be read (<why>); make the files repositories.lock and repositories.seq beside it this user's again and then the folder, or remove all three in that order and the copies are fetched
 again`, and that either usually needs the rights of whoever made them. The folder alone is not enough: a fetch of the other user leaves the two files as well, and while they cannot be read and written this user's hooks cannot ask the server.
 The two files come first, since the data waits only as long as the folder cannot be read: with the folder mended and a file not, a hook in between sends the data of a repository without a copy under the strictest settings known (a lasting reason, section 2.6).
@@ -5580,10 +5585,8 @@ in. That begins when a hook has run in that checkout with the copy there, since 
   out when there is none. They are excluded all the same: a session that was in one would
   else be sent, with its lines from there, and nobody was told. One that is excluded again
   goes back to `folders`. The listener `cloud-settings` lets one go with the message that names it, or without a word when something else
-  excludes the folder all the same (section 2.6): the entry gets `told`, the events that said so and when. It is then excluded only in the calls that go without what these told,
-  and the next write after 10 minutes removes it. No command does in this release. Another login ends it, as its entry then counts for nothing.
-  `session logout` leaves this file on disk in this release, with the copies and the decisions: in local mode nothing reads them, and after
-  a login with another credential they count for nothing.
+  excludes the folder all the same (section 2.6), and so does `session repo-settings --accept` with its output (section 9): the entry gets `told`, the events that said so and when. It is then excluded only in the calls that go without what these told,
+  and the next write after 10 minutes removes it. Another login ends it, as its entry then counts for nothing, and `session logout`, which removes the file.
 - A hook writes the file, under the lock of the copies, when the copy for the repository of
   its event gives other folders than the entry has. A copy that the server cleared, one
   that excludes nothing and a checkout without the yes it needs give none, which retires
@@ -5981,7 +5984,7 @@ backfill [--codex]                        status
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
-repo-settings [--cwd dir] [--refresh]
+repo-settings [--cwd dir] [--refresh] [--allow | --deny] [--accept]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
 otlp-env      otlp-trust [--check | --remove] [--dry-run]
 ```
@@ -6076,21 +6079,60 @@ collected.
 `session daemon` is a `BadRequest` (exit 2) on a linked machine, where the hooks send the sessions. In local mode none of this
 applies. `session logout` and `config-pull` always go by the machine's own.
 
-`session repo-settings [--cwd dir] [--refresh]` prints what this machine has for the repository of `--cwd` (the working
-directory by default):
+`session logout [--keep-config]` revokes the token (section 7.9), takes the server keys out of the config file, and removes what this machine keeps of the settings of
+repositories, whichever login it is from (section 11.3); with `--keep-config` only the config file stays as it is. When that request fails nothing else is done; a token that the server no longer knows and a server without the route are no failure. When
+something of the last step cannot be removed, the token is revoked and the config written all the same: the exit code is 10 and the message names the files to remove by hand. A request
+for settings that was running meanwhile writes nothing afterwards, also on a machine that stays linked.
+
+`session repo-settings [--cwd dir] [--refresh] [--allow | --deny] [--accept]` prints what Clued Cloud sets for the repository of `--cwd` (the working
+directory by default), and what of it applies there:
 
 ```json
-{"ok": true, "result": {"project": "github.com__acme__shop", "state": "fresh", "last_answered": "<RFC3339>", "refresh": "the server answered, and the copy is renewed"}}
+{"ok": true, "result": {
+  "project": "github.com__acme__shop", "source": "origin", "root": "/src/shop", "workspace": "Acme", "authority": "workspace:w1", "allowed": "origin",
+  "state": "fresh", "last_answered": "<RFC3339>",
+  "settings": [
+    {"key": "codeSync", "value": true, "own": false, "from": "project", "applies": false, "held": true, "why": "it lets more leave this machine, so it waits until you were told of it: …"},
+    {"key": "excludePaths", "value": ["/src/own", "/src/shop/secret"], "own": ["/src/own"], "from": "workspace", "applies": true, "held": false}],
+  "cloud_context": true,
+  "notes": [{"from": "project", "name": "github.com/acme/shop", "text": "…", "updated_at": "<RFC3339>"}],
+  "guidance": [{"from": "workspace", "name": "Acme", "text": "…", "updated_at": "<RFC3339>", "updated_by": "Dana"}],
+  "folders": [
+    {"folder": "/src/shop/secret", "root": "/src/shop", "project": "github.com__acme__shop", "retired": false},
+    {"folder": "/src/shop/old", "root": "/src/shop", "project": "github.com__acme__shop", "retired": true, "still_excluded": false}]
+}}
 ```
 
-`project` is the slug, left out when it cannot be told. `state` is `none` (no answer), `other` (the answer is for another
-server or login), `undecided` (only a yes for the checkout would make it count), `fresh` or `expired` (older than 24
-hours). `last_answered` is when the server last gave or confirmed the answer, `null` for never. `refresh` is there only with `--refresh`, which asks the
-server first, for at most 10 seconds, and says what came of it, or why nothing was asked: local mode, a
-machine that is not linked, a request less than a minute ago that brought no answer, a folder in no repository or in the machine's own `excludePaths`. In a checkout
-that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
-`problem`, else left out, is what could not be read or told; with `--refresh` it is in `hook.log` too. The
-exit code is 0 in all these cases. Neither holds the token, a text of the answer or the path of a folder.
+| Field | What it holds |
+|---|---|
+| `project`, `source`, `root` | The slug, what names it (`origin`, `config` for `remote.project`, `directory` for the folder's name), and the top folder of the checkout without symlinks. Left out when they cannot be told |
+| `workspace`, `authority` | Whose settings the copy has: the name of the workspace (none in the user's own account), and `workspace:<id>` or `personal`. Left out without an answer for this login |
+| `allowed` | `origin` (the project is that of the git origin, which needs no yes), or for this checkout, project and authority `yes`, `no` or `undecided` |
+| `state` | `local` (local mode), `none` (no answer), `other` (the answer is for another server or login), `undecided` (only a yes for the checkout would make it count, and there is none or a no), `fresh` or `expired` (older than 24 hours) |
+| `last_answered` | When the server last gave or confirmed the answer, `null` for never |
+| `settings` | Each key that the answer sets, in the order of the allow-list: its value (of the three joined lists the machine's own entries and then those of the answer), the machine's own value, and the sources (`workspace`, `project`, `policy`). `applies` says whether the value is in force, `held` that it waits until the user was told of it, and `why`, where there is one, the reason: held, expired, no yes, a no, a policy's value that would let more out, a variable that overrides it, or the same value on the machine itself; also which entries clued cannot use. In the state `undecided` it is what a yes would bring, and nothing applies |
+| `cloud_context` | The config key `cloudContext`. When it is off, `notes` and `guidance` are empty |
+| `notes`, `guidance` | The texts, of the workspace and then of the project, in the states `fresh` and, as long as there is no no, `undecided` |
+| `folders` | Each folder that the copy excludes in this checkout, and each retired one of any checkout of this login (section 8, "Excluded folders"), with `still_excluded`: whether something else excludes it |
+| `capture`, `capture_reason` | There when what is captured here may not go out under these settings, in the words of the `capture:` line of a context report (section 2.6, `prime`). Without a request they say what is true outside a hook. When the command has asked the server, they say what that settled, as for the background run of a hook. Left out where nothing is captured: in a folder that `excludePaths` cover and with `CLUED_NO_CAPTURE=1` |
+| `accepted` | With `--accept` (below) |
+| `refresh` | What came of a request, or with `--refresh` why there was none |
+| `problem` | What could not be read, written or told; with `--refresh` it is in `hook.log` too |
+
+Without another flag it only reads: it writes no file, also not the folders of the copy to `repositories-folders.json`, and sends nothing.
+
+- `--refresh` asks the server first, for at most 10 seconds. Nothing is asked in local mode, on a machine that is not linked, less than a minute after a request that brought no answer, and
+  for a folder in no repository or in the machine's own `excludePaths`. In a checkout that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
+- `--allow` and `--deny` record the yes or no for a checkout whose project is not from its git origin, in `repositories-allowed.json`: for the server and login, `root`, `project` and `authority`, as they are printed.
+  They hold in every folder of the checkout that has the same project. When no copy says whose settings they are, the server is asked first, also in a folder in no repository, and without an answer nothing is recorded.
+- `--accept` stands in for the notice of a session start, for an agent without hooks (section 2.6, the listener `cloud-settings`). `accepted` has `settings`, the keys of the values that are new to the user, with their `notice`, and `freed`, the
+  line for the folders that are captured again: at most ten, and how many are named when the command is run again. Only after the output was written does it record these values as announced (with an empty session and
+  no event, and the time), the guidance as shown when it printed one, and the named folders as free, and with them those that something else excludes. They hold from the next call on, and a call that was running goes without them. What is in the other fields is from before that.
+  It can go with `--allow`, which is recorded first.
+
+It exits with 0 in every state. `BadRequest` (exit 2) is `--allow` with `--deny`, `--deny` with `--accept`, `--allow`, `--deny` or `--accept` in local mode or on a machine that is not linked, `--allow` or `--deny` where the project is from the git origin,
+and `--accept` in a checkout that needs a yes and has none. `StorageError` (exit 10) is a repository that cannot be told with one of these three flags, no answer that names whose settings they are, an output that cannot be written (with `--accept` nothing is recorded then), and
+a record that cannot be written: what was not recorded does not apply, and the folder stays excluded. The output never holds the token. It does hold the texts of the answer and paths of folders, and what goes to `hook.log` holds none of the three.
 
 `session otlp-env` makes the daemon's OTLP receiver certificate ready under
 `<config dir>/otlp-tls/` (the rules of section 4.1; a symlinked or foreign
@@ -6818,7 +6860,7 @@ the environment:
 | `primeOnStart` | `CLUED_PRIME_ON_START` | `true` | the `prime` listener of `hook run` adds the prime report to every session start |
 | `primeTemplate` | `CLUED_PRIME_TEMPLATE` | `prime` | the context template the `prime` listener renders: a user or built-in one (section 2.6); a value that is not a template name means `prime` |
 | `peerGuard` | `CLUED_PEER_GUARD` | `true` | the `peer-guard` listener of `hook run` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
-| `cloudContext` | `CLUED_CLOUD_CONTEXT` | `true` (absent) | `false` keeps the guidance and the notes that Clued Cloud holds for a repository out of the sessions on this machine: no guidance at a session start (section 2.6, `cloud-settings`) and no section CLOUD NOTES in a context report (section 2.6, `prime`); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
+| `cloudContext` | `CLUED_CLOUD_CONTEXT` | `true` (absent) | `false` keeps the guidance and the notes that Clued Cloud holds for a repository out of the sessions on this machine: no guidance at a session start (section 2.6, `cloud-settings`) and no section CLOUD NOTES in a context report (section 2.6, `prime`), and neither text in `session repo-settings`. The settings stay, and so does the notice of a value that lets more leave this machine; the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys; of one without its `-----END` line, the first line and the text of the key that follows it, when that has 20 characters or more in a row), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), `url-login` (the login in an address, below), each match replaced by `[REDACTED:<rule>]`, also right after a written escape (below; the escape stays), and `<private>…</private>` spans by `[PRIVATE]`. Spans nest: one runs from its opening tag to the closing tag that pairs with it, spans inside it included, and gives one mark; when no closing tag pairs with it, it runs to the end of the text, also where the text only names the opening tag. A closing tag with no opening tag before it masks nothing and stays, unless it stands in a credential. A tag also counts when signs of it are written as escapes, as in JSON or a program held in the string (the `arguments` of a Codex call, a script): `<` as `\u003c`, `\u{3c}` (with any zeros before it), `\x3c`, `\74` or `\074`, `>` as the same with `3e` and `76`, and the `/` of a closing tag as `\/` or the same with `2f` and `57`; hexadecimal digits in either case, one or more backslashes before each, which are masked with the tag, and each sign in its own way. Nothing is decoded for this, so a span that runs over the end of a string in such a text leaves it invalid. The word `private` counts only as it is, and no percent code or HTML entity counts. An escaped closing tag ends only what an escaped opening tag began: a span that `<private>` opened runs on to the `</private>` that pairs with it among the tags without escapes, or to the end. The rules read a string with a tag in it, a closing tag alone included, in three ways: with the marks in the place of its spans; without its tags but with what they hold, so that a credential with a tag written into it is one again; and as it is, for a rule that matches the signs of a tag. What any of these readings finds is masked at its place in the string, and so is what the spans hold. A match within a span gets the mark of the span, a span within a match that of the rule, and where the two overlap otherwise both marks stand side by side in the order of the text: `https://me:pa<private>ss@host and more</private> tail` becomes `https://[REDACTED:url-login][PRIVATE] tail`. In a line of a patch or a diff (below), what a reading adds to the first is masked line by line, so the line breaks, the signs and the starts of the headers stay. The rules read each string alone, also where a span runs on from an earlier one. A span that its string leaves open runs on through the later strings of the same list, in order, whether or not it is closed there, and each string wholly inside it becomes one `[PRIVATE]`, so the list keeps its length: the strings that are items of the list (the arguments of a command) and the field `text` of the items that are objects (the content blocks of a message or of a tool's result). It also runs on through the `lines` of all hunks of one `structuredPatch`. There the first character of a line (`+`, `-`, a space or `\`) stays, as in `+[PRIVATE]`, and the removed lines and the added ones are read apart, each with the unchanged lines: a line with `-` neither opens nor closes a span for a line with `+`, and an unchanged line is masked when it is private in either. The string `unified_diff`, in which Codex records the change of one file, is read line by line by the same rule, from its first line to its last: its line breaks and its hunk headers (`@@ -a,b +c,d @@`) stay, text after such a header is an unchanged line, and a line that begins with `---` or `+++` is a removed or an added one. No span runs on into it or out of it. It is known by its key alone. The patch that Codex's tool `apply_patch` is called with (`*** Begin Patch`) is read line by line too, in two places, each known by the name of the tool beside it, wherever the object stands and in any order of its fields: `input` beside `name` `"apply_patch"` (the call in a rollout) and `tool_input.command` beside `tool_name` `"apply_patch"` (a hook event). In a `*** Update File:` part its lines are read by the same rule, `@@` stays and text after it is an unchanged line; in an `*** Add File:` part every line is an added one. A blank line and the `***` lines stay, but the name of a file is masked as a text of its own, as it is in `agent_event`. A span ends with the part of its file, so the masked patch has the same files, hunks and line counts. In the script that Codex's tool `exec` is called with, which can call `apply_patch`, a span never ends: everything from the first opening tag to the end of the script becomes one `[PRIVATE]`, whatever closing tags follow, so the rest of the script is not stored; what is before the tag stays. The script is known in the same way: the string `input` beside `name` `"exec"` (the call in a rollout; no hook event holds the script). Any other text that holds a diff or a patch (a patch in a shell command, the output of `git diff`) is read as one text, in which the closing tag of a removed line ends the span for the added lines too. No span runs on from one field of an object to another, to any other field of a block, into or out of a list inside the list, or from one record to the next. An `original` ("Line documents", below) is masked in the same way. Every string of a hook event, transcript and subagent line, text blob, OpenTelemetry attribute and fact read from the lines (the session's title, for one) is masked, and the keys of their objects by the same built-in rules (not by `redactPatterns`, which could match a field's name); a key that is then the same as another one gets ` (2)`, ` (3)`, … in the order of the original keys, so no entry is lost. A written escape is one such as `\n`, `\012`, `\x0A`, `\u003c` or `\U0000000a` in JSON or a program held in a text, or `%0A` in an address (a percent code counts when it holds a digit). `\a` does not count before `sk-`, so a folder or branch written `\ask-…` stays as it is; a Windows folder such as `\nsk-…` does not, when 20 or more letters, digits, `-` or `_` follow `sk-`. A credential right after a terminal colour code, `\cJ`, `\xA` or `\u22` is not recognised. `url-login` masks the user name and password of `scheme://user:password@host`, and what is before the host of an http or https address (`https://token@host`). Scheme, host and path stay: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name alone of another address (`ssh://git@host`) stays too. Each sign of the address can be written as itself, as an escape (`\/`, `\:`, `\u002f`, `\x2f`) or as a percent code of one to three levels (`%2F`, `%252F`, `%25252F`), also `://` in part: `https:\/\/`, `https\://`, `https%3A%2F%2F`, `https%3A//` and `https:%2F%2F` are all read. A login ends where an address in a text does, so write a password with special characters with their percent codes, as git expects them (`%5C` for a backslash). A password is not recognised when it has one of these as it is: a space, a control or invisible character, `"`, `<`, `>`, `/`, `?`, `#`; a backslash that begins no escape; a `%` before the number of a control character (`%0A`); `&quot;`, `&lt;` or `&gt;`; one of `'`, `` ` ``, `[`, `]` or a punctuation mark that is not ASCII (`§`, `–`), unless an ASCII letter or digit or one of `@!$%*^~_-` follows; or, after one to five digits at its start, which can be a port, one of `,` `;` <code>&#124;</code> `(` `)` `[` `]` `{` `}` `'` `` ` `` or a character that is not ASCII (in an address with percent codes also `&` or `+`). A user name, or a token alone, is recognised when it has only letters, digits and `-._~!$&*+=^%{}`, a token alone only those of ASCII. The `git_branch` of a session is stored as it is; only the link made from it obeys the rules (section 4.7.1). A masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`), in texts only, not in the keys of an object; one that does not compile is logged and skipped. They and the built-in rules read a string as it is. A string that is a JSON object under the key `arguments`, `input` or `output`, or as an item or the `text` of an item of a list there (the `arguments` of a Codex call, the `input` of a custom tool, an `output` of older versions), is read in two ways, in each reading of a string with a private tag (above, `redactAtCapture`): as it is, and by the decoded text of each string and key in it that has an escape. What either finds is masked where it stands in the string: a match that begins or ends inside an escape (`\n`, `\u0041`, a surrogate pair) takes all of it, matches that overlap get one mark, that of the longest, and no other byte changes. The object stays valid JSON, unless a match in the string as it is goes over the end of one of the strings in it; such a match that only a private tag brings about is masked string by string, a number in it as a string. The decoded texts are read one by one, so no match in them goes from one into the next. A string that is no valid JSON object, a script for the tool `exec` and JSON that is quoted inside one of the decoded texts are not decoded |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. On the user's machine symlinks are followed, in the directory and in the patterns; a server goes by the names only (section 4.3, "Symlinks"). A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd`, `payload.item.cwd` and `payload.thread_settings.cwd`, the `cwd` of each environment in `payload.state.environments.environments`, and the `workdir` or `working_directory` of a command) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). A folder in the line that is no absolute path is below the `cwd` sent with it, or without one below the session's `cwd`. An address that cannot be decoded, a relative folder with neither, and a command with an `environment_id` that names no absolute path count as a matching directory, because the folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). What was stored before stays. A daemon that was started again knows it from the session's transcript, which it reads before it stores anything of the session, and from the marker that it writes when a hook event named the directory (section 4.3), and a hook in remote mode from the same files and from what earlier hooks found (section 4.4); a server that was started again does not. The daemon stores a session's record a moment after its first event; when a hook event from a matching directory comes in between, the record is still stored if there is none, as the first event made it: its `session_id`, `cwd`, `transcript_path` and time, the account and host, and the git origin and branch of that `cwd`. That is so only when the first event that the daemon saw named a directory that does not match, and not for a Codex session; a server that gets the record after such an event drops it. For a rollout file, the capture of Codex goes by the same folders before it sends a line: it stores nothing more of the session, its hook events included, also in later processes (sections 4.3.1 and 4.4.2). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches, both by the name only |
@@ -6978,3 +7020,20 @@ Storage kinds: `file`, `memory`, `mongodb` (alias `mongo`), `webdav`
 (aliases `postgresql`, `pgx`), `mysql` (alias `mariadb`) and `clickhouse`.
 `mind-palace stores` lists the configured stores and the registered
 plugins.
+
+### 11.3 The settings of repositories: files beside the plugin config
+
+What a machine keeps of the settings that Clued Cloud gives repositories (section 8) is in the folder of `config.json`. Each file has the mode
+0600 and is put in place whole, under the lock; the folder `repositories` has 0700. None holds the token: a login is a hash of it, with the address of the server.
+
+| File | What it holds | When it goes |
+|---|---|---|
+| `repositories/<slug>.json` | The copy for one project: the answer with its texts, the login it is for, the number of the request, when the server last answered and was last asked, and what the user was told of it (`announced`, `guidance_shown`, `asked_session`) | A 401, 403 or 404 of the server empties it, and the answer to another login replaces it. Removed by hand it is fetched again |
+| `repositories/<slug>.failed` | The login and the time of a request that brought no answer, when the copy is there and cannot be read | With the next copy that is written |
+| `repositories.seq` | The number of the last request, as text. An answer counts only when no later one was written | Removed by hand, it goes on from the highest number of the copies, and a request that runs meanwhile writes nothing |
+| `repositories.lock` | Nothing; whoever writes one of the others holds it | Never, not at a logout either, which holds it while it removes the others. (On Windows it is there only while it is held) |
+| `repositories-allowed.json` | Each yes or no for a checkout: `[{"identity": {…}, "root", "slug", "authority", "allowed", "at"}]` | An entry only when the same question is answered again. Removed by hand, the decisions must be made again |
+| `repositories-folders.json` | The folders that the copies exclude, by checkout and project, and the retired ones (section 8, "Excluded folders") | An entry with the last of its folders, or with the first write for another login |
+
+`session logout` removes all but the lock, for whichever login they are, with what a write that was cut off left (`<name>.<digits>.tmp`). In the folder `repositories` it takes only files with these endings, and the folder when nothing else is in it.
+In local mode nothing reads any of them.

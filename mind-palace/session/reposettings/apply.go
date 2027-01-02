@@ -57,6 +57,7 @@ type Applied struct {
 	Config          session.Config // what applies
 	Own             session.Config // the machine's alone
 	Changes         []Change       // in the order of Keys, also those that are held
+	Standings       []Standing     // in that order, every key that the answer sets; empty when nothing of it is used
 	Notes, Guidance []Text         // empty unless the state is fresh
 	Answer          Answer         // the copy's, whatever of it applies; empty when none or of another identity
 	State           string
@@ -114,14 +115,22 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 			Key: s.key.Name, Value: valueOf(full, s.key.Name), Own: valueOf(own, s.key.Name), From: s.from, Skipped: s.skipped,
 		}
 		if reflect.DeepEqual(change.Value, change.Own) && len(change.Skipped) == 0 {
+			a.Standings = append(a.Standings, s.standing(change, ""))
 			continue // the machine has it anyway, or a variable overrides it
 		}
+		why := ""
 		if !s.key.Joined {
 			change.Loosens = looser(s.key.Looser, change.Value, change.Own)
 			tightens := s.key.Looser != NoDirection && !change.Loosens
-			if expired && !tightens || change.Loosens && s.from[0] == FromPolicy {
-				continue
+			if expired && !tightens {
+				why = whyExpired
+			} else if change.Loosens && s.from[0] == FromPolicy {
+				why = whyPolicy
 			}
+		}
+		if why != "" {
+			a.Standings = append(a.Standings, s.standing(change, why))
+			continue
 		}
 		if change.Loosens {
 			change.announced, change.Held = c.announced(change.Key, use.Call)
@@ -131,11 +140,15 @@ func Effective(configPath string, c Copy, has bool, id Identity, use Use) Applie
 		}
 		all = append(all, s)
 		a.Changes = append(a.Changes, change)
+		a.Standings = append(a.Standings, s.standing(change, ""))
 	}
 	a.Config = session.LoadConfigAgain(configPath, layer(applied))
 	for i, c := range a.Changes {
 		if c.Key == "captureContent" && c.Loosens {
-			a.Changes[i].Brings = starts(own, session.LoadConfigAgain(configPath, layer(all)))
+			brings := starts(own, session.LoadConfigAgain(configPath, layer(all)))
+			a.Changes[i].Brings = brings
+			at := slices.IndexFunc(a.Standings, func(st Standing) bool { return st.Key == c.Key })
+			a.Standings[at] = a.Standings[at].starting(brings)
 		}
 	}
 	return a

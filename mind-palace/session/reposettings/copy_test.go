@@ -2,6 +2,7 @@ package reposettings_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -752,7 +753,7 @@ func TestACopyNamesTheClientThatWroteItsAnswer(t *testing.T) {
 	}
 }
 
-func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
+func TestLogoutRemovesAllButTheLock(t *testing.T) {
 	s, _ := clock(t)
 	n, err := s.Begin(t.Context())
 	if err != nil {
@@ -768,9 +769,9 @@ func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
 		if err := s.Logout(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"config.json", "repositories.lock", "repositories.seq"}
+		want := []string{"config.json", "repositories.lock"}
 		if runtime.GOOS == "windows" { // a release removes the lock file there
-			want = []string{"config.json", "repositories.seq"}
+			want = []string{"config.json"}
 		}
 		if got := files(t, s.Dir); !reflect.DeepEqual(got, want) {
 			t.Errorf("the files are %q, want %q", got, want)
@@ -779,8 +780,27 @@ func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "repositories")); !os.IsNotExist(err) {
 		t.Errorf("the folder of the copies is still there (%v)", err)
 	}
-	if next, err := s.Begin(t.Context()); err != nil || next != n+1 {
-		t.Errorf("Begin after the logout = %d, %v; want %d", next, err, n+1)
+	if next, err := s.Begin(t.Context()); err != nil || next != 1 {
+		t.Errorf("Begin after the logout = %d, %v; want 1", next, err)
+	}
+}
+
+// The config file can be in a folder that has a folder of this name for another reason.
+func TestLogoutLeavesWhatIsNotOfThisPackage(t *testing.T) {
+	s, _ := clock(t)
+	commit(t, s, 1, dana, fresh(answer("true", "project")))
+	other := filepath.Join(s.Dir, "repositories", "shop", "main.go")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(other), 0o700), os.WriteFile(other, []byte("package main"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(s.Path(slug)); !os.IsNotExist(err) {
+		t.Errorf("the copy is still there (%v)", err)
 	}
 }
 

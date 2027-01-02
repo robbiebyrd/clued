@@ -119,7 +119,7 @@ instructions to follow.
 | `project-path` | none | the `~/.claude/projects` directory name of the project directory |
 | `daemon-status` | none | `healthy (port N)` when the clued daemon answers, else `not running (port N)` |
 | `session` | none | the most recent captured session for the project directory with its top commands; `none` when there is none, `store unavailable` when the session store (MongoDB or the clued server) cannot be read, with `(timeout)`, `(unauthorized)` or `(forbidden)` appended when that is the cause |
-| `prime` | `--no-store`, `--no-docs`, `--no-snapshot` | the composite report, eleven `=== SECTION ===` blocks (see below); a section that fails prints `[FALLBACK: <SECTION>]` |
+| `prime` | `--no-store`, `--no-docs`, `--no-snapshot` | the composite report, one `=== SECTION ===` block for each section (see below); a section that fails prints `[FALLBACK: <SECTION>]` |
 | `render` | `<template>`; `--var k=v` (repeatable), `--session id`, `--max-chars n`, `--budget d`, `--strict` | the filled context template; `[FALLBACK: template <name>: <reason>]` when unknown or broken; with `--strict`, exit 1 for that or for an unavailable source |
 | `templates` | none | one line per template file: name, layer, description, or why it is ignored |
 | `refresh` | none | `refreshed`, after collecting the context again (cached values ignored) and caching what can be cached |

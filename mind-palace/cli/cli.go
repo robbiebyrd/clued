@@ -273,21 +273,25 @@ func (a *App) fail(err error) error {
 	return &cliError{err: e}
 }
 
-func (a *App) print(w io.Writer, v any) {
+func (a *App) print(w io.Writer, v any) { _ = a.write(w, v) }
+
+// write is print for a command that has to know whether it was printed.
+func (a *App) write(w io.Writer, v any) error {
 	switch a.format {
 	case "yaml":
 		b, err := yaml.Marshal(v)
 		if err != nil {
 			fmt.Fprintln(w, err)
-			return
+			return err
 		}
-		w.Write(b)
+		_, err = w.Write(b)
+		return err
 	default:
 		enc := json.NewEncoder(w)
 		if !a.compact {
 			enc.SetIndent("", "  ")
 		}
-		_ = enc.Encode(v)
+		return enc.Encode(v)
 	}
 }
 

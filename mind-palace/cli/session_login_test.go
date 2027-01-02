@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // cloudStub is the slice of a clued cloud the login commands talk to.
@@ -350,5 +351,69 @@ func TestConfigPullHelpNamesThePulledKeys(t *testing.T) {
 	}
 	if got := strings.Fields(strings.ReplaceAll(list, ",", " ")); !slices.Equal(got, pulledConfigKeys) {
 		t.Errorf("help names %q, pulledConfigKeys holds %q", got, pulledConfigKeys)
+	}
+}
+
+func TestLogoutRemovesTheCopiesAndTheDecisions(t *testing.T) {
+	for _, args := range [][]string{{"logout"}, {"logout", "--keep-config"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stub, shop := newCloudStub(t), checkout(t, shopOrigin)
+			path := repoApp(t, map[string]any{"serverUrl": stub.srv.URL, "serverToken": "cloud-token"}).sess.configPath
+			dir := filepath.Dir(path)
+			keep(t, appFor(path), shopSlug, excludingAnswer(shopSlug, "secret"), time.Now())
+			hookIn(t, path, shop)
+			decide(t, appFor(path), shop, shopSlug, repoAnswer(shopSlug, nil), true)
+			writeIn(t, filepath.Join(dir, "repositories", "blog.failed"), "{}")
+			for _, name := range []string{"repositories.seq.1.tmp", "repositories-allowed.json.2.tmp", "repositories-folders.json.3.tmp", "repositories/blog.json.4.tmp"} {
+				writeIn(t, filepath.Join(dir, name), "{") // a write that was cut off
+			}
+			writeIn(t, filepath.Join(dir, "events.wal"), "")
+			if names := keptAfterLogout(t, path); len(names) != 7 {
+				t.Fatalf("before the logout there is %q, want each kind of file", names)
+			}
+
+			if r := runSessionConfig(t, path, args...); r.code != 0 || !stub.revoked.Load() {
+				t.Fatalf("logout = %+v, revoked %v", r, stub.revoked.Load())
+			}
+			if names := keptAfterLogout(t, path); len(names) != 0 {
+				t.Errorf("after the logout there is %q", names)
+			}
+			for _, name := range []string{"config.json", "events.wal"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			if got := readConfigDoc(t, path)["serverToken"]; (got != nil) != (len(args) == 2) {
+				t.Errorf("serverToken = %v", got)
+			}
+		})
+	}
+}
+
+// The token is revoked and the server gone from the config by then, so a second logout would
+// not remove them: the message names what to remove.
+func TestALogoutThatCanNotRemoveThemNamesTheFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the mode of a folder does not stop a removal")
+	}
+	stub := newCloudStub(t)
+	path := repoApp(t, map[string]any{"serverUrl": stub.srv.URL, "serverToken": "cloud-token"}).sess.configPath
+	keep(t, appFor(path), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+	copies := filepath.Join(filepath.Dir(path), "repositories")
+	if err := os.Chmod(copies, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(copies, 0o700) })
+	r := runSessionConfig(t, path, "logout")
+	if r.code != 10 || !stub.revoked.Load() || strings.Contains(r.stderr, filepath.Dir(path)) || strings.Contains(r.stderr, "cloud-token") {
+		t.Errorf("logout = %+v", r)
+	}
+	for _, name := range []string{"repositories", "repositories.seq", "repositories-allowed.json", "repositories-folders.json"} {
+		if !strings.Contains(r.stderr, name) {
+			t.Errorf("the message does not name %s: %s", name, r.stderr)
+		}
+	}
+	if doc := readConfigDoc(t, path); doc["serverToken"] != nil {
+		t.Errorf("config = %v, want no token", doc)
 	}
 }

@@ -1,6 +1,7 @@
 package repocall
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -161,15 +162,15 @@ func TestTheReportSaysWhyNothingWasAsked(t *testing.T) {
 		"asked":                     {nil, shop, reposettings.StateFresh, "the server answered, and the copy is renewed", 1},
 		"a folder that is excluded": {map[string]any{"excludePaths": []string{shop}}, shop, reposettings.StateNone, "the machine's own excludePaths cover this folder", 0},
 		"no repository":             {nil, t.TempDir(), reposettings.StateNone, "the folder is in no git repository", 0},
-		"local mode":                {map[string]any{"serverUrl": "", "serverToken": ""}, shop, reposettings.StateNone, "this machine is in local mode", 0},
+		"local mode":                {map[string]any{"serverUrl": "", "serverToken": ""}, shop, stateLocal, "this machine is in local mode", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, tc.keys)
 			m.answers[shopSlug] = nothing(shopSlug)
-			if got := m.call().Report(t.Context(), tc.dir, false); got.Refresh != "" || got.State != reposettings.StateNone || m.requests() != 0 {
+			if got, _, err := m.call().Report(t.Context(), tc.dir, Ask{}); err != nil || got.Refresh != "" || got.State != cmp.Or(map[string]string{stateLocal: stateLocal}[tc.state], reposettings.StateNone) || m.requests() != 0 {
 				t.Errorf("without refresh: %+v", got)
 			}
-			if got := m.call().Report(t.Context(), tc.dir, true); !strings.HasPrefix(got.Refresh, tc.refresh) || got.State != tc.state || got.Problem != "" || m.requests() != tc.requests {
+			if got, _, err := m.call().Report(t.Context(), tc.dir, Ask{Refresh: true}); err != nil || !strings.HasPrefix(got.Refresh, tc.refresh) || got.State != tc.state || got.Problem != "" || m.requests() != tc.requests {
 				t.Errorf("with refresh: %+v", got)
 			}
 		})

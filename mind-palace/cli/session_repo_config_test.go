@@ -796,7 +796,7 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 		state   string
 		asked   int
 	}{
-		"local mode":                         {nil, shop, false, "local mode", "none", 0},
+		"local mode":                         {nil, shop, false, "local mode", "local", 0},
 		"not linked":                         {map[string]any{"serverUrl": "https://", "serverToken": repoToken}, shop, false, "not linked", "none", 0},
 		"a folder of the machine's own list": {srv.linked(map[string]any{"excludePaths": []string{shop}}), shop, false, "excludePaths", "none", 0},
 		"no repository":                      {srv.linked(nil), plain, false, "no git repository", "none", 0},
@@ -822,7 +822,10 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 			if tc.asked == 1 && res["project"] != shopSlug {
 				t.Errorf("project = %v", res["project"])
 			}
-			for _, secret := range []string{repoToken, repoText, filepath.Dir(path)} {
+			if strings.Contains(r.stdout, repoText) != tc.answer {
+				t.Errorf("the note is in the output: %v, want %v", !tc.answer, tc.answer)
+			}
+			for _, secret := range []string{repoToken, filepath.Dir(path)} {
 				if strings.Contains(r.stdout+r.stderr, secret) {
 					t.Errorf("printed %q: %+v", secret, r)
 				}

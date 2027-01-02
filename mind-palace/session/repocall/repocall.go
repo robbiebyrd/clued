@@ -13,6 +13,7 @@ package repocall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -107,6 +108,8 @@ type Process struct {
 	// refresh (Host.Refresh), or a command that is documented to contact nobody or to
 	// read only what is on this machine. The entrypoint sets it.
 	NoRefresh bool
+	// looks keeps this process from writing anything: it only shows what there is (Report).
+	looks bool
 	// unkept is the answers of the server that could not be written (Copies).
 	unkept reposettings.Unkept
 	// repos is the stores for data of other repositories than the event's (StoreFor).
@@ -177,6 +180,24 @@ func (p *Process) Problem(err error) {
 // have been. Nothing that it knows of the excluded sessions may be written down then
 // either, since it goes by a list that can be too short.
 func (p *Process) HoldsBack() bool { return p.Untold || p.FoldersErr != nil }
+
+// logoutWait is how long a logout waits for the lock of the copies, which each write holds for a
+// moment: nobody removes them after it.
+const logoutWait = 5 * time.Second
+
+// Logout removes what this machine keeps of the settings of repositories, whoever they are
+// for. It is for after the token was revoked and the config written, so its error says what is
+// left to remove: another logout can find no server to log out of.
+func (p *Process) Logout(ctx context.Context) error {
+	store := p.Copies()
+	store.LockWait = logoutWait
+	err := store.Logout(ctx)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("the logout is done, but not all that is kept of the settings of repositories could be removed (%s); remove %s beside the clued config file by hand",
+		p.Plainly(err), strings.Join(reposettings.LogoutFiles, ", "))
+}
 
 func (p *Process) beside(name string) string {
 	return filepath.Join(filepath.Dir(p.host.ConfigPath()), name)

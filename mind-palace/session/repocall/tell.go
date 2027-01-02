@@ -87,7 +87,7 @@ func (p *Process) Tell(ctx context.Context, ev *agenthook.Event, agent agenthook
 		}
 	}
 	if starts || id != "" && r.Copy.AskedSession != id {
-		t.Freed, t.Free = p.freed(ctx, t.ToUser)
+		t.Freed, t.Free = p.freed(ctx, t.ToUser, reposettings.FreedNotice)
 		if t.ToUser && p.undecided() {
 			t.Question = reposettings.Question(a, r.Project.Slug)
 		}
@@ -101,6 +101,23 @@ func (p *Process) Tell(ctx context.Context, ev *agenthook.Event, agent agenthook
 		if t.Guidance != "" && shown != revision {
 			t.Revision = revision
 		}
+	}
+	return t
+}
+
+// accepts is what `session repo-settings --accept` tells in place of a session start, for a
+// user whose agent has no hooks, of the settings of p.Repo: what is new of the loosened values,
+// the folders that are captured again, and the guidance when printed says that the command
+// prints it.
+func (p *Process) accepts(ctx context.Context, printed bool) Telling {
+	a := p.Repo.Applied
+	t := Telling{ToUser: true, Shown: a.Unannounced()}
+	if len(t.Shown) > 0 {
+		t.Notice = reposettings.Notice(a)
+	}
+	t.Freed, t.Free = p.freed(ctx, true, reposettings.FreedByCommand)
+	if revision := a.Answer.GuidanceRevision(); printed && revision != p.Repo.Copy.GuidanceShown {
+		t.Revision = revision
 	}
 	return t
 }
@@ -124,35 +141,45 @@ func (p *Process) undecided() bool {
 
 // freed is the line for the folders that are captured again, and those to let go: the ones it
 // names only when it is for the user, and always those that something else still excludes, for
-// which nothing changes. Without the list of the folders there is neither.
-func (p *Process) freed(ctx context.Context, toUser bool) (string, []reposettings.RetiredFolder) {
-	r, store := p.Repo, p.Copies()
+// which nothing changes. notice words the line. Without the list of the folders there is neither.
+func (p *Process) freed(ctx context.Context, toUser bool, notice func([]reposettings.RetiredFolder, func(string) bool) (string, []reposettings.RetiredFolder)) (string, []reposettings.RetiredFolder) {
 	if p.FoldersErr != nil {
-		return "", nil
-	}
-	retired, err := store.Retired(r.ID)
-	if err != nil || len(retired) == 0 {
 		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, judgeTimeout)
 	defer cancel()
+	retired, still := p.retired(ctx, p.Repo)
+	if len(retired) == 0 {
+		return "", nil
+	}
+	text, free := notice(retired, still)
+	if !toUser {
+		free = slices.DeleteFunc(free, func(f reposettings.RetiredFolder) bool { return !f.StillExcluded && !still(f.Folder) })
+	}
+	return text, free
+}
+
+// retired is the folders that Clued Cloud no longer excludes and that wait for the user to be
+// told, and what tells whether something else than the copies they came with excludes one. It
+// is none when they cannot be read.
+func (p *Process) retired(ctx context.Context, r *State) ([]reposettings.RetiredFolder, func(folder string) bool) {
+	store := p.Copies()
+	retired, err := store.Retired(r.ID)
+	if err != nil || len(retired) == 0 {
+		return nil, nil
+	}
 	excludes, err := store.StillExcludes(ctx, r.ID, r.Applied.Own.ExcludePaths)
 	if err != nil {
-		return "", nil
+		return nil, nil
 	}
 	// One answer for each folder: the file system can give another one a moment later.
 	judged := map[string]bool{}
-	still := func(folder string) bool {
+	return retired, func(folder string) bool {
 		if _, done := judged[folder]; !done {
 			judged[folder] = excludes(folder)
 		}
 		return judged[folder]
 	}
-	text, free := reposettings.FreedNotice(retired, still)
-	if !toUser {
-		free = slices.DeleteFunc(free, func(f reposettings.RetiredFolder) bool { return !f.StillExcluded && !still(f.Folder) })
-	}
-	return text, free
 }
 
 // Keep records what t told. It is for after the reply to the agent was written, and for no
@@ -165,26 +192,42 @@ func (p *Process) freed(ctx context.Context, toUser bool) (string, []reposetting
 // No write begins after the end of ctx, or for a login that is over. One that hangs is left by
 // the caller; each puts one whole file in place, or does not.
 func (p *Process) Keep(ctx context.Context, t Telling) {
+	for _, err := range p.record(ctx, t) {
+		if !errors.Is(err, ErrLoginChanged) {
+			p.Problem(err)
+		}
+	}
+}
+
+// KeepAccepted is Keep for what `session repo-settings --accept` printed. Its error says that
+// not all of it is recorded.
+func (p *Process) KeepAccepted(ctx context.Context, t Telling) error {
+	return errors.Join(p.record(ctx, t)...)
+}
+
+// record is Keep, with what went wrong.
+func (p *Process) record(ctx context.Context, t Telling) []error {
 	if len(t.Free) == 0 && len(t.Shown) == 0 && t.Revision == "" && t.Asked == "" {
-		return
+		return nil
 	}
 	r, store := p.Repo, p.Copies()
 	current := func() (reposettings.Identity, bool) { return reposettings.IdentityOf(p.host.Own()) }
 	if now, linked := current(); !linked || now != r.ID {
-		return
+		return []error{ErrLoginChanged}
 	}
 	told := reposettings.Told{Event: t.event, At: p.host.Now()}
 	shown := slices.Clone(t.Shown)
 	for i := range shown {
 		shown[i].Told = told
 	}
+	var errs []error
 	write := func(do func() error) {
 		err := errNoTime
 		if ctx.Err() == nil {
 			err = do()
 		}
 		if err != nil {
-			p.Problem(err)
+			errs = append(errs, err)
 		}
 	}
 	if len(t.Free) > 0 {
@@ -193,6 +236,7 @@ func (p *Process) Keep(ctx context.Context, t Telling) {
 	if len(t.Shown) > 0 || t.Revision != "" || t.Asked != "" {
 		write(func() error { return store.Announce(ctx, r.Project.Slug, r.ID, shown, t.Revision, t.Asked) })
 	}
+	return errs
 }
 
 // errNoTime is a write that Keep did not begin. It has no time in it, so that hook.log has the

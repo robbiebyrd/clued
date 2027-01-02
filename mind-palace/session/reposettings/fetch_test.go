@@ -456,6 +456,43 @@ func TestRenewAfterALogoutGivesNoCopy(t *testing.T) {
 	}
 }
 
+// After a logout that leaves the machine linked only the number tells that it was.
+func TestRenewOfAMachineThatStaysLinkedWritesNothingAfterALogout(t *testing.T) {
+	for name, later := range map[string]func(s reposettings.Store) error{
+		"nothing since":      func(reposettings.Store) error { return nil },
+		"another one begins": func(s reposettings.Store) error { _, err := s.Begin(t.Context()); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			for range 3 {
+				if _, err := s.Begin(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := answer("true", "project")
+			c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+				if err := errors.Join(s.Logout(t.Context()), later(s)); err != nil {
+					t.Error(err)
+				}
+				raw, _ := json.Marshal(a)
+				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
+			})
+			if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); err != nil || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
+				t.Errorf("Renew = %+v, %v, %v; want none and no error", got, written, err)
+			}
+			if _, err := os.Stat(filepath.Join(s.Dir, "repositories")); !os.IsNotExist(err) {
+				t.Errorf("there is a folder of copies (%v)", err)
+			}
+			if _, written, err := s.Renew(t.Context(), serve(t, func(w http.ResponseWriter, _ *http.Request) {
+				raw, _ := json.Marshal(a)
+				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
+			}), slug, dana, linkedTo(&dana)); err != nil || !written {
+				t.Errorf("the next fetch = %v, %v; want it written", written, err)
+			}
+		})
+	}
+}
+
 // A fetch that used up its time still counts as one that ended, so that the next
 // process does not wait for the same server again.
 func TestRenewRecordsAFetchThatRanOutOfTime(t *testing.T) {

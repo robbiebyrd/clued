@@ -476,7 +476,7 @@ The command prints on stderr a line like `clued: open https://cloud.example.com/
 
 If the cloud uses a certificate from a private CA, add `--ca-file <PEM bundle>` (written as `serverCaFile`). The config file is created when missing, so no heredoc is needed; the other keys keep their defaults.
 
-Later, `session logout` revokes this machine's token on the cloud and takes the server keys out of the file (back to local mode), and the account's **Settings** page in the cloud manages `enabledEnrichers`, `disabledEnrichers`, `projectsDir` and `fileHistoryDir` for every linked machine; `session-start` applies them with `session config-pull`. A workspace whose policy is metadata-only capture (zero retention) also sends `captureContent: false`, which `config-pull` writes so this machine stops sending transcripts and the content of hook events; the cloud drops them for such accounts anyway.
+Later, `session logout` revokes this machine's token on the cloud and takes the server keys out of the file (back to local mode), and removes what the machine keeps of the settings that Clued Cloud gives repositories, the user's yes or no for a checkout included. The account's **Settings** page in the cloud manages `enabledEnrichers`, `disabledEnrichers`, `projectsDir` and `fileHistoryDir` for every linked machine; `session-start` applies them with `session config-pull`. A workspace whose policy is metadata-only capture (zero retention) also sends `captureContent: false`, which `config-pull` writes so this machine stops sending transcripts and the content of hook events; the cloud drops them for such accounts anyway.
 
 ### Memory — choose the engine (every mode)
 

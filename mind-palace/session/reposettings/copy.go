@@ -333,6 +333,17 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	return next, true, nil
 }
 
+// numberGone reports whether the number n of a fetch that runs was removed since (Logout), also
+// when another one began to count again. Nothing else makes the number lower.
+func (s Store) numberGone(n uint64) bool {
+	data, err := os.ReadFile(filepath.Join(s.Dir, numberName))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	last, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	return err == nil && last < n
+}
+
 // raiseNumber makes the number of the last fetch at least n, that of a copy. One that is
 // behind, as in a file from a backup, would have each fetch up to n refused. The caller
 // holds the lock.
@@ -470,19 +481,48 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	return s.write(slug, c)
 }
 
-// Logout removes every copy, every decision about a checkout and the excluded folders of
-// every checkout. The machine must be unlinked before: a fetch that commits later then
-// finds that it is. The lock and the number of the last fetch stay.
+// LogoutFiles are the names of what Logout removes from the folder of the config file.
+var LogoutFiles = []string{copiesName, DecisionsFile, FoldersFile, numberName}
+
+// Logout removes every copy, every decision about a checkout, the excluded folders of every
+// checkout and the number of the last fetch, with what a write that was cut off left of them.
+// The machine must be unlinked before: a fetch that commits later then finds that it is, and
+// one for a machine that stays linked that its number is gone (Renew). The lock stays, since it
+// is held here. In the folder of the copies it removes only what this package writes, as the
+// config file can be in a folder that has other things.
 func (s Store) Logout(ctx context.Context) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	errs := []error{os.RemoveAll(filepath.Join(s.Dir, copiesName))}
-	for _, name := range []string{DecisionsFile, FoldersFile} {
-		if err := os.Remove(filepath.Join(s.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+	copies := filepath.Join(s.Dir, copiesName)
+	var errs []error
+	files, err := os.ReadDir(copies)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, unreadableCopies(err))
+	}
+	remove := func(path string) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
+		}
+	}
+	others := false
+	for _, file := range files {
+		if name := file.Name(); !file.IsDir() && slices.Contains([]string{".json", ".failed", ".tmp"}, filepath.Ext(name)) {
+			remove(filepath.Join(copies, name))
+		} else {
+			others = true
+		}
+	}
+	if !others && len(errs) == 0 {
+		remove(copies)
+	}
+	for _, name := range LogoutFiles[1:] {
+		remove(filepath.Join(s.Dir, name))
+		cut, _ := filepath.Glob(filepath.Join(literal(s.Dir), name+".*.tmp"))
+		for _, path := range cut {
+			remove(path)
 		}
 	}
 	return errors.Join(errs...)

@@ -46,9 +46,7 @@ func Notice(a Applied) string {
 	for _, c := range byKey(a.Loosening()) {
 		about := "machine: " + Show(c.Own)
 		if len(c.Brings) > 0 {
-			// codeSync first, which sends whole files.
-			brings := slices.SortedFunc(slices.Values(c.Brings), func(x, y string) int { return cmp.Compare(y, x) })
-			about += ", also starts " + list(brings)
+			about += ", " + alsoStarts(c.Brings)
 		}
 		values = append(values, fmt.Sprintf("%s %s (%s, %s)", c.Key, Show(c.Value), a.Answer.source(c.From), about))
 		key, _ := Lookup(c.Key)
@@ -63,6 +61,11 @@ func Notice(a Applied) string {
 	}
 	return fmt.Sprintf("clued cloud changed what leaves this machine in this repository: %s. %s %s it.",
 		strings.Join(values, "; "), list(variables), verb)
+}
+
+// alsoStarts is Change.Brings in a sentence, with codeSync first, which sends whole files.
+func alsoStarts(brings []string) string {
+	return "also starts " + list(slices.SortedFunc(slices.Values(brings), func(x, y string) int { return cmp.Compare(y, x) }))
 }
 
 // Question asks whether the settings of the answer may apply in a checkout whose slug,
@@ -163,6 +166,16 @@ func (c Change) Sources() []string {
 	return from
 }
 
+// SourcesOf is where a has the value of a key from, or its entries, each source once.
+func (a Answer) SourcesOf(key string) []string {
+	s := a.Settings[key]
+	from := []string{s.From}
+	for _, e := range s.Entries {
+		from = append(from, e.From)
+	}
+	return Change{From: from}.Sources()
+}
+
 // SettingsLine is one line with every setting that Clued Cloud changed here and its
 // source, and empty when it changed none.
 func SettingsLine(a Applied) string {
@@ -187,6 +200,15 @@ func SettingsLine(a Applied) string {
 // changes and which it does not name. It names ten at most and counts the others, which
 // stay excluded until a later line names them.
 func FreedNotice(retired []RetiredFolder, excludes func(folder string) bool) (text string, free []RetiredFolder) {
+	return freedNotice(retired, excludes, "at the next session start")
+}
+
+// FreedByCommand is FreedNotice for a command, which names the others when it is run again.
+func FreedByCommand(retired []RetiredFolder, excludes func(folder string) bool) (text string, free []RetiredFolder) {
+	return freedNotice(retired, excludes, "when the command is run again")
+}
+
+func freedNotice(retired []RetiredFolder, excludes func(folder string) bool, later string) (text string, free []RetiredFolder) {
 	still := map[string]bool{}
 	var folders []string // to name, each once, as two projects can have excluded the same
 	for _, r := range retired {
@@ -222,9 +244,9 @@ func FreedNotice(retired []RetiredFolder, excludes func(folder string) bool) (te
 	switch more := len(folders) - len(told); more {
 	case 0:
 	case 1:
-		text += " 1 more is named at the next session start."
+		text += " 1 more is named " + later + "."
 	default:
-		text += fmt.Sprintf(" %d more are named at the next session start.", more)
+		text += fmt.Sprintf(" %d more are named %s.", more, later)
 	}
 	return text, free
 }
