@@ -196,8 +196,9 @@ func (r *State) holds(f folderLook) bool {
 	case clientcfg.ProjectFromConfig:
 		return f.slug == r.Project.Slug
 	case clientcfg.ProjectFromDirectory:
-		// The slug is after the folder itself, so one below it can have another.
-		return f.slug == "" && (r.Has || projects.Slug(filepath.Base(f.dir)) == r.Project.Slug)
+		// The slug is after the folder itself, so one below it is another project, with settings
+		// and decisions of its own.
+		return f.slug == "" && projects.Slug(filepath.Base(f.dir)) == r.Project.Slug
 	}
 	return f.slug == ""
 }

@@ -1407,6 +1407,36 @@ func TestAWaitingEventOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 	})
 }
 
+// Without an origin the project has the name of the folder, so a subfolder has one of its own.
+func TestAWaitingEventOfASubfolderWithoutAnOriginGoesByItsOwnProject(t *testing.T) {
+	const word = "TOP-1 SUB-1"
+	slugOf := func(dir string) string { return strings.ToLower(filepath.Base(dir)) }
+	for _, from := range []string{"the top folder", "the subfolder", "another repository"} {
+		t.Run(from, func(t *testing.T) {
+			r, top := newClaudeRelay(t, nil), checkout(t, "")
+			sub := filepath.Join(top, "inner")
+			if err := os.Mkdir(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for dir, pattern := range map[string]string{top: "TOP-[0-9]", sub: "SUB-[0-9]"} {
+				answer := masking(slugOf(dir), pattern, nil)
+				keep(t, appFor(r.configPath), slugOf(dir), answer, time.Now())
+				decide(t, appFor(r.configPath), dir, slugOf(dir), answer, true)
+			}
+			r.wait("sid-top", top, map[string]any{"prompt": word})
+			r.wait("sid-sub", sub, map[string]any{"prompt": word})
+			r.event("PostToolUse", map[string]string{"the top folder": top, "the subfolder": sub, "another repository": checkout(t, shopOrigin)}[from], "ls")
+			r.waiting(0)
+			for id, masked := range map[string]string{"sid-top": "TOP-1", "sid-sub": "SUB-1"} {
+				events, _ := r.eventsOf(id)
+				if strings.Count(events, "\n") != 1 || strings.Contains(events, masked) || strings.Contains(events, "TOP-1") == strings.Contains(events, "SUB-1") {
+					t.Errorf("sent of %s = %s, want one event in which only %s is masked", id, events, masked)
+				}
+			}
+		})
+	}
+}
+
 // A hook of Codex sends what is new of every session, in any repository.
 func TestARolloutFileOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 	const customer = "CUSTOMER-123"
