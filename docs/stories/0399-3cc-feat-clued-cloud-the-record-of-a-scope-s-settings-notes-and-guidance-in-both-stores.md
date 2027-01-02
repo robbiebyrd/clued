@@ -3,12 +3,13 @@ id: 0399-3cc
 title: 'Clued Cloud: the record of a scope''s settings, notes and guidance in both stores'
 purpose: A workspace, a workspace's project and a personal project each keep their settings, notes and guidance.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2027-01-01T04:51:00.870Z"
-updated: "2027-01-01T19:29:51.810Z"
+updated: "2027-01-01T19:57:44.930Z"
 started: "2027-01-01T19:29:50.528Z"
+completed: "2027-01-01T19:57:44.930Z"
 tags:
   - config
   - cloud
@@ -37,11 +38,11 @@ links:
     - ["0072-bp4", "included", ["5.1"]]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # Clued Cloud: the record of a scope's settings, notes and guidance in both stores
@@ -68,10 +69,10 @@ The cases of plan 0072-bp4, section 5.1, Step 2, in `accounttest.Run`.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd ../clued-cloud && go test -race ./account/...`
-- [ ] VERIFY: `cd ../clued-cloud && CLUED_CLOUD_TEST_MONGODB_URI=mongodb://127.0.0.1:27031 go test -race ./account/mongoaccount/`
-- [ ] Both stores pass the same cases
-- [ ] Deleting a workspace removes its record and its projects' records; deleting an account removes the user's
+- [x] VERIFY: `cd ../clued-cloud && go test -race ./account/...`
+- [x] VERIFY: `cd ../clued-cloud && CLUED_CLOUD_TEST_MONGODB_URI=mongodb://127.0.0.1:27031 go test -race ./account/mongoaccount/`
+- [x] Both stores pass the same cases
+- [x] Deleting a workspace removes its record and its projects' records; deleting an account removes the user's
 
 ## Files
 
@@ -85,3 +86,5 @@ The cases of plan 0072-bp4, section 5.1, Step 2, in `accounttest.Run`.
 - `account/workspace.go`
 
 ## Work Log
+
+### 2027-01-01T19:57:21.712Z - Built in Clued Cloud's worktree on branch feat/0072-phase-5 (commits 64f9c19 and e4c29da on 4b5e636). The module is pinned to clued's release v1.2.121 (913e0da6); the pin broke nothing. account/reposettings.go has the record of a scope's settings, notes and guidance, with one Normalized form that both stores write and read, so that a whole number comes back as int64, a list as []string, a time in UTC and a key with a dot (memory.budgetTokens) as it was put. Both stores have Get, Put, the deletions with a workspace and with a user, and the list of a user's own projects; the shared cases in account/accounttest cover them. At start-up the MongoDB store adds one collection, repo_settings, with the indexes workspace_id and user_id, and reads or changes no existing document. Beyond the plan: the account export holds the records of the account's own projects (key repository_settings in account.json, format unchanged), since the export promises everything the cloud holds for an account. Review (task): approved, no critical or important finding; its probe of both stores found them equal for slugs with a slash or a dot, keys with a dot or a dollar sign, extreme numbers and empty lists, and deletion exact by owner. Two small points go into the next task: Normalized clears the fields that do not belong to the scope, and cuts times to milliseconds. Checks on e4c29da: gofmt, vet, build, go test -race for account and export with MongoDB on port 27031 pass; the implementer ran the whole suite on the final tree.

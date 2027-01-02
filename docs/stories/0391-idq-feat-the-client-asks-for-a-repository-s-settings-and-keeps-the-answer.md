@@ -7,7 +7,7 @@ status: complete
 priority: "3"
 effort: M
 created: "2027-01-01T04:50:45.446Z"
-updated: "2027-01-01T18:28:12.715Z"
+updated: "2027-01-01T19:37:19.455Z"
 started: "2027-01-01T18:14:07.024Z"
 completed: "2027-01-01T18:28:12.715Z"
 tags:
@@ -64,10 +64,10 @@ Section 7.16 for `GET /api/v1/projects/{project}/client-settings` and the client
 ## Acceptance Criteria
 
 - [x] VERIFY: `cd mind-palace && go test -race ./session/reposettings/ ./remote/`
-- [x] 200 renews the copy, 304 only its time, 401 and 403 clear it, 404 clears it for an hour, anything else keeps it
 - [x] A key or a value the client does not accept is dropped and the rest is kept
 - [x] An answer that is no JSON envelope or is larger than 1 MiB counts as a failed fetch
 - [x] PROTOCOL.md describes the route, its answer and 304
+- [x] 200 renews the copy and 304 only its time; 401, 403 and 404 clear it only as the server's own error (404 for an hour); the same status from something in between clears nothing, and anything else keeps it
 
 ## Files
 
