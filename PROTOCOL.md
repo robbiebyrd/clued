@@ -261,7 +261,7 @@ at once.
   `http://127.0.0.1:<port>/event`), bounded to 2 s, with the write-ahead log
   as its fallback; in remote mode the server, the transcript delta and the
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
-  (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
+  (`SessionEnd`: `scripts/clued session memory run --session <session_id> --cwd <cwd> --quiet --delay 10s`, without `--cwd` when the event names no folder; `PreCompact`: the same with `--checkpoint` in place of `--delay 10s`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
   body is written to a new event file beside the write-ahead log,
   `<log>.<pid>-<random>.event`, and the hook exits 0 (section 4.2.1).
@@ -342,7 +342,7 @@ the WAL) or a token whose `projects` list covers neither `*` nor the
 `project` of the same answer, the one the plan and story tools use in this
 folder (section 7.2), with the `server token grant` command to fix it. An
 answer without `project` (an older binary, a repository configuration that
-does not load, or a git that does not answer in time) gives no such warning. In local mode, when `settings.json` sends Claude Code's
+does not load, or a git that does not answer in time or fails) gives no such warning. In local mode, when `settings.json` sends Claude Code's
 telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
@@ -415,7 +415,8 @@ is the one hook command of the binary. It reads the whole hook payload from
 stdin (at most 16 MiB, the daemon's body limit; more is a problem, not a
 payload), decodes it with the adapter of `--agent` (`agenthook/claudecode`,
 `agenthook/codex`) into a neutral event (`session.start`, `tool.pre`,
-`agent.stop`, …, with a tool kind and file operations for a tool call), runs
+`agent.stop`, …, with a tool kind and file operations for a tool call), builds
+the configuration for the repository of the event, runs
 the listeners that select it and prints the agent's encoded reply, never the
 envelope. No decision means no output. It **always exits 0** and prints
 nothing else to stdout: every problem (an unknown agent, an unreadable
@@ -437,12 +438,123 @@ answers first) and timeout:
 | `peer-guard` | sync | `tool.pre` (`file.write`, `file.edit`) | 20 | 1 s |
 | `stop-guard` | sync | `agent.stop` | 10 | 2 s |
 | `status-review` | sync | `session.start`, `prompt.submitted` | 10 | 3 s |
-| `prime` | sync | `session.start` | 20 | 6 s |
+| `prime` | sync | `session.start` | 20 | 4 s |
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
 | `old-markers` | background | `session.start` | 15 | 10 s |
 | `codex-long-try` | background | every event of Codex | 20 | 80 s |
+
+Each call works in this order, with and without `--background`:
+
+1. It loads the machine's own configuration (section 11.1) and decodes the
+   payload. In remote mode `excludePaths` also gets the folders that Clued Cloud
+   excludes in any checkout of this machine (section 8, "Excluded folders").
+2. In remote mode it finds the repository of the event's `cwd` (of the
+   process's working directory when there is none): its top folder and the slug
+   of its project (section 7.2).
+3. It renews the copy of what Clued Cloud sets for that repository, when one is
+   due: at a `session.start` without `--background`, and with `--background`
+   when the copy is missing, has no answer for this login or is stale. Section 8 says when
+   that is, and when nothing is asked.
+4. It builds the configuration: the defaults, the config file, the copy, the
+   environment variables, later over earlier. Of a repository without a git
+   origin (a slug from `remote.project` or from the folder's name) nothing of
+   the copy applies without a yes to it for that checkout. In this release no command records such a yes, so nothing of a copy
+   applies in these repositories yet. A value that would let
+   more be captured or sent than the machine's own is held back until this machine has announced it. Nothing announces one in this release, so such a value never applies yet. More than 24
+   hours after the server's last answer only the values that tighten and the
+   joined lists apply. The folders that the copy excludes, also one that the machine's own `excludePaths` has, are kept for
+   the other processes, and theirs are in this configuration too. An event from a folder
+   that is gone has the configuration of the checkout that the folder was in, and without
+   one that is still there the strictest one (section 8, "The strictest settings").
+5. It runs the listeners. None of them reads the configuration before that.
+
+Steps 2 to 4 have 2 s in all, in both runs, whatever holds them up: after that the
+listeners run with the configuration of step 1, and what the steps still find
+is not used. git and the server have the first 1.8 s of it, so that the copy on
+disk is still used when the server does not answer. In local mode the steps do
+nothing. Any other problem (the 2 s were over, git did not answer in time, the repository's `mind-palace.config.yaml` does not load, the
+copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings session=<id>: <problem>`. A
+panic there is logged without its value, and the listeners run.
+
+Such a line is written once for a session, and again when its text changes, not for each hook: as long as the same line for the same
+session is in the last 256 KiB of `hook.log`, no hook writes it again. The log is the only place where this is kept. The same holds for what the
+capture has to say of data of another repository that waits (section 4.2.1; `a waiting event goes on waiting`, `a line of the transcript waits`). None of these
+lines has a path of the config folder; a file there has its name below it. Two older kinds of line of the capture are not among them: `catch-up: <error>` and
+`WAL flush: <error>` of a file below the config folder that cannot be read or written can have its path, and each hook writes them.
+
+**A call that cannot tell its repository** is one in which these steps ended without the
+repository of the event: git did not answer in time, the repository's
+`mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
+event names no folder and there is no working directory, its folder is gone and the
+strictest settings cannot be told. So is a background run that was due to ask for the settings
+of a repository without an answer here, and could not ask now for a reason that can pass, one in which the copy is there and cannot be read, or the folder `repositories` cannot and no answer came, one in which the copy has an answer that counts only with a yes for
+the checkout while `repositories-allowed.json` cannot be read, and a call during which the login
+changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
+does not answer are no such case. In such a call, and in one in which
+`repositories-folders.json` cannot be read (section 8, "Excluded folders"):
+
+- the synchronous listeners (the guards, `status-review` and `prime`) run, without the
+  repository with the configuration of step 1;
+- `capture` holds back, as when the server is away: it puts the event, with its
+  account, host and time (and the folder of the call, when it names none: section 4.2.1),
+  into the write-ahead log, and does nothing else. No session
+  record, transcript line, rollout file, waiting event or trace is sent, no code is
+  synced and no memory run starts;
+- `context-warm`, `old-markers` and `codex-long-try` do nothing, so that the run sends
+  nothing to the server and leaves what is kept of excluded sessions as it is;
+- the one line of the problem ends, in the background run, in `; the capture waits until a hook can
+  tell the repository`, or, for a file or a folder that cannot be read, in `; the capture waits until then`, after what ends it
+  (section 8, "A file that cannot be read").
+
+The next call that can tell its repository sends its event and the new lines of its
+session, and then what waits (section 4.2.1). In local mode nothing is held back. A reason that can pass and does not, as a git
+that never answers in time, has the data wait for as long; only `hook.log` says so in this release.
+
+**A lasting reason** is one that no later call ends by itself, and there are two: git cannot be run or fails in a repository (below), and the lock of
+the copies or the number of the fetch cannot be written beside the config file, so that nobody can be asked. The second is one only when the file system says that there is
+no permission, that it is read-only, that a part of the path is no folder or a folder is in the place of the file, that the name is too long, or that
+links go in a loop. Any other error of the file system can pass (a full disk, too many open files, an interrupted call, an input or output error), and the data waits. Each call judges
+this anew, and nothing keeps it. The data does not wait for a lasting reason. The event, the lines and files of its session and a waiting event from such a folder go out under the strictest settings (section 8), and a
+command that stores or sends does not refuse. Where the strictest settings cannot be told, as a file cannot be read, the data waits
+all the same, and the line names that file. The one line of the session says why, what ends it, and that until then the strictest settings apply:
+
+| Reason | What ends it |
+|---|---|
+| `git cannot be started` | git on the `PATH` of the agent, and a user who may run it |
+| `git refuses the owner of the folder <its last element>` | `git config --global --add safe.directory <folder>` |
+| `git does not say whether the repository has an origin`, `git does not name the repository of the folder` | a git that does |
+| `the folder of the clued config file cannot be written`, or the name of one file there | a folder, or a file, that can be written |
+
+With a folder that cannot be written the copies that can be read still count, and one with an answer for the repository applies as
+always; nothing is fetched or kept. An answer of the server that alone cannot be written is no lasting reason: the call that got it goes by it
+(section 8, "When the data waits").
+
+**No place to wait.** The write-ahead log has a rule of its own. When an event has to wait, for whatever reason, and that log cannot be written, for
+whatever reason of the file system, also one that can pass, the event goes out under the strictest settings instead of being lost. The line is then `the write-ahead log cannot be written (<why>),
+and data that has to wait goes out under the strictest settings on this machine instead`. It is lost only when these settings cannot be told or the login
+changed during the call, and the line says so. When `hook.log` cannot be written either, there is no line.
+
+**When git fails.** Only git's own word that there is no remote `origin` makes a repository one without an origin.
+After any other failure in a repository it cannot be told whether there is one. That is a lasting reason (above) when git is not there or may not be run, and when git itself ended with an exit code. A git that does not answer in time, that a signal ended
+(`git was ended before it answered`) or that could not be started for another reason, as no memory (`git could not be started this time`),
+can work the next time, and the data waits. So these last:
+
+- there is no git on the hook's `PATH`, or none that the user may run, or git refuses the owner of the folder;
+- git does not accept the `.git`: an empty folder, or the broken link of a worktree or of a submodule;
+- git names the top folder and then fails on the origin, as one that went away in between, or one too old for
+  `git remote get-url` (before 2.7). The line is then `git does not say whether the repository has an origin`.
+
+In the other cases it is `git does not name the repository of the folder`. So it is for a folder with a `.git` that git reads and
+that has neither a working tree nor an origin, as the one above the worktrees of a bare repository without a remote.
+
+In one case the project is known all the same: `remote.project` in the repository's `mind-palace.config.yaml` names it, and
+`repositories-allowed.json` has a yes or a no for it in that top folder and for this login. The folder's name does not
+count, whatever was decided for it, and neither do the folders in `repositories-folders.json`, since an origin can have been added or changed since.
+
+A folder is in no repository when neither it nor one above it has a `.git` or is a bare repository. git need not work there, but
+while it does not answer in time the data of such a folder waits too. In a bare repository the project is that of its origin.
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -452,7 +564,8 @@ strictest decision wins, contexts join with a blank line, cut to the agent's
 limit of 10,000 characters, with a marker when cut) and lowered to what the
 agent honours on that event. For Codex, whose hooks all run synchronously
 under a fixed 10 s entry timeout, the synchronous timeouts of one event add
-up to at most 10 s (checked by a test), and a run whose event has background
+up to at most 10 s with the 2 s before the listeners (9 s at a `session.start`;
+checked by a test), and a run whose event has background
 listeners starts `hook run --agent codex --background` detached with the same
 payload (and `--config` when given). With `--background` only the background
 listeners run, in priority order, and nothing is printed (Claude Code's
@@ -468,7 +581,8 @@ review, prime and relay) are gone, with their flags
 of the 29 events in order, the plugin's bash hooks (`check-setup` and
 `session-start` on `SessionStart`), then one synchronous `hook run` entry when
 a synchronous listener selects the event (matcher: the union of the listeners'
-tool names, none when one takes any tool; `timeout`: their timeouts summed,
+tool names, none when one takes any tool; `timeout`: their timeouts summed, on
+`SessionStart` with the 2 s before the listeners,
 rounded up, plus 20 s for the shim's cold-start download), then the asynchronous `hooks/event-relay` (not on
 `SessionStart`). Two-space JSON, trailing newline. `go generate ./cli`
 rewrites the checked-in file and a test fails when it is stale.
@@ -836,9 +950,10 @@ is false or `CLUED_PRIME_ON_START` parses as false, or on any failure.
 Otherwise it collects the prime report of section 7 for `cwd` within 3 s
 (each store lookup gets a third of it; a local MongoDB whose every host
 refuses the connection is given up on at once and reads as the timeout it
-would have been, `store unavailable (timeout)`; with an environment key and
-no cached token, section 7.11, the 3 s start once the key is exchanged, or
-after 2 s of waiting for it), with no snapshot, cuts it to what is
+would have been, `store unavailable (timeout)`; an environment key, section
+7.11, is exchanged for a token before the listeners run, in the time of the
+renewal, but not when nothing is asked for the folder (section 8), git does not tell the repository or its
+`mind-palace.config.yaml` does not load), with no snapshot, cuts it to what is
 left of the agent's 10,000-character context limit (the longest section
 bodies are halved at a line break and end in `… (trimmed)` until it fits)
 and adds it as context (for the source
@@ -886,10 +1001,15 @@ over its Unix socket (section 4.1; the TCP port only on Windows), falling
 back on the write-ahead log the daemon replays, bounded at 2 s; it posts and
 buffers nothing in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`);
 after the post, for `session.end` it starts `scripts/clued session memory run
---session <id> --quiet --delay 10s` and for `compact.pre` the same with
-`--checkpoint`, detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
+--session <id> --cwd <cwd> --quiet --delay 10s` and for `compact.pre` the same with
+`--checkpoint` in place of the delay (the event's `cwd`, by whose settings the run goes; left out when it has none), detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
+Its output goes nowhere. When it refuses, as the settings that its text goes by cannot be told (section 9), it writes one line to `hook.log`: `memory run
+session=<id>: no note is written: <reason>`. In this release nothing makes the note up later: no hook, daemon or server starts the run again. A
+`session memory run` by hand writes it within seven days.
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
+unless the call cannot tell its repository (above: then the event only goes into the
+write-ahead log),
 then, when the event carries `session_id` and `transcript_path`, runs the
 catch-up (section 4.4; for an event of Codex with `codexCapture` on, with or
 without a path, the one of section 4.4.2), then flushes the WAL, then (a `session.end` event,
@@ -961,7 +1081,8 @@ running`, touching neither the socket nor the WAL.
 
 **Listener `context-warm`** (remote mode only; it returns at once in local
 mode). For the events of section 4.8 it warms the context cache with 2 s at
-most; its problems are lines of `hook.log` like the capture's.
+most; its problems are lines of `hook.log` like the capture's. It does nothing in a call
+that holds its capture back (above), as the two listeners below.
 
 **Listener `old-markers`** (remote mode only; it returns at once in local
 mode, where the daemon does the same). It removes the markers of excluded
@@ -990,7 +1111,9 @@ Worth keeping: the first sample of the session, a change of a point in the
 context's used percentage, any change of a usage window's percentage or
 reset time, or five minutes since the last one, never within fifteen
 seconds of it; the last kept sample of each session lives under
-`~/.claude/plugins/data/clued/limits/`. It never fails the status line:
+`~/.claude/plugins/data/clued/limits/`. On a linked machine the sample goes out under
+the settings of the repository of the input's `cwd`, after the line is printed, and is
+not sent where a command refuses (section 9, "The settings of the repository"). It never fails the status line:
 problems are notes on stderr and the exit code is 0. `register-hooks`
 installs it as the status line when the config sets `statusLine: true` or
 `CLUED_STATUS_LINE` is `1`, `true`, `yes` or `on` (section 11.1) and puts the
@@ -1061,7 +1184,8 @@ launcher's `plugin-root` (6.5).
 
 ### 4.1 HTTP API
 
-`mind-palace session daemon [--addr host:port]` listens on three endpoints:
+`mind-palace session daemon [--addr host:port]` listens on three endpoints
+(on a machine that is linked to a server it does not start: section 9):
 
 - **The Unix socket** `socketPath` (section 11.1; default
   `<config dir>/daemon.sock`), where local clients send capture data (the
@@ -1367,6 +1491,34 @@ append is an error and a replay does nothing.
   replay goes on to an event of another session, for one session at most once a second, and at
   the end: a process that is killed loses that of the last session, and what is newer than a
   second of those whose events alternated with it.
+- **Whose settings a replayed event gets** (remote mode): those of the repository that the
+  event's folder is in (section 2.6, step 4), not those of the hook that replays it. They say what is masked, whether content and links are kept and which folders are excluded,
+  for the event and for all that it writes of its session. The folder is the event's `cwd`, and
+  without one the first of these that there is: its `clued_folder` (below), for an event of the
+  session of the present hook call the repository of that call, and the `cwd` of its
+  session's record. In a folder that is in no repository
+  the machine's own configuration applies, with the folders that Clued Cloud excludes.
+  A folder that is gone from a checkout which is still there is in that checkout.
+  Where nothing will ever tell the repository, the strictest settings apply (section 8): without any
+  folder, for one that is gone and was in no such checkout, for one with a mask in it
+  (`[REDACTED:…]`, `[PRIVATE]`), and for what is no whole path on this system.
+  Inside the top folder of the hook's own repository git is not asked, unless the folder has
+  a repository or a `remote.project` of its own. For the others git has 500 ms for
+  a folder and a second in all in one call, and an answer is kept for the call, also that there
+  was none. For a repository that has no answer of the server the server is asked first
+  (section 8), and the answer counts in this call also when it cannot be written. After a lasting reason (section 2.6), as git that fails in a repository, the strictest settings apply too. The event stays in the log as it is, and the replay goes on with
+  the next one, when that time is over, git or the file system of the folder does not answer, the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
+  excluded folders cannot be read; for the strictest settings, when any copy, or the folder `repositories`, cannot be read.
+  When another folder turns out to be excluded than this call knew of, or the login changed during the call,
+  all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for
+  the first such event of a replay, without the folder, and in a hook once for a session (section 2.6).
+- **`clued_folder`**: a hook that puts the event of its call into the log adds this field when the
+  event names no `cwd`: the folder in which the agent ran the hook. What judges the event, whose
+  settings it gets and whether its session was in an excluded folder (below), takes it as the event's `cwd`, and so
+  does whatever asks for the folders of the waiting events. An event that is not put into the log is
+  judged by that folder too. The field is never stored, and neither is a `cwd` from it: the event is as it came. The line
+  in the log stays as it is. An event without the field, as an older version or `hooks/event-relay` writes it,
+  is replayed by the rules above. A version from before the field stores it with the event.
 - **Excluded folders**: with `excludePaths`, a waiting event is stored only once it is
   told that its session was in no such folder, by the rules of sections 4.3 and 4.3.1. One of
   an excluded session is removed without being stored, and one of which it cannot be told
@@ -1442,7 +1594,7 @@ the agents of its workflows, for a line that names an excluded folder, by the ru
 the store judges a line. When there is one, nothing of the session is stored: no
 event, no record, no line; what an earlier run stored stays, and `daemon.log` says so once,
 without the folder. A session is read once in each run; after that every line and event
-is judged as it is stored. Without `excludePaths` no file is read for this.
+is judged as it is stored. A line of Claude Code names the folder in its `cwd`, and a `relocated` line that in `relocatedCwd`. Without `excludePaths` no file is read for this.
 
 - The file is the event's `transcript_path`, when the daemon would tail it (absolute, under
   `projectsDir`). When the event names no such file, or the file is not there, it is
@@ -1678,6 +1830,7 @@ a minute, and at one that does not every ten minutes.
 | `other-lines` | Other lines are stored where this file's would go: an import from another machine, or a file that grew after the next one of its thread was begun |
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
+| `settings-unknown` | Only from `session backfill --codex` on a linked machine: the settings of the repository of a folder in the file cannot be told now (section 9, "The settings of the repository") |
 | `store-error` | The store has failed for this file for 3 minutes |
 | `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session, or when the file system of a folder that the session names does not answer (section 4.3, "Symlinks") |
 
@@ -1827,12 +1980,27 @@ every event (`session/catchup`). For Codex, section 4.4.2 takes the place of thi
 one. State lives under
 `~/.claude/plugins/data/clued/catchup/`: `<session_id>.lock` (created
 exclusively, with the process id and the time of its run as its content; stale
-after a minute; a held lock skips the run) and `<session_id>.json`:
+after a minute; a held lock skips the run, but for the session's last one, "Whose settings" below) and `<session_id>.json`:
 
 ```json
 {"offset": 0, "seq": 0, "artifacts": {"<key>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}, "refused": {"<key>": true},
- "looked": {"rules": "<hash of excludePaths>", "files": {"<path below projectsDir>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}}}
+ "moved": true,
+ "names": {"read": {"<transcript>": {"to": 0, "mark": "<hash>"}},
+           "found": {"<name>": {"lines": [{"in": "<transcript>", "at": 0, "result": true}], "last": 1, "part": true}}, "lost": true},
+ "looked": {"rules": "<hash of excludePaths>", "reading": 1, "files": {"<path below projectsDir>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}}}
 ```
+
+`moved` is there once lines of the session, its subagents' too, were of folders with more than one set of
+settings ("Whose settings" below), or when it could not be told whether they were. It stays. An older version ignores it and leaves it out of what it writes;
+without it a run goes by what it sees itself.
+
+`names` is for finding the line that refers to a file ("Whose settings" below). `read` is up to which byte each transcript was
+looked through (`""` is the session's own, a subagent's has its key in `artifacts`), with a hash of the first and the last KiB before
+it. `found` is the names that lines have, also of files that are not there yet, and where: the first line of a transcript with
+the name, and the first with the `result` of the call. It holds no text of a line. So a run reads only what is new. A transcript that shrank or was replaced is
+read from the start once, and so are all when `names` cannot be read or is missing, as an older version leaves it out. Of the names
+without a file about the newest 1,000 stay, half of them calls without a result. A file whose name was let go is one that no line
+names. `lost` says that an open call was let go; a call whose result comes after that is `part`, and its file goes under the strictest settings.
 
 `looked`, only with `excludePaths`, is how far each file of the session was looked through
 ("Excluded folders" below). It has `"unresolved": "<places>"` when patterns did not resolve then (section
@@ -1862,6 +2030,55 @@ past it, the other lines of its batch are stored, and it is not sent again.
 The relay adds one problem with their number to its `hook.log` line, and
 nothing of their content: `catch-up: 1 line too large to store, skipped`, or
 `catch-up: 3 lines too large to store, skipped`.
+
+**Whose settings.** Each line of a transcript, a subagent's too, goes by the repository of the
+folder that it names itself (`cwd`), as a waiting event goes by that of its own (section 4.2.1,
+"Whose settings a replayed event gets"). A line that names none is of the folder of the line
+before it. A `relocated` line has its folder in `relocatedCwd`, in which the session works from there on. The lines before the first that names one are of the folder of that one, in which the
+session began; while no line of the file names any, they go by the hook's repository. The model, the title and the other fields
+that lines give the session go the same way. Lines that follow each other and go by the same
+repository are in the same batches, so a session that stays in one has the requests that it had
+without this rule. When it cannot be told for a folder, what is before the
+line is stored, and the line and all after it wait for the next run, so that the order
+stays that of the file: for a transcript also the files of the session wait, for a subagent's only the rest
+of that file. It is one note, without the folder. The session's record and its links go by the repository of the hook's own event.
+
+A blob names no folder, and goes with the line that refers to it, which the run looks for in the
+transcripts of the session and of its subagents, from where the last look ended (`names` above):
+
+| Blob | The line |
+|---|---|
+| a tool result named after a call, `toolu_….txt` | the first with the id of the call, and the one of type `user` with its result (`tool_use_id`): the command can have changed the folder |
+| another tool result | the first with `tool-results/<name>` |
+| a file of the file history | the first with its name as a string (`backupFileName`) |
+| a subagent's meta file | the first of the subagent's transcript |
+
+It waits while that line is not stored, or while its folder cannot be told. Of blobs that wait for a
+folder there is one note in a run, `waits, one of <n> files: …`; one that waits only for its line gets none. A
+blob whose lines go by different repositories goes under the strictest settings (section 8).
+
+So does one that no line names, unless the session stayed: no line of it, in this run or in one before (`moved`), was of a
+folder with other settings than those of the hook's own event, and neither is the folder in force before the lines of this run,
+nor that of a subagent with lines since an hour before the file was written. Then the blob goes by the repository of the event. When
+a subagent's transcript could not be read or stored to its end, such a blob waits with the lines.
+
+A hook can run between a file and its line, and the session can move with that line. So neither rule
+applies at once: a tool result named after a call waits for the line with the result until ten minutes after the file was written,
+since a call that was broken off never has one, and any other file that no line names, also a
+meta file without a transcript, until 30 seconds after. Then a session that stayed has it go by the repository of the event, and
+one that did not under the strictest settings.
+
+Only a hook of the same session sends a file that waited. So at the session's last hook (`SessionEnd`) these waits are over: a file
+that no line names goes at once by the rule just given, and where it cannot be told whether the session stayed under the strictest
+settings. A file whose line is there, and not stored yet, still waits with that line. That run also waits up to 2 seconds for
+another one of the session that is still sending. A session that dies without an end, or whose last run has too little time, keeps
+its waiting files until a hook of the same session runs again, as after a resume.
+
+The line of a file is written after the file, so only
+the session's transcript and those of subagents that were written since the oldest of the new files are read for it. The others
+are read for at most a second, and only when a file is left that no line named; one that is still not found
+when that time is over waits until ten minutes after it was written, and then goes under the strictest settings.
+
 When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
 no file has, so the next run sends only the lines not yet stored. A blob the
@@ -1907,7 +2124,8 @@ folder is never sent. The rule for a line, and which files are the session's, ar
   goes on. A hook that finds the lock held judges its event all the same, sends it, and leaves
   the lines and `looked` to the others.
 - A session without `looked` (a first hook, a lost state, one that an older clued wrote, which
-  leaves the field out), and one whose `rules` are of other `excludePaths`, is read from the start, and
+  leaves the field out), one whose `rules` are of other `excludePaths`, and one whose `reading` is not `1` (an older
+  clued, which did not read the folder of a `relocated` line), is read from the start, and
   so is a file that is shorter than its `offset`.
 - After a change of `excludePaths` a session that was excluded stays so when one of its `folders` is
   still excluded; the file gets the new `rules`. When none is, the session is read from the start,
@@ -2105,6 +2323,15 @@ run has the time to look at, it sends of those it has seen, and the next one goe
 with the others (`next` in the state). A path that leaves the folder,
 that is no regular file or whose name is no rollout's is not read, and noted once in
 `hook.log`.
+
+**Whose settings.** Each line of a file goes by the repository of the folder that Codex was
+in when it wrote the line: the `cwd` of the file's first line, and from each
+`turn_context` line on the `cwd` of that one. So do the model and the samples that come from
+lines. The session's record goes by the folder of the first line. The repository is told as for a waiting event
+(section 4.2.1, "Whose settings a replayed event gets"). When that cannot be told for the first line, nothing is
+sent or kept of the file, and when it cannot for a later one, that line and what is after it wait. So does
+a later file of the same thread, and the next run goes on there. It is one note for each run, without
+the folder. A file that waits for a long try and whose first line's folder cannot be told keeps its turn.
 
 **Events of excluded sessions.** With `excludePaths` set, a hook event is sent only
 once it is told that its session was in no such folder (section 4.3.1): by the state,
@@ -2588,6 +2815,13 @@ the cleaned project path.
             "private": false, "edited": false}}
 ```
 
+A record that has text is never replaced by one without, a digest included (section 5.2). Where content is left out (`captureContent: false`, from the machine's own
+configuration, also in local mode, or from a repository's settings) a new record is stored with an empty `text`, and one that is there with a text stays
+as it is: nothing is written for it, and no engine runs. A session's checkpoint with text stays too, and the session then gets no note. The
+answer names these records: `session memory run` in `skipped` (`<memory.id> has text and stays, …`, for a note after `<session_id>: `), `memory edit` and `memory import` in
+`kept`, a list of ids; `remember` of a pinned note fails with that text. What someone deletes, also by emptying its block in `memory edit`, goes as always.
+A block there that had no text and still has none changes nothing: to forget such a record, delete the block.
+
 | Kind | `memory.id` | Extra fields |
 |---|---|---|
 | `session-summary` | `session-summary/<session_id>` | `session_id`, `last_seen` (the session's, so a resumed session gets a new note), `title` |
@@ -2639,7 +2873,15 @@ UTC day counted in `~/.claude/plugins/data/clued/memory/runs.json`, then
 anywhere else the call fails and the work falls back to `extract`), `off`.
 Every engine process gets `CLUED_NO_CAPTURE=1`, with which
 `hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and every
-listener of `hook run` but the write guard read their input and do nothing. A session whose events carry `"clued_memory": "off"`
+listener of `hook run` but the write guard read their input and do nothing. On a
+machine that is linked to a server it also gets `CLUED_RUN_SETTINGS`, with the masking that the
+run that started it goes by (section 8):
+`{"redactAtCapture": bool, "captureContent": bool, "captureLinks": bool, "redactPatterns": ["<regex>"]}`.
+It counts for the text that the agent of that process writes itself, by `session memory remember` or the tool `remember`, in
+whatever folder it runs: the three switches are as the variable has them, and its patterns are joined to those of the machine's own
+configuration. It adds patterns and never takes one away. Every other command and tool goes by its own rule there (section 9), which asks
+the server nothing and refuses where an answer is missing. When the variable is there and cannot be read, or lacks one of the four,
+`remember` stores nothing and fails. It holds no credential, and counts only with `CLUED_NO_CAPTURE=1`. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -2728,6 +2970,10 @@ was stored before it is deleted by hash; when that delete fails the command
 fails, with the new digest stored. A forced range takes the stored digests of its
 days as they are. Without `--force` nothing is deleted, so each run for today adds
 a digest beside the earlier ones; the newest is the one shown.
+
+Where content is left out (section 5) a period that has a stored digest with text gets no new one, with `--force` or without, for today too, and no
+engine runs for it. The command answers with the stored digest (`cached: true`) and names it in `skipped`, a list of texts: `digest/<day> has text and stays, …`. The
+answer for a range names there each of its days for which that is so. A period without one gets a digest with an empty `text`.
 
 A digest is stored without a `memory.id`. `search_memory` and `forget_memory`
 name it by its `file` without `.md` (`digest/2026-10-13`,
@@ -3445,7 +3691,8 @@ pages agree; the self-hosted server has none and leaves the field out.
 URL it asked, and `project`, the slug the plan and story tools use in the
 working directory (section 7.2), which `hooks/check-setup` compares with
 `projects`. When the repository's configuration does not load, or
-`remote.project` is not set and git does not answer within 2 s, `project` is
+`remote.project` is not set and git does not tell whether the repository has an origin (it does not answer within 2 s, or it
+fails, as where it refuses the owner of the folder: section 2.6, "When git fails"), `project` is
 left out and a line on stderr says why; the exit code stays 0. Binaries from
 before the field leave it out too.
 
@@ -5019,9 +5266,10 @@ What Clued Cloud sets for one repository: configuration values, notes and
 guidance, resolved for the token's account. `{project}` is the slug (section
 7.2). The path, the answer's type, the allow-list and the check of a value are
 in `mind-palace/session/reposettings`, one definition for the client and Clued
-Cloud. No released version of Clued Cloud serves the route yet, and no version
-of clued asks for it yet. `mind-palace server run` does not serve it. A server
+Cloud. No released version of Clued Cloud serves the route yet.
+`mind-palace server run` does not serve it. A server
 that does not know the route answers 404, as the table of statuses below says.
+Section 8 says when a client asks.
 
 The answer is the `result` of the envelope of section 1.1:
 
@@ -5102,14 +5350,181 @@ login:
   `ErrForbidden`, 413 `ErrTooLarge` together with the `*Error` (its
   `Problems` name the lines of section 7.3), kind `not_found`/`NotFound`
   `ErrNotFound`, any other failure an `*Error{Status, Kind, Message,
-  Problems}`. A 401 or 403 without an error that has a `kind`, a proxy's page,
-  also matches `ErrForeign`. The session adapter maps these to `session.ErrNotFound` and
+  Problems}`. The session adapter maps these to `session.ErrNotFound` and
   `session.ErrTooLarge` or, when lines are named, `session.LinesTooLarge`;
-  the store adapter to `store.ErrNotFound`.
+  the store adapter to `store.ErrNotFound`. A 401 or 403 without an error that
+  has a `kind`, a proxy's page, also matches `ErrForeign`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,
   `caFile` and `insecure` (and `key` with `tokenCache` for an environment
   key, section 7.11); `clientcfg.Open` appends it as a secondary store
   in remote mode so no write misses the server.
+
+**When the client asks for the settings of a repository** (section 7.16). The
+hooks do (section 2.6), for the repository of the event, before their listeners
+run:
+
+- at each session start, in the run that the agent waits for;
+- in the background run of any event, when there is no copy, or the copy is of
+  another server or login, or the last request ended more than 10 minutes ago. While the
+  copy has no answer since the server gave none (a 5xx, no answer in time), each such run asks
+  again once a minute has passed (below). After a 401 or 403 the client waits the 10 minutes, and after a 404 that left the copy
+  without an answer an hour.
+
+The background run also asks for another repository before it sends something of it (a waiting
+event, a line of a transcript or of a rollout file), when the server has given this login no
+answer about that repository: there is no copy, or one of another server or login, or one
+without an answer. After a 401 or 403 it asks again after 10 minutes, and after a 404 after an hour. It asks
+once for a project in one process, and a request has the same 1.8 seconds. A checkout for which nothing
+is asked (below) does not count: another one of the project still asks. Without an answer
+the machine's own configuration applies, as in a hook of that repository. When the time of the
+capture is over, the data waits. A copy that
+cannot be read is not asked for again here, and what goes by it waits until a hook in that
+repository has had an answer (below). One with an answer, however old, is used as it is.
+
+Commands and MCP servers ask for the repository of their working directory (section 9, "The settings of the repository"):
+in a detached process of its own when the copy is missing or the last request ended more than 10
+minutes ago, and, before they store or send what sessions hold, in the process itself, by the rule of the paragraph above.
+
+After a request that brought no answer (a 5xx, no answer in time, a broken connection) nothing on this machine asks for the
+settings of that repository again for one minute: no hook, not the one of a session start either, no command and no tool.
+Within the minute each goes on as if it had asked and got no answer in time (the table below). The time is in the copy
+(`checked` with `failed`), and for a copy that cannot be read in `<config dir>/repositories/<slug>.failed`; another
+login does not count it, and neither does a machine on which the copy was removed since. Where the folder `repositories` cannot be written nothing records
+a request, answered or not: then each background hook in a repository without a present copy asks, and so does each command that stores or sends.
+
+So on a linked machine these contact the server for a repository's settings, and tell it the name of the project (its slug):
+
+- every command and MCP server, also one that only reads, through that detached process. The exceptions are in section 9;
+- every command and tool that stores or sends, when it has no answer for its repository;
+- `session backfill`, which each session start runs, and `session import`: for each repository without an answer that a
+  transcript, a rollout file or an imported session names;
+- `session memory run`, which a hook starts at the end of a session and before a compaction, `session digest` and `memory edit`:
+  for each repository without an answer that the sessions they go by name, and for that of a project whose text they store (section 9).
+
+The requests go to the server that the machine is linked to, and to nobody else. In a repository without an origin and without a
+`remote.project`, and in a folder in no repository, the slug is made from the folder's name, as it is in the store's routes (section 7.2).
+The detached process and the memory run of a hook have the folder on their command line (`--cwd`), where other users of the machine can see it.
+
+A request, with the exchange of an environment key before it (section 7.11), has
+what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
+asked:
+
+- in local mode;
+- with `CLUED_NO_CAPTURE=1`, a memory engine's own run. What its agent remembers goes by the settings of the run that
+  started it (section 5). Anything else that is stored there goes by the copy on disk, and where that would need an answer that is not
+  there nothing is stored: it cannot be asked now (the table below);
+- for a folder that the machine's own `excludePaths` cover (section 11.1, without
+  what Clued Cloud adds to them): the event's `cwd` or the top folder of its
+  repository, by its name or by where its symlinks lead. The copy on disk still applies there.
+  When it cannot be told, as the file system does not answer, nothing is asked now.
+
+**When the data waits.** With a copy that has an answer for this server and login, the capture goes by that, however the request
+ends. Without one, the end of the request decides, for the repository of the event and for another one:
+
+| What happened | The data |
+|---|---|
+| Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
+| It cannot be asked now: another process holds the lock of the copies for 500 ms, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
+| The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
+| The server answered, also with a 401, 403 or 404, and that could not be written, for whatever reason (another process held the lock of the copies, the folder `repositories` cannot be written) | goes out by that answer, as if it had been written: the same settings, folders and yes. It counts for this call alone, and `hook.log` says that it could not be kept |
+| The request took longer than the call waits for it, for another repository than the event's | waits for a later call |
+| The lock or the number of the fetch cannot be written beside the config file, so that no request is sent, for a lasting reason (section 2.6) | goes out under the strictest settings (below), until it can |
+| The same for a reason that can pass, as a full disk | waits for a later call |
+| git fails in the repository, so that nobody can be asked about it (section 2.6, "When git fails") | goes out under the strictest settings, until git works there |
+
+In a checkout that needs a yes and has none (section 2.6, step 4), and so in a folder that is in no repository, nothing of an
+answer would apply, and nothing waits for one. When the decisions about checkouts cannot be read it can have one.
+
+A copy that is there and cannot be read may have had settings that protect. Only the server's own word (an answer, or a 401,
+403 or 404 with the envelope) replaces it; after a request that brought none the file stays as it is, and the data of the repository
+waits, its own hooks' too. Their background runs ask again, at most once a minute. Removing the file ends the wait too, and then the machine's own configuration applies until the server answers. The
+data waits as well when the copy has an answer that counts only with a yes for the checkout, and the decisions cannot be read.
+
+When the login changes during a call, all of the call waits, whatever copy is there: it was prepared for a login that the
+machine does not have any more. The hook compares the login that the call began with after the request and with the
+configuration that it built. The next call begins with the new login. When this is found while the data of another repository is
+looked at, or that the excluded folders changed, what was sent before stays sent, and nothing more of the call goes
+out: no waiting event, also none that names no folder, no line and no blob, no trace at a session's end and no code sync. The events, lines and blobs go out with the
+next call. The code sync runs again at the next event that starts one, and the trace only at another end of
+the session (`session otel-export` sends it by hand).
+
+**A file that cannot be read.** Three files beside the config file make data wait, and a command refuse, while they are there and cannot be read,
+or are damaged. Nothing ends that but the file: the line in `hook.log`, the message of the command and the `problem` of `session repo-settings` name
+it and say `remove the file to end this`, with what is lost:
+
+| File | Removing it |
+|---|---|
+| `repositories/<slug>.json`, the copy of a repository's settings | the copy is fetched again |
+| `repositories-folders.json`, the excluded folders | the folders are kept again at the next hook in each checkout; those of a checkout without one, and the retired ones, are not excluded until then |
+| `repositories-allowed.json`, the decisions about checkouts | the decisions must be made again |
+
+**The folder `repositories` can be such a thing too**: it is there, and this user cannot list it or read what is in it, as after a run as root or in a container that
+mounts the config folder. Copies that mask or exclude can be in it, so the data of each repository without an answer in hand waits, unless it can be told that there is no copy for it, as does all that goes by the strictest settings, and a command
+refuses. The command itself does not ask the server for that repository then; the detached process that a command starts when the copy of its repository is missing (section 9, "The settings of the repository") does. The same three places name the folder, and no file in it:
+`the folder repositories cannot be read (<why>); make the folder and the files repositories.lock and repositories.seq beside it this user's again, or remove all three and the copies are fetched
+again`, and that either usually needs the rights of whoever made them. The folder alone is not enough: a fetch of the other user leaves the two files as well, and while they cannot be read and written this user's hooks cannot ask the server.
+A hook that gets an answer of the server goes by it all the same (the table above). After the three are repaired, the next call sends what waited.
+
+**The strictest settings.** For data of which nothing will ever tell the repository (section
+4.2.1 has the cases), or not before someone repairs something (section 2.6, "A lasting reason"), a hook takes the machine's own configuration with the excluded folders, and
+on top of it the most care that any copy on this machine asks for: `redactAtCapture` is on when one sets
+it, `captureContent` and `captureLinks` are off when one turns them off, and the `redactPatterns` of
+all are joined. So it is with `codeSync` and `codeSyncExclude`, and `codeSyncMaxFileBytes` is the smallest of all when that is below the machine's own. Environment variables still win. It counts each copy for the present server and login
+that has an answer, however old, and also without the yes of its checkout, and an answer that this call has and could not write. Without one the machine's
+own configuration is left. When a copy, the folder `repositories` or the excluded folders cannot be read, the data waits. What a repository sets that this
+machine could never fetch does not apply to such data. The policy of the account still does: it is in the
+machine's own configuration (`session config-pull`), and the server applies it to what it takes.
+
+The copy is `<config dir>/repositories/<slug>.json`, mode 0600. It holds the
+answer, when it was given and the server's address with a hash of the credential,
+never the credential itself. `fetch` is the number of the last request with the server's own word; `others_fetch` says that it was to
+another login, and that this one has had none yet, so that the copy says nothing of the folders that it excludes.
+
+**Excluded folders.** A folder that Clued Cloud excludes in one repository is
+excluded in every process of the machine, as an entry of its own `excludePaths` is:
+a session that was in it stores nothing, whichever repository its later events are
+in. That begins when a hook has run in that checkout with the copy there, since only then the folder is known by its path. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
+
+```json
+[{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "slug": "github.com__acme__shop",
+  "folders": ["/src/shop/fixtures/customers"], "retired": [{"folder": "/src/shop/old", "since": "<RFC3339>"}]}]
+```
+
+- There is one entry for each server and login, checkout (`root`, its top folder) and
+  project (`slug`). A checkout can answer for more than one project, as with a
+  `remote.project` of its own in a subfolder; none changes the entry of another.
+- `folders` is every folder that the copy excludes there, also one that the machine's own
+  `excludePaths` has: a workspace's or project's entry below `root`, a policy's as it is
+  written. Left out when there is none. The file holds no note, no guidance and no other
+  setting.
+- A path that is no valid UTF-8 is `{"base64": "<its bytes>"}` in place of the text, in `root` and in both lists.
+- `retired` is the folders that it excluded before and does not now, with the time; left
+  out when there is none. They are excluded all the same: a session that was in one would
+  else be sent, with its lines from there, and nobody was told. One that is excluded again
+  goes back to `folders`. No command and no notice frees a retired folder in this release. Another login ends it, as its entry then counts for nothing.
+  `session logout` leaves this file on disk in this release, with the copies and the decisions: in local mode nothing reads them, and after
+  a login with another credential they count for nothing.
+- A hook writes the file, under the lock of the copies, when the copy for the repository of
+  its event gives other folders than the entry has. A copy that the server cleared, one
+  that excludes nothing and a checkout without the yes it needs give none, which retires
+  those of the entry. A copy or a yes that cannot be read changes nothing, nor
+  does a copy about which the server has said nothing yet. A checkout that is not there any
+  more keeps its entries. Those of another server or login count for nothing, and a write drops them.
+- In remote mode every hook, command and MCP server reads it beside the config file (of a relative `--config`, the one that the command's working directory gives), a hook
+  again after it found its repository; one that goes on running reads it again when it has changed. `excludePaths` is then the machine's own entries in their order,
+  followed by the folders of all entries, retired or not, sorted, without those that the machine's
+  entries hold. The list, and the hash of it that the capture keeps with what it knows of a
+  session (section 4.4), is therefore the same in every repository. A change of this list
+  is a change of `excludePaths`.
+- When it cannot be written, the hook still excludes the folders of its own checkout.
+- When it is there and cannot be read, or any part of it is damaged, the excluded folders of other
+  repositories are not known. Each process then goes on with the machine's own list, in a
+  repository also with the folders of its own checkout, and writes one line to `hook.log` that names the
+  file. A command or MCP tool that stores or sends what sessions hold refuses (section 9, "The settings of the repository"). A hook sends nothing of any session then, because it could be one that was in such a
+  folder: its event goes into the write-ahead log, and what waits there and in the files of
+  the sessions stays (section 2.6, "A call that cannot tell its repository"). Nothing writes over it, so this lasts until the file can be read again or is removed.
+  Without the file there are no such folders.
+- In local mode nothing reads it.
 
 ## 9. The command line
 
@@ -5486,9 +5901,116 @@ backfill [--codex]                        status
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
+repo-settings [--cwd dir] [--refresh]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
 otlp-env      otlp-trust [--check | --remove] [--dry-run]
 ```
+
+**The settings of the repository.** On a machine that is linked to a server (section 8) every command, and both
+MCP servers, go by the configuration of the repository of their working directory: the machine's own, with what
+the copy of the settings of that repository says on top, and with the excluded folders of every repository. Which
+project that is, and whether its copy applies, is told as in a hook (section 2.6), also where there is no `.git`: a bare
+repository has the settings of its origin's project, and a folder in no repository those of the project that its
+configuration or its own name gives, once there is a yes for it. Without a yes it has the machine's own configuration with the excluded folders. Git
+and the file system get a second for it. A command that only reads goes on without the
+repository when that is not enough or something cannot be read, with the machine's own configuration and the
+folders, and never waits for the server. An MCP server looks at the files at each call, and again at the repository
+when one of them changed, and after 10 minutes at the latest (after a minute where the repository could not be told).
+
+When the copy is missing or older than 10 minutes, the process starts `session repo-settings --refresh --cwd <dir>
+--config <file>` detached, without output and at most once in 10 minutes, and does not wait for it. It starts none in the commands that contact nobody, ask the server nothing or read only what is
+on this machine, which go by the copy that is there: `plan reviewers`, `plan review` with `--dry-run` or `--results`,
+`session code-sync --dry-run`, `code-sync status`, `session status` and `session otlp-trust`. Nor for a
+folder in no repository (no `.git` from it up, no origin from git and no yes), one that the machine's own `excludePaths` cover, and with `CLUED_NO_CAPTURE=1`. It
+does for a checkout that needs a yes and has none (section 2.6, step 4), though nothing of the copy applies there.
+
+A command that stores or sends what sessions hold goes by the rule of the hooks (section 8, "When the data
+waits"): without an answer of the server it asks first, for at most 1.8 s, but not where nothing of an answer could
+apply, for want of a yes. Where the data of a hook would wait, it stores and sends nothing and
+fails with `StorageError`, exit 10, and a message `nothing was stored or sent: <reason>`. The reasons are
+those of section 2.6, "A call that cannot tell its repository", and `repositories-folders.json` that cannot be read, also in
+a folder in no repository. For a file that cannot be read the message names it and says what removing it does, and for the folder `repositories` what ends that (section 8).
+
+| Goes by this rule | The folder |
+|---|---|
+| `session import`, `backfill`, `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
+| `session memory remember`; `memory edit` without `--project` | `--cwd`, else the working directory |
+| `session memory run`, `digest` (not with `--show` or `--engine none`, nor when a stored digest answers), `memory edit --project`, `memory import` | those that their data names (below) |
+| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason names its file, or the folder `repositories` |
+| `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
+| the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
+| the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1), also when `remember` names a `project`: a key does not say whose settings apply, so it fails where that folder cannot be told. The reason is the tool's error; for the snapshot it is in the server's log |
+
+`session import` and `session backfill` also find the settings of each folder that the sessions name, as a hook does for the data of
+another repository. In a backfill of Claude Code's transcripts and of rollout files each line goes by those of its folder, and the session's record by
+those of its first. An imported session goes as a whole by those of its folders, and by the strictest settings (section 8) when these differ,
+when it names none, and when it is from another machine or names a folder on the network. Each write under the strictest settings goes by the
+copies that are there then, also those that the same load has fetched for another line or another session. What it wrote before stays as it is. A session with a
+folder whose settings cannot be told is left out: a zip has it in `failed`, a backfill counts it in `untold`, and with `--codex` has the file in
+`stopped` as `settings-unknown`. The result is then printed with `"ok": false`, the first reason is the
+error on stderr, and the exit code is 10. Run the command again.
+
+**A command that makes a text from sessions, or stores one again,** first collects the folders that its data names on this machine:
+
+| Command | The folders |
+|---|---|
+| `memory run` | `--cwd`, else the working directory, and the `cwd` in the record of each session of the project that needs a note |
+| `memory run --session` | `--cwd`, which a hook gives with the folder of its event, and the `cwd` of the session's record |
+| `memory run --project`, `--all` | `--cwd` when it is given, and the `cwd` in the record of each session that needs a note; for a project that has none of these, the `cwd` of its latest session of this machine |
+| `memory edit` | `--cwd`, else the working directory |
+| `memory edit --project` | `--cwd` when it is given, and the `cwd` of the project's latest session of this machine |
+| `digest` | the `cwd` in the record of each session of the period |
+| `memory import` | none |
+
+To them come, in every run, the folders of the text's projects that any of their sessions of this machine names, those whose own key, made as
+that of `--cwd`, is the project's. When `--cwd`, or the working directory where that is the folder, is of the project, it stands for it.
+
+Each is looked at by the rule above, so a repository without an answer is asked for, once in the run, and where the data of one would
+wait the command fails with that reason before an engine or an editor runs. Then:
+
+- **Masking** is always that of the strictest settings (section 8), of the copies that are there after the looks: the
+  `redactPatterns` of all repositories on this machine together with the machine's own, and the stricter `redactAtCapture` and
+  `captureLinks`. That is so also when all of the data is of one repository.
+- **Content.** Where the strictest settings keep content, the text is stored. Where they say `captureContent: false`, for one
+  repository or for the machine, it goes by the project that the text is of: the memory key (`memory.project`) of the note or the
+  roll-up, and for a digest that of each session in it. What counts is the `captureContent` that applies in a folder of that
+  project. The `cwd` of a record is where the session's last event was and can be in another
+  project; it then says nothing about this one. With `false` the text is stored empty, as that repository's own rule, but never in the place of one that is there (section 5), and else as it is.
+
+The command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is stored or replaced, when the strictest settings say
+`captureContent: false` and
+
+| What | The way out that the message names |
+|---|---|
+| no folder is of the project: its sessions are of other machines, or ended elsewhere or in a folder that is gone or on the network | for `memory run` and `edit`, `--cwd` with a checkout of it; none for `digest` |
+| git does not tell of a folder that was looked at which project it is of | none: run it again |
+| two such folders differ | for `memory run`, `--session` with `--cwd`; for `memory edit`, `--cwd`; none for `digest` |
+| two projects of one run come out differently, as a process stores by one value | for `memory run`, one project at a time with `--cwd`; for `digest`, `--project-path` or `--git-origin` |
+| the data names no project that could be told: `memory import`, a digest of a range that a stored digest of a day goes into | none |
+
+The message names the project, or the two.
+
+The run keeps to the sessions and projects that it looked at. What came since is for the next one. `--delay` is waited before the folders are
+collected.
+
+`session daemon` is a `BadRequest` (exit 2) on a linked machine, where the hooks send the sessions. In local mode none of this
+applies. `session logout` and `config-pull` always go by the machine's own.
+
+`session repo-settings [--cwd dir] [--refresh]` prints what this machine has for the repository of `--cwd` (the working
+directory by default):
+
+```json
+{"ok": true, "result": {"project": "github.com__acme__shop", "state": "fresh", "last_answered": "<RFC3339>", "refresh": "the server answered, and the copy is renewed"}}
+```
+
+`project` is the slug, left out when it cannot be told. `state` is `none` (no answer), `other` (the answer is for another
+server or login), `undecided` (only a yes for the checkout would make it count), `fresh` or `expired` (older than 24
+hours). `last_answered` is when the server last gave or confirmed the answer, `null` for never. `refresh` is there only with `--refresh`, which asks the
+server first, for at most 10 seconds, and says what came of it, or why nothing was asked: local mode, a
+machine that is not linked, a request less than a minute ago that brought no answer, a folder in no repository or in the machine's own `excludePaths`. In a checkout
+that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
+`problem`, else left out, is what could not be read or told; with `--refresh` it is in `hook.log` too. The
+exit code is 0 in all these cases. Neither holds the token, a text of the answer or the path of a folder.
 
 `session otlp-env` makes the daemon's OTLP receiver certificate ready under
 `<config dir>/otlp-tls/` (the rules of section 4.1; a symlinked or foreign
@@ -5816,12 +6338,16 @@ number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
 
+On a linked machine it asks the server for the settings of each repository that a transcript names and that has no
+answer on this machine, also when a session start runs it ("The settings of the repository" above). That tells the server the
+name of the project (its slug), and nobody else.
+
 With `excludePaths`, whether a session is excluded is told before anything of it is stored,
 its record included: by the folder of its transcript, by a line of the transcript or of those of
 its subagents, and by `<session_id>-excluded.json` and an event that
 waits in the write-ahead log (sections 4.3 and 4.4). A session that was outside at first and entered the
 folder later is left out as a whole; what the daemon, the hooks or an earlier run stored of it stays. When a
-file that has to be read for this cannot be, the session is not stored in this run: stderr has
+file that has to be read for this cannot be, or the settings of one of its folders cannot be told ("The settings of the repository" above), the session is not stored in this run: stderr has
 the reason, and `untold`, there only when it is not zero, counts it, not `sessions` or `left_out`.
 
 `session backfill --codex` stores Codex's rollout files under
@@ -5847,7 +6373,7 @@ in `file` and the reason `unreadable`, and is not in `files`. `too_large` is as
 above, `unfinished` counts the files whose first line has no end yet, and
 `not_tried` those that were left when the store did not answer; the three are
 there only when they are not zero. An error of the file system or the store is on
-stderr too. The exit code is 0 in all these cases.
+stderr too. The exit code is 0 in all these cases, but for a file in `stopped` as `settings-unknown`.
 
 In remote mode the command asks `GET /capabilities` first. A server without
 `transcriptLines: 1` is `StorageError`, exit 10, and nothing is sent to it. So is a
@@ -6053,7 +6579,7 @@ structure in the envelope: `period`, `from`, `to`, `sessions` with their
 `rows`, `tokens`, `warning`); `digest` prints the stored or generated
 digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, `--force` replaces the stored
-digest of the period, and `--show` prints the stored digest or fails with
+digest of the period (not one that has text, where content is left out), and `--show` prints the stored digest or fails with
 `NotFound` (section 5.2).
 
 The agent guide block (what the `clued-setup` and `clued-uninstall` skills

@@ -100,7 +100,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		"peer-guard":    {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit"}, 20, time.Second, true},
 		"stop-guard":    {agenthook.Sync, []agenthook.Kind{"agent.stop"}, nil, 10, 2 * time.Second, true},
 		"status-review": {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 10, 3 * time.Second, true},
-		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 6 * time.Second, true},
+		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 4 * time.Second, true},
 		"capture":       {agenthook.Background, nil, nil, 0, 10 * time.Second, true},
 		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
@@ -152,14 +152,15 @@ var everyToolKind = []agenthook.ToolKind{
 }
 
 // worstSyncDeadline is the longest total of the synchronous listeners'
-// timeouts the registry selects for one event of agent: the dispatcher runs
-// them one after the other, so that is the longest the hook can take. It
-// returns the event it found it for.
+// timeouts the registry selects for one event of agent, with the step before
+// them that every event has (beforeListeners): the dispatcher runs them one
+// after the other, so that is the longest the hook can take. It returns the
+// event it found it for.
 func worstSyncDeadline(reg *agenthook.Registry, agent string) (time.Duration, string) {
 	var worst time.Duration
 	var at string
 	check := func(ev *agenthook.Event, label string) {
-		var sum time.Duration
+		sum := repoRenewTimeout
 		for _, l := range reg.Select(ev, agenthook.Sync, false) {
 			sum += l.Timeout
 		}
@@ -184,17 +185,17 @@ func worstSyncDeadline(reg *agenthook.Registry, agent string) (time.Duration, st
 
 // Codex kills a hook past its entry timeout (a fixed 10 s), so what a Codex
 // event runs synchronously must fit it; a listener added later that pushes
-// an event over fails here, not in a user's session. The sum covers the
-// listeners only: what the entry timeout leaves over it (3 s for SessionStart,
-// whose status review and prime take 7 s) must also hold the launcher, the
-// shim, the binary's start, decoding and the detach of the background run,
-// so keep that margin when adding a listener rather than filling it.
+// an event over fails here, not in a user's session. A session start takes
+// 9 s (the step before the listeners 2 s, the status review 3 s, prime 4 s), and 9.5 s once the listener that shows those settings (0.5 s)
+// is there. What the entry timeout leaves over the sum must also hold the
+// launcher, the shim, the binary's start, decoding and the detach of the
+// background run, so nothing more fits into a session start.
 func TestCodexSyncDeadlinesFitTheEntryTimeout(t *testing.T) {
 	worst, at := worstSyncDeadline(New().hookRegistry(), "codex")
 	if worst > codex.EntryTimeout {
 		t.Errorf("the synchronous listeners of %s add up to %v, over Codex's %v entry timeout", at, worst, codex.EntryTimeout)
 	}
-	if worst == 0 {
+	if worst <= repoRenewTimeout {
 		t.Error("no synchronous listener found: the check looks at nothing")
 	}
 	t.Logf("longest synchronous total for a Codex event: %v (%s)", worst, at)
@@ -207,7 +208,7 @@ func TestTheDeadlineCheckSeesAListenerThatPushesAnEventOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// status-review (3 s) and prime (6 s) already answer a session start.
+	// The step before the listeners (2 s), status-review (3 s) and prime (4 s) already fill a session start.
 	err := reg.Add(agenthook.Listener{
 		Name: "slow", Mode: agenthook.Sync, Priority: 30, Timeout: 4 * time.Second,
 		Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
@@ -350,8 +351,8 @@ func TestHookRunBackgroundCapturesToTheDaemonInLocalMode(t *testing.T) {
 	runRelay(t, configPath, hookEvent("SessionEnd", "sid-l1", ""))
 	runRelay(t, configPath, hookEvent("PreCompact", "sid-l1", ""))
 	want := [][]string{
-		{"session", "memory", "run", "--session", "sid-l1", "--quiet", "--delay", "10s"},
-		{"session", "memory", "run", "--session", "sid-l1", "--quiet", "--checkpoint"},
+		{"session", "memory", "run", "--session", "sid-l1", "--cwd", "/work/alpha", "--quiet", "--delay", "10s"},
+		{"session", "memory", "run", "--session", "sid-l1", "--cwd", "/work/alpha", "--quiet", "--checkpoint"},
 	}
 	if len(*runs) != 2 || !slices.Equal((*runs)[0], want[0]) || !slices.Equal((*runs)[1], want[1]) {
 		t.Errorf("memory runs = %v, want %v", *runs, want)
@@ -554,8 +555,8 @@ func TestHookRunBackgroundStartsTheMemoryRunInRemoteMode(t *testing.T) {
 			t.Fatalf("got %+v", r)
 		}
 	}
-	note := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--delay", "10s"}
-	checkpoint := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--checkpoint"}
+	note := []string{"session", "memory", "run", "--session", "sid-r1", "--cwd", "/work/alpha", "--quiet", "--delay", "10s"}
+	checkpoint := []string{"session", "memory", "run", "--session", "sid-r1", "--cwd", "/work/alpha", "--quiet", "--checkpoint"}
 
 	run("claude-code", "PostToolUse")
 	if len(*runs) != 0 {

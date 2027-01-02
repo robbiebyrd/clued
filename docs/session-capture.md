@@ -12,6 +12,8 @@ the daemon is down; the port serves Claude Code's OTLP export, the
 A lock next to the socket keeps one daemon per user, and the port is
 optional: when another process holds it, the daemon still captures over
 the socket. Windows has no socket and uses the port for everything.
+On a machine that is linked to a server the daemon does not start: there the
+hooks send the sessions.
 
 - `POST /event` (socket) stores a hook event. The first event for a session starts a
   tailer on its transcript (`transcript_path`) and watchers on its subagent
@@ -321,9 +323,10 @@ prints JSON.
 | `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder, by its transcript or by what a hook named, is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large` |
 | `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import old sessions](codex.md#import-old-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
-| `session daemon [--addr host:port]` | Run the capture daemon |
+| `session daemon [--addr host:port]` | Run the capture daemon (local mode only) |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
+| `session repo-settings [--cwd dir] [--refresh]` | Remote mode: what this machine has of the settings that Clued Cloud gives the repository, how old it is, and what is wrong with it; `--refresh` asks the server first |
 | `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version), and name the `project` the plan and story tools use in this folder; exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
 
 The remote-mode commands are described with the server: `session login` and
@@ -426,6 +429,29 @@ release that brings those texts.
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
 [Session ids in documents](plans-and-stories.md#session-ids-in-documents).
+
+### Settings that Clued Cloud gives a repository
+
+On a machine that is linked to Clued Cloud, a workspace or a project can tighten
+`excludePaths`, `redactPatterns` and `captureContent`, among others, for its
+repositories. The hooks fetch these settings and keep a copy beside the config file.
+In this release a value can only make the capture stricter than your own settings.
+As long as your Clued Cloud does not serve such settings, your own apply alone.
+
+You may notice it in three ways. A hook that cannot tell a repository's settings now
+keeps its data on this machine until a later hook can. Where waiting would not
+help (git is not on the agent's `PATH`, git refuses the folder, or you may not write
+in the config folder) the data goes out under the strictest settings that this machine
+has of any repository. Where what this machine keeps of the settings is there and
+cannot be read (a damaged copy, or a folder `repositories` beside the config file that
+belongs to another user, as after a run as root), the data waits, since stricter
+settings can be in there, and the line says what to do. For the folder that is to make
+it and the files `repositories.lock` and `repositories.seq` beside it yours again, or to
+remove all three, after which the settings are fetched again. And a command that stores or sends what sessions hold, such
+as `session import`, fails with `nothing was stored or sent` and the reason. The
+reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a
+session, with what ends the problem (an older kind of line, `catch-up: …` or
+`WAL flush: …`, comes with each hook); `session repo-settings` shows the state of one repository.
 
 ### What a pattern sees
 

@@ -187,6 +187,12 @@ func For(ctx context.Context, st session.Store, accountID string) *Redactor {
 	return nil
 }
 
+// LeavesContentOut reports whether what is written to st loses its content (MetadataOnly).
+func LeavesContentOut(st session.Store) bool {
+	s, _ := session.ExcluderOf(st).(*Store)
+	return s != nil && s.MetadataOnly
+}
+
 // Excluding is the session.ExcluderOf of st when that is a Store with excluded
 // folders, else nil.
 func Excluding(st session.Store) *Store {

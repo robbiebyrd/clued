@@ -61,6 +61,11 @@ const (
 // rest of the work falls back to ExtractEngine, as does an engine error.
 // A run holds the project's lock; a concurrent one returns ErrLocked.
 func (s *Service) Run(ctx context.Context, project string, engine digest.Engine, model string) (RunReport, error) {
+	return s.run(ctx, project, nil, engine, model)
+}
+
+// run is Run, for no more than the scope unless that is nil.
+func (s *Service) run(ctx context.Context, project string, scope *Scope, engine digest.Engine, model string) (RunReport, error) {
 	ctx = inRun(ctx)
 	rep := RunReport{Project: project, Engine: engine.Name()}
 	unlock, err := s.lock(project)
@@ -68,7 +73,7 @@ func (s *Service) Run(ctx context.Context, project string, engine digest.Engine,
 		return rep, err
 	}
 	defer unlock()
-	r := &runner{s: s, engine: engine, model: model, rep: &rep}
+	r := &runner{s: s, engine: engine, model: model, rep: &rep, scope: scope}
 	if err := r.notes(ctx, project, ""); err != nil {
 		return rep, err
 	}
@@ -79,6 +84,9 @@ func (s *Service) Run(ctx context.Context, project string, engine digest.Engine,
 		}
 	}
 	for _, p := range projects {
+		if !scope.hasProject(p) {
+			continue
+		}
 		if err := r.layers(ctx, p); err != nil {
 			return rep, err
 		}
@@ -94,7 +102,7 @@ func (s *Service) RunSession(ctx context.Context, sessionID string, engine diges
 	if err != nil {
 		return RunReport{Engine: engine.Name()}, err
 	}
-	project := projectOf(doc)
+	project := ProjectOf(doc)
 	rep := RunReport{Project: project, Engine: engine.Name()}
 	unlock, err := s.lock(project)
 	if err != nil {
@@ -114,6 +122,9 @@ func (s *Service) RunSession(ctx context.Context, sessionID string, engine diges
 func (s *Service) Checkpoint(ctx context.Context, sessionID string, engine digest.Engine, model string) error {
 	ctx = inRun(ctx)
 	if err := s.summary().Eligible(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := s.keepsText(ctx, summary.CheckpointID(sessionID)); err != nil {
 		return err
 	}
 	rep := RunReport{Engine: engine.Name()}
@@ -137,7 +148,9 @@ func (s *Service) summary() *summary.Service {
 	return &sum
 }
 
-func projectOf(doc session.Doc) string {
+// ProjectOf is the key of the project that the record of a session is of. The folder that
+// the session ended in can be of another one.
+func ProjectOf(doc session.Doc) string {
 	origin, _ := doc.String("git_origin")
 	path, _ := doc.String("project_path")
 	if path == "" {
@@ -170,6 +183,7 @@ type runner struct {
 	engine digest.Engine
 	model  string
 	rep    *RunReport
+	scope  *Scope // nil for all
 }
 
 func (r *runner) modelFor(e digest.Engine) string {
@@ -222,13 +236,19 @@ func (r *runner) notes(ctx context.Context, project, sessionID string) error {
 		}
 	}
 	for _, id := range ids {
+		if sessionID == "" && !r.scope.hasSession(id) {
+			continue
+		}
 		if project != "" && sessionID == "" {
 			doc, err := r.s.Store.GetSession(ctx, r.s.AccountID, id)
-			if err != nil || projectOf(doc) != project {
+			if err != nil || ProjectOf(doc) != project {
 				continue
 			}
 		}
 		err := sum.Eligible(ctx, id)
+		if err == nil { // the note takes the place of the checkpoint too
+			err = r.s.keepsText(ctx, summary.ID(id), summary.CheckpointID(id))
+		}
 		if err == nil {
 			_, err = r.withEngine(ctx, func(ctx context.Context, e digest.Engine) (float64, error) {
 				n, err := sum.Summarize(ctx, id, e, r.modelFor(e))
@@ -343,6 +363,12 @@ func (r *runner) rollup(ctx context.Context, project, kind, id, tmpl, label stri
 		if v, _ := mem.String("sources"); v == version {
 			return 0, nil
 		}
+	}
+	if err := r.s.keepsText(ctx, id); errors.Is(err, summary.ErrSkipped) {
+		r.rep.Skipped = append(r.rep.Skipped, err.Error())
+		return 0, nil
+	} else if err != nil {
+		return 0, err
 	}
 	prompt, err := r.s.render(tmpl, project, label, sources)
 	if err != nil {

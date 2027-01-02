@@ -468,16 +468,17 @@ func (r *replay) eventFiles(path string) error {
 	return err
 }
 
-// Waiting calls visit with the session and the folder of each event that waits, as
-// WaitingEvents finds them.
+// Waiting calls visit with the session and the folder (AsCalled) of each event that waits,
+// as WaitingEvents finds them.
 func Waiting(path string, visit func(sessionID, cwd string)) {
 	_ = WaitingEvents(path, func(line []byte) {
 		var event struct {
 			SessionID string `json:"session_id"`
 			Cwd       string `json:"cwd"`
+			Folder    string `json:"clued_folder"` // FolderField
 		}
 		if json.Unmarshal(line, &event) == nil {
-			visit(event.SessionID, event.Cwd)
+			visit(event.SessionID, cmp.Or(event.Cwd, event.Folder))
 		}
 	})
 }

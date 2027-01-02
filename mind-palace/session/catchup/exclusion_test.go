@@ -66,7 +66,7 @@ func TestALookThatIsCutOffGoesOn(t *testing.T) {
 	first := inFolder("/secret", 1)
 	write(t, f.transcript, first+inFolder("/work", 1))
 	mkdir(t, f.stateDir)
-	kept := state{Looked: &looked{Rules: rulesHash([]string{"/secret"}), Files: map[string]tail.FileStamp{
+	kept := state{Looked: &looked{Rules: rulesHash([]string{"/secret"}), Reading: reading, Files: map[string]tail.FileStamp{
 		"-home-me-repo/" + f.sid + ".jsonl": {Size: unread, Offset: int64(len(first))}}}}
 	if err := saveState(filepath.Join(f.stateDir, f.sid+".json"), kept); err != nil {
 		t.Fatal(err)
@@ -76,6 +76,17 @@ func TestALookThatIsCutOffGoesOn(t *testing.T) {
 	}
 	if err := f.hook("/secret", "/other").MayStore(t.Context(), f.event("/work")); !errors.Is(err, codex.ErrExcluded) {
 		t.Errorf("a look under other rules: %v", err)
+	}
+	// An older clued did not read all the folders that a line can name.
+	older := newFixture(t)
+	write(t, older.transcript, first+inFolder("/work", 1))
+	mkdir(t, older.stateDir)
+	kept.Looked.Reading = 0
+	if err := saveState(filepath.Join(older.stateDir, older.sid+".json"), kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := older.hook("/secret").MayStore(t.Context(), older.event("/work")); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("a look of an older version: %v", err)
 	}
 }
 

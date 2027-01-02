@@ -65,7 +65,7 @@ func (w *Waiting) Named(sessionID string) (folders []string, untold bool, err er
 			if !bytes.Contains(line, []byte(w.has)) || json.Unmarshal(line, &event) != nil {
 				return
 			}
-			folders, untold := w.named(event)
+			folders, untold := w.named(wal.AsCalled(event))
 			if len(folders) == 0 && !untold {
 				return
 			}

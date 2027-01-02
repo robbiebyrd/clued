@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +16,9 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
 // relayed leaves an event as hooks/event-relay does: as it came, in a file
@@ -113,6 +118,295 @@ func TestEventsOfTwoAccounts(t *testing.T) {
 		if ev["session_id"] == "theirs" && (ev["account_id"] != "earlier" || ev["hook_event_name"] == session.LimitsEventName && ev["live_state"] != "working") {
 			t.Errorf("event %v, want the earlier account and its state", ev)
 		}
+	}
+}
+
+// writesOf is a store that notes each write with the folder that the store is for.
+type writesOf struct {
+	session.Store
+	folder string
+	note   func(folder, write, id string)
+}
+
+func (w writesOf) UpsertSession(ctx context.Context, in session.Session) error {
+	w.note(w.folder, "record", in.SessionID)
+	return w.Store.UpsertSession(ctx, in)
+}
+
+func (w writesOf) TouchSession(ctx context.Context, account, id string, at time.Time) error {
+	w.note(w.folder, "touch", id)
+	return w.Store.TouchSession(ctx, account, id, at)
+}
+
+func (w writesOf) SetModelIfNewest(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
+	w.note(w.folder, "model", id)
+	return w.Store.SetModelIfNewest(ctx, account, id, model, at)
+}
+
+func (w writesOf) SetLiveState(ctx context.Context, account, id, state, reason string, at time.Time) (string, bool, error) {
+	w.note(w.folder, "state", id)
+	return w.Store.SetLiveState(ctx, account, id, state, reason, at)
+}
+
+func (w writesOf) SetSessionMeta(ctx context.Context, account, id string, fields session.Doc) error {
+	for _, field := range []string{"memory", session.LinksField} {
+		if fields[field] != nil {
+			w.note(w.folder, field, id)
+		}
+	}
+	return w.Store.SetSessionMeta(ctx, account, id, fields)
+}
+
+func (w writesOf) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	id, _ := ev.String("session_id")
+	w.note(w.folder, "event", id)
+	return w.Store.InsertHookEvent(ctx, ev)
+}
+
+// recordReads counts the reads of a session's record.
+type recordReads struct {
+	session.Store
+	n int
+}
+
+func (r *recordReads) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	r.n++
+	return r.Store.GetSession(ctx, account, id)
+}
+
+// stores gives the service a store for each folder, over the one that it has. written
+// is what reached them of each session, as "<folder> <write>", each once, and asked the
+// folders that a store was asked for. A folder in untold has none.
+type stores struct {
+	written map[string][]string
+	asked   []string
+	untold  map[string]error
+}
+
+func (f *fixture) storesFor() *stores {
+	s := &stores{written: map[string][]string{}, untold: map[string]error{}}
+	note := func(folder, write, id string) {
+		if text := folder + " " + write; !slices.Contains(s.written[id], text) {
+			s.written[id] = append(s.written[id], text)
+		}
+	}
+	f.svc.Store = writesOf{f.store, "own", note}
+	f.svc.StoreFor = func(_ context.Context, cwd string) (session.Store, error) {
+		s.asked = append(s.asked, cwd)
+		if err := s.untold[cwd]; err != nil {
+			return nil, err
+		}
+		return writesOf{f.store, "[" + cwd + "]", note}, nil
+	}
+	return s
+}
+
+func (f *fixture) wait(t *testing.T, doc session.Doc, at time.Time) {
+	t.Helper()
+	doc["created_at"] = at.UTC().Format(time.RFC3339Nano)
+	if err := f.svc.AppendWAL(doc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What a waiting event says of its session goes the same way as the event.
+func TestAReplayedEventGoesThroughTheStoreOfItsFolder(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	prompt := func(id, cwd string) session.Doc {
+		d := session.Doc{"session_id": id, "hook_event_name": "UserPromptSubmit", "clued_agent": "claude-code", "prompt": "ACME-1", "clued_memory": "off"}
+		if cwd != "" {
+			d["cwd"] = cwd
+		}
+		return d
+	}
+	waiting := func(t *testing.T, f *fixture) {
+		f.svc.Links = &links.Scanner{}
+		if err := f.store.UpsertSession(context.Background(), session.Session{SessionID: "recorded", AccountID: testAccount, Cwd: "/c", LastSeen: at.Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		f.wait(t, prompt("s1", "/b"), at)
+		f.wait(t, session.Doc{"session_id": "s1", "hook_event_name": session.LimitsEventName, "cwd": "/b", "model": map[string]any{"id": "m1"}}, at.Add(time.Second))
+		f.wait(t, prompt("recorded", ""), at)
+		f.wait(t, prompt("unknown", ""), at)
+	}
+	all := func(folder string, more ...string) []string {
+		writes := append([]string{"event", "links", "memory", "state"}, more...)
+		for i := range writes {
+			writes[i] = folder + " " + writes[i]
+		}
+		slices.Sort(writes)
+		return writes
+	}
+	check := func(t *testing.T, s *stores, want map[string][]string) {
+		t.Helper()
+		for id, writes := range want {
+			slices.Sort(writes)
+			slices.Sort(s.written[id])
+			if !slices.Equal(s.written[id], writes) {
+				t.Errorf("%s: written %q, want %q", id, s.written[id], writes)
+			}
+		}
+	}
+
+	t.Run("each folder has its store", func(t *testing.T) {
+		f := newFixture(t)
+		s := f.storesFor()
+		waiting(t, f)
+		f.flush(t)
+		check(t, s, map[string][]string{
+			"s1": all("[/b]", "record", "model", "touch"), "recorded": all("[/c]", "touch"), "unknown": all("[]", "record"),
+		})
+		if events, _ := f.waiting(t); len(events) != 0 {
+			t.Errorf("still waiting: %q", events)
+		}
+	})
+	t.Run("without StoreFor", func(t *testing.T) {
+		f := newFixture(t)
+		s := f.storesFor()
+		f.svc.StoreFor = nil
+		waiting(t, f)
+		f.flush(t)
+		check(t, s, map[string][]string{
+			"s1": all("own", "record", "model", "touch"), "recorded": all("own", "touch"), "unknown": all("own", "record"),
+		})
+	})
+	t.Run("the record of a session that names no folder is read once", func(t *testing.T) {
+		f := newFixture(t)
+		f.storesFor()
+		reads := &recordReads{Store: f.store}
+		f.svc.Store = reads
+		for i := range 5 {
+			f.wait(t, prompt("nowhere", ""), at.Add(time.Duration(i)*time.Second))
+		}
+		f.flush(t)
+		if reads.n != 1 {
+			t.Errorf("%d reads of the record for its folder, want one", reads.n)
+		}
+	})
+	t.Run("one session in two folders", func(t *testing.T) {
+		f := newFixture(t)
+		s := f.storesFor()
+		f.wait(t, session.Doc{"session_id": "s1", "hook_event_name": "Notification", "cwd": "/a"}, at)
+		f.wait(t, session.Doc{"session_id": "s1", "hook_event_name": "Notification", "cwd": "/b"}, at.Add(time.Second))
+		f.flush(t)
+		check(t, s, map[string][]string{"s1": {"[/a] record", "[/a] event", "[/b] event", "[/b] touch"}})
+	})
+	t.Run("nothing more once the call is over", func(t *testing.T) {
+		f := newFixture(t)
+		s, over := f.storesFor(), error(nil)
+		f.svc.Session = "mine"
+		f.svc.Over = func() error { return over }
+		each := f.svc.StoreFor
+		f.svc.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
+			if cwd == "/c" {
+				over = errors.New("over")
+				return nil, over
+			}
+			return each(ctx, cwd)
+		}
+		for i, doc := range []session.Doc{prompt("s1", "/b"), prompt("s2", "/c"), prompt("mine", ""), prompt("s3", "/b")} {
+			f.wait(t, doc, at.Add(time.Duration(i)*time.Second))
+		}
+		f.flush(t)
+		if events, _ := f.waiting(t); len(events) != 3 || len(s.written["s1"]) == 0 || len(s.written["mine"])+len(s.written["s3"]) != 0 {
+			t.Errorf("waiting = %q, written = %q; want all from the second on to wait", events, s.written)
+		}
+		if n := strings.Count(f.logs.String(), "goes on waiting"); n != 1 {
+			t.Errorf("log = %s, want one line", f.logs)
+		}
+		f.logs.Reset()
+		f.svc.StoreFor, over = each, nil
+		f.flush(t)
+		if events, _ := f.waiting(t); len(events) != 0 || !slices.Contains(s.written["mine"], "own event") {
+			t.Errorf("waiting = %q, written = %q; want all of it sent", events, s.written)
+		}
+	})
+	t.Run("the links are those of its folder", func(t *testing.T) {
+		f := newFixture(t)
+		s := f.storesFor()
+		f.svc.Links = &links.Scanner{}
+		f.svc.LinksFor = func(_ context.Context, cwd string) *links.Scanner {
+			if cwd == "/b" {
+				return nil
+			}
+			return f.svc.Links
+		}
+		f.wait(t, prompt("s1", "/b"), at)
+		f.wait(t, prompt("s2", "/a"), at)
+		f.flush(t)
+		if slices.Contains(s.written["s1"], "[/b] links") || !slices.Contains(s.written["s2"], "[/a] links") {
+			t.Errorf("written = %q, want links of s2 alone", s.written)
+		}
+	})
+}
+
+// waiting is the lines of the log that are not done with, and the log as it is.
+func (f *fixture) waiting(t *testing.T) (events []string, raw string) {
+	t.Helper()
+	data, err := os.ReadFile(f.svc.WALPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(data)) {
+		if !strings.HasPrefix(line, "#") {
+			events = append(events, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return events, string(data)
+}
+
+func TestAnEventWhoseStoreIsNotToldIsKept(t *testing.T) {
+	f := newFixture(t)
+	s := f.storesFor()
+	s.untold["/b"] = errors.New("not told")
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	for i, cwd := range []string{"/b", "/a", "/b", "/a"} {
+		f.wait(t, session.Doc{"session_id": "in" + cwd[1:], "hook_event_name": "Notification", "cwd": cwd, "message": fmt.Sprint(i)}, at.Add(time.Duration(i)*time.Second))
+	}
+	before, _ := f.waiting(t)
+	f.flush(t)
+	if after, _ := f.waiting(t); !slices.Equal(after, []string{before[0], before[2]}) {
+		t.Errorf("waiting = %q, want the events of /b as they were: %q", after, before)
+	}
+	messages := func() (got string) {
+		for _, ev := range hookEvents(t, f.store) {
+			text, _ := ev.String("message")
+			got += text
+		}
+		return got
+	}
+	if got := messages(); got != "13" || sessionDoc(f.store, "inb") != nil {
+		t.Errorf("stored = %q, want those of /a, and nothing of the session in /b", got)
+	}
+	if out := f.logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "not told") {
+		t.Errorf("log = %q, want one line", out)
+	}
+	f.logs.Reset()
+
+	delete(s.untold, "/b")
+	f.flush(t)
+	if after, _ := f.waiting(t); len(after) != 0 || messages() != "1302" || !slices.Contains(s.written["inb"], "[/b] event") {
+		t.Errorf("waiting = %q, stored = %q, written = %q", after, messages(), s.written)
+	}
+}
+
+// An event of a call in which nothing may go out is in the log as one that came while
+// the server was away.
+func TestAnEventThatIsHeldHasItsStamps(t *testing.T) {
+	f := newFixture(t)
+	s := f.storesFor()
+	before := time.Now()
+	if err := f.svc.Hold(session.Doc{"session_id": "s1", "hook_event_name": "Notification", "cwd": "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.written) != 0 || len(s.asked) != 0 {
+		t.Errorf("written = %q, asked %q", s.written, s.asked)
+	}
+	f.svc.Host = session.HostInfo{Hostname: "another"}
+	f.flush(t)
+	ev := hookEvents(t, f.store)[0]
+	if ev["account_id"] != testAccount || hostname(ev) != "test-host" || timeIn(ev, "created_at").Before(before) || timeIn(ev, "created_at").After(time.Now()) {
+		t.Errorf("event = %v, want it with the stamps of when it came", ev)
 	}
 }
 
@@ -687,4 +981,63 @@ type endingTouch struct {
 func (s endingTouch) TouchSession(ctx context.Context, account, id string, at time.Time) error {
 	s.end()
 	return s.Store.TouchSession(ctx, account, id, at)
+}
+
+// Without a folder in the event it is that of the hook, which the log has, and without that
+// what belongs to the session of the present event goes the way of this one.
+func TestAWaitingEventWithoutAFolder(t *testing.T) {
+	event := func(id string) session.Doc { return session.Doc{"session_id": id, "hook_event_name": "Notification"} }
+	f := newFixture(t)
+	s := f.storesFor()
+	f.svc.Folder, f.svc.Session = "/call", "held"
+	if err := f.svc.Hold(event("held")); err != nil {
+		t.Fatal(err)
+	}
+	own := f.svc.Store
+	f.svc.Store, f.svc.Session = failingInserts{f.store}, "buffered"
+	f.svc.Logger = slog.New(slog.DiscardHandler)
+	if _, err := f.svc.Handle(context.Background(), event("buffered")); !errors.Is(err, ErrBuffered) {
+		t.Fatal(err)
+	}
+	f.svc.Store, f.svc.Session = own, "named"
+	named := event("named")
+	named["cwd"] = "/a"
+	if err := f.svc.Hold(named); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Hold(event("another")); err != nil { // as a limits sample of another session
+		t.Fatal(err)
+	}
+	lines, _ := f.waiting(t)
+	if len(lines) != 4 || strings.Contains(lines[3], wal.FolderField) || !strings.Contains(lines[0], `"`+wal.FolderField+`":"/call"`) || !strings.Contains(lines[1], wal.FolderField) || strings.Contains(lines[2], wal.FolderField) {
+		t.Fatalf("waiting = %q, want the folder with those of the call's session that name none", lines)
+	}
+	f.wait(t, event("present"), time.Now().Add(-time.Minute)) // as an older version wrote it
+	s.written = map[string][]string{}
+	f.svc.Session = "present"
+	judged := map[any]any{}
+	f.svc.MayStore = func(_ context.Context, ev session.Doc) error {
+		if _, has := ev[wal.FolderField]; has {
+			t.Errorf("the field of the log is taken for one of the event: %v", ev)
+		}
+		judged[ev["session_id"]] = ev["cwd"]
+		return nil
+	}
+	f.flush(t)
+	if want := (map[any]any{"held": "/call", "buffered": "/call", "named": "/a", "another": nil, "present": nil}); !maps.Equal(judged, want) {
+		t.Errorf("judged by %v, want %v", judged, want)
+	}
+	if _, err := f.svc.Handle(context.Background(), event("present")); err != nil || judged["present"] != "/call" {
+		t.Errorf("the event of the call is judged by %v, %v; want its folder", judged["present"], err)
+	}
+	for id, want := range map[string]string{"held": "[/call] event", "buffered": "[/call] event", "named": "[/a] event", "present": "own event", "another": "[] event"} {
+		if !slices.Contains(s.written[id], want) {
+			t.Errorf("%s: written = %q, want %q", id, s.written[id], want)
+		}
+	}
+	for _, ev := range hookEvents(t, f.store) {
+		if _, has := ev[wal.FolderField]; has || ev["cwd"] != nil && ev["cwd"] != "/a" {
+			t.Errorf("stored = %v, want the event as it came", ev)
+		}
+	}
 }

@@ -9,14 +9,37 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
+
+// A share that is away must not hold up a hook.
+func TestRootDoesNotWaitForAFileSystemThatIsAway(t *testing.T) {
+	dir, release := t.TempDir(), make(chan struct{})
+	var asked atomic.Bool
+	restore := realpath.Replace(func(string) (string, error) {
+		asked.Store(true)
+		<-release
+		return "", os.ErrNotExist
+	})
+	t.Cleanup(restore)
+	t.Cleanup(func() { close(release) })
+	began := time.Now()
+	if got := reposettings.Root(t.Context(), dir); got != dir {
+		t.Errorf("Root = %q, want the folder as it is named, %q", got, dir)
+	}
+	if took := time.Since(began); !asked.Load() || took > realpath.Limit+time.Second {
+		t.Errorf("took %v, the file system was asked %v", took, asked.Load())
+	}
+}
 
 // yes is dana's yes for one checkout.
 func yes() reposettings.Decision {
@@ -329,5 +352,32 @@ func TestRootOutsideARepositoryIsTheFolderItself(t *testing.T) {
 	}
 	if got := reposettings.Root(t.Context(), link); got != plain {
 		t.Errorf("Root(%q) = %q, want %q", link, got, plain)
+	}
+}
+
+func TestHasDecision(t *testing.T) {
+	s, _ := clock(t)
+	d := yes()
+	no := d
+	no.Slug, no.Allowed = "refused", false
+	writeDecisions(t, s, quoted(t, []reposettings.Decision{d, no}))
+	for name, tc := range map[string]struct {
+		id         reposettings.Identity
+		root, slug string
+		want       bool
+	}{
+		"a yes":            {d.Identity, d.Root, d.Slug, true},
+		"a no":             {d.Identity, d.Root, no.Slug, true},
+		"another login":    {reposettings.Identity{Server: d.Identity.Server, Credential: "another"}, d.Root, d.Slug, false},
+		"another checkout": {d.Identity, d.Root + "/in", d.Slug, false},
+		"another project":  {d.Identity, d.Root, "another", false},
+	} {
+		if got := s.HasDecision(tc.id, tc.root, tc.slug); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	writeDecisions(t, s, strings.TrimSuffix(quoted(t, []reposettings.Decision{d}), "]")+`, {"root": 3}]`)
+	if s.HasDecision(d.Identity, d.Root, d.Slug) {
+		t.Error("a file of which not all can be read decides")
 	}
 }

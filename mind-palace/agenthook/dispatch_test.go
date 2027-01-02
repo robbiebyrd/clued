@@ -448,3 +448,69 @@ func TestPrepareRunsOnlyForSelectedListeners(t *testing.T) {
 		t.Fatalf("prepared %d times", ran.Load())
 	}
 }
+
+func TestBeforeRunsOnceAfterDecodingAndBeforeTheFirstListener(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		var order []string
+		handle := func(context.Context, *Event) (Response, error) {
+			order = append(order, "handle")
+			return Response{}, nil
+		}
+		l := Listener{Name: "l", Priority: 1, Handle: handle}
+		if background {
+			l = Listener{Name: "l", Mode: Background, Observe: func(context.Context, *Event) error {
+				order = append(order, "observe")
+				return nil
+			}}
+		}
+		d, logs := newDisp(t, "x", 100, l)
+		if !background {
+			// A Prepare starts before every Handle, so it has to wait as well. It writes
+			// order alone: the Handle of its listener waits for it.
+			if err := d.Registry.Add(Listener{
+				Name: "prepared", Priority: 0, Timeout: time.Second,
+				Prepare: func(context.Context, *Event) (any, error) {
+					order = append(order, "prepare")
+					return nil, nil
+				},
+				Handle: func(ctx context.Context, _ *Event) (Response, error) {
+					_, err, _ := Prepared(ctx)
+					return Response{}, err
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.Before = func(_ context.Context, ev *Event, bg bool) {
+			if ev == nil || ev.Kind != KindToolPre || bg != background {
+				t.Errorf("Before got %+v, background %v", ev, bg)
+			}
+			order = append(order, "before")
+		}
+		run(d, "x", background, prePayload)
+		want := "before prepare handle"
+		if background {
+			want = "before observe"
+		}
+		if got := strings.Join(order, " "); got != want || len(*logs) != 0 {
+			t.Errorf("background %v: %q, want %q; log %q", background, got, want, *logs)
+		}
+
+		order = nil
+		run(d, "x", background, "no JSON")
+		if len(order) != 0 {
+			t.Errorf("background %v: %q ran for a payload that does not decode", background, order)
+		}
+	}
+}
+
+func TestAPanicInBeforeStillAnswers(t *testing.T) {
+	d, logs := newDisp(t, "x", 100, ctxListener("l", 1, "answer", nil))
+	d.Before = func(context.Context, *Event, bool) { panic("sk-secret") }
+	if out := run(d, "x", false, prePayload); !strings.Contains(out, "answer") {
+		t.Errorf("reply = %q", out)
+	}
+	if len(*logs) != 1 || !strings.Contains((*logs)[0], "panic") || strings.Contains((*logs)[0], "sk-secret") {
+		t.Errorf("log = %q, want one line without the value", *logs)
+	}
+}

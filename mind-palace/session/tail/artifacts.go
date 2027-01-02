@@ -158,7 +158,7 @@ const (
 // the first line not stored. A cancelled ctx ends the pass before the next
 // file, with its error.
 func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp) (map[string]FileStamp, Counts, error) {
-	return MirrorArtifactsWithProgress(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, FileStamp, bool) {})
+	return MirrorArtifactsWithProgress(ctx, store, nil, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, FileStamp, bool) {})
 }
 
 // Progress is told what a pass has done with a file, as soon as it is done:
@@ -168,15 +168,22 @@ func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 type Progress func(key string, stamp FileStamp, refused bool)
 
 // MirrorArtifactsWithProgress is MirrorArtifacts for a caller that may not see
-// it return.
-func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
-	return mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
+// it return. folders, when it is not nil, gives the store of each line of a subagent
+// transcript (Router). One that has none fails like one that could not be stored. A blob
+// goes to the store of the line that refers to it (blobLines), and waits with it. One that
+// no line refers to waits when not all lines could be read, and for as long as its line can
+// still come (settleFor, dueFor). Then it goes to store in a session that stayed in its
+// folders, and else to the one for what no folder can be told for. In the last pass of a
+// session (Folders.Last) it goes there at once. A blob that waits is not
+// stamped. Of those that wait for more than a line that is not stored, one FileError tells.
+func MirrorArtifactsWithProgress(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress) (map[string]FileStamp, Counts, error) {
+	return mirrorArtifacts(ctx, store, folders, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, progress, func(string, []int) {})
 }
 
 // mirrorArtifacts is MirrorArtifactsWithProgress that tells tooLarge the file
 // and the numbers of the lines it passes.
-func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
-	m := &mirror{ctx: ctx, store: store, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
+func mirrorArtifacts(ctx context.Context, store session.Store, folders *Folders, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, progress Progress, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
+	m := &mirror{ctx: ctx, store: store, folders: folders, sessionDir: sessionDir, routers: map[string]*Router{}, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, progress: progress, tooLarge: tooLarge}
 	if seen == nil {
 		m.prev = map[string]FileStamp{}
 	}
@@ -212,6 +219,10 @@ func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 		m.mirrorFile(f)
 	}
 	errs := m.errs
+	if fe := m.waits; fe != nil {
+		fe.Err = fmt.Errorf("waits, one of %d files: %w", m.waiting, fe.Err)
+		errs = append(errs, fe)
+	}
 	if err := ctx.Err(); err != nil {
 		errs = append(errs, err)
 	}
@@ -230,6 +241,8 @@ func join(dir, name string) string {
 type mirror struct {
 	ctx        context.Context
 	store      session.Store
+	folders    *Folders // nil when all goes to store
+	sessionDir string
 	accountID  string
 	sessionID  string
 	host       *session.HostInfo
@@ -240,6 +253,18 @@ type mirror struct {
 	changed    []changedFile
 	progress   Progress
 	tooLarge   func(key string, seqs []int)
+
+	// For the blobs, with folders (blobStore).
+	routers  map[string]*Router // those that the subagents' lines went by, by the keys of their files
+	cutOff   bool               // a subagent's transcript was not read to its end
+	looked   bool
+	again    bool      // it looked from the start, as what was kept did not fit
+	named    *nameLook // what lookForNames found
+	namedErr error
+	// subagents is what transcripts found.
+	subagents map[string]transcript
+	waiting   int        // how many blobs wait for more than a line
+	waits     *FileError // the first of them
 }
 
 // handler mirrors one file whose stamp changed: st is its previous stamp, zero
@@ -339,6 +364,9 @@ func (m *mirror) mirrorFile(f changedFile) {
 		}
 		return
 	}
+	if errors.Is(err, errLineFirst) {
+		return
+	}
 	var fe *FileError
 	if !errors.As(err, &fe) {
 		fe = &FileError{Op: OpRead, Err: err}
@@ -369,12 +397,22 @@ func (m *mirror) blob(blobType, name, encoding string, most int64, encode func([
 			}
 			return &FileError{Op: OpStore, Err: fmt.Errorf("%w: a file of %d bytes", session.ErrTooLarge, st.Size)}
 		}
+		store, err := m.blobStore(key, path, st.MTime)
+		if errors.Is(err, errLineFirst) {
+			return err
+		}
+		if err != nil {
+			if m.waiting++; m.waits == nil {
+				m.waits = &FileError{Key: key, Op: OpStore, Stamp: st, Err: err}
+			}
+			return errLineFirst
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		b := session.Blob{SessionID: m.sessionID, BlobType: blobType, Name: cmp.Or(name, filepath.Base(path)), Content: encode(data), Encoding: encoding, AccountID: m.accountID}
-		if err := m.store.UpsertBlob(m.ctx, b); err != nil {
+		if err := store.UpsertBlob(m.ctx, b); err != nil {
 			return &FileError{Op: OpStore, Err: err}
 		}
 		m.counts.Blobs++
@@ -478,11 +516,17 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	}
 	fail := func(op string, err error) error {
 		m.next[key] = FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}
+		m.cutOff = true
 		return &FileError{Op: op, Stamp: st, Err: err}
 	}
 	lines, end, err := ReadLines(path, st.Offset)
 	if err != nil {
 		return fail(OpRead, err)
+	}
+	route := NewRouter(m.store, nil, path, st.Offset)
+	if m.folders != nil {
+		route.stores = m.folders.Stores
+		m.routers[key] = route
 	}
 	// Decoded part by part: a file can be long.
 	for part := range slices.Chunk(lines, linebatch.MaxLines) {
@@ -490,19 +534,27 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 		for i, l := range part {
 			decoded[i] = session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + i, Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
 		}
-		for _, batch := range linebatch.Split(decoded) {
-			tooLarge, err := linebatch.Refused(m.store.UpsertSubagentLines(m.ctx, batch))
+		for len(decoded) > 0 {
+			store, run, err := Next(m.ctx, route, decoded)
 			if err != nil {
 				return fail(OpStore, err)
 			}
-			if len(tooLarge) > 0 {
-				m.tooLarge(key, tooLarge)
+			decoded = decoded[len(run):]
+			for _, batch := range linebatch.Split(run) {
+				tooLarge, err := linebatch.Refused(store.UpsertSubagentLines(m.ctx, batch))
+				if err != nil {
+					return fail(OpStore, err)
+				}
+				if len(tooLarge) > 0 {
+					m.tooLarge(key, tooLarge)
+				}
+				m.counts.TooLarge += len(tooLarge)
+				m.counts.Subagents += len(batch) - len(tooLarge)
+				st.Seq += len(batch)
+				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+				m.noteMoved(route)
+				m.progress(key, FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}, false)
 			}
-			m.counts.TooLarge += len(tooLarge)
-			m.counts.Subagents += len(batch) - len(tooLarge)
-			st.Seq += len(batch)
-			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
-			m.progress(key, FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}, false)
 		}
 	}
 	st.Offset = end // trailing blank lines, or none read
@@ -529,7 +581,7 @@ func WatchArtifacts(sessionID, sessionDir, fileHistoryPath, accountID string, ho
 	return poll(opts, func() bool {
 		var counts Counts
 		var err error
-		seen, counts, err = mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryPath, host, seen, func(string, FileStamp, bool) {}, tooLarge)
+		seen, counts, err = mirrorArtifacts(ctx, store, nil, accountID, sessionID, sessionDir, fileHistoryPath, host, seen, func(string, FileStamp, bool) {}, tooLarge)
 		for _, fe := range FileErrors(err) {
 			if fe.Op == OpStore {
 				opts.Logger.Error("store artifact failed", "session_id", sessionID, "artifact", fe.Key, "err", fe.Err)

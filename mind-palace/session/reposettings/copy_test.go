@@ -347,7 +347,7 @@ func TestA304ForAnotherRevisionRenewsNothing(t *testing.T) {
 			want := commit(t, s, 1, dana, tc.before)
 			*now = now.Add(time.Minute)
 			if !tc.keeps {
-				want = reposettings.Copy{Answer: nothing, Identity: tc.id, Fetch: 1}
+				want = reposettings.Copy{Answer: nothing, Identity: tc.id, Fetch: 1, OthersFetch: true}
 			}
 			want.Checked = *now
 			if got := commit(t, s, 2, tc.id, tc.then); !reflect.DeepEqual(got, want) {
@@ -434,9 +434,9 @@ func TestAnotherIdentitysCopyIsDroppedByAnyOutcome(t *testing.T) {
 		o    reposettings.Outcome
 		want reposettings.Copy // without Identity and Checked
 	}{
-		"Failed":   {reposettings.Outcome{Kind: reposettings.Failed}, reposettings.Copy{Answer: nothing, Fetch: 1}},
-		"NoRoute":  {reposettings.Outcome{Kind: reposettings.NoRoute}, reposettings.Copy{Answer: nothing, Fetch: 1, NotFoundUntil: start.Add(time.Hour)}},
-		"Same":     {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, reposettings.Copy{Answer: nothing, Fetch: 1}},
+		"Failed":   {reposettings.Outcome{Kind: reposettings.Failed}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true, Failed: true}},
+		"NoRoute":  {reposettings.Outcome{Kind: reposettings.NoRoute}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true, NotFoundUntil: start.Add(time.Hour)}},
+		"Same":     {reposettings.Outcome{Kind: reposettings.Same, Revision: a.Revision}, reposettings.Copy{Answer: nothing, Fetch: 1, OthersFetch: true}},
 		"Gone":     {reposettings.Outcome{Kind: reposettings.Gone}, reposettings.Copy{Answer: nothing, Fetch: 2}},
 		"NotFound": {reposettings.Outcome{Kind: reposettings.NotFound}, reposettings.Copy{Answer: nothing, Fetch: 2, NotFoundUntil: start.Add(time.Hour)}},
 		"Fresh":    {fresh(other), reposettings.Copy{Answer: other, Client: remote.Version, Fetch: 2, LastAnswered: start}},
@@ -616,7 +616,7 @@ func TestGoneClearsTheCopy(t *testing.T) {
 func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	failed := reposettings.Outcome{Kind: reposettings.Failed}
 	s, now := clock(t)
-	want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now}
+	want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now, Failed: true}
 	if got := commit(t, s, 1, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("without a copy: got %+v\nwant %+v", got, want)
 	}
@@ -626,10 +626,65 @@ func TestAFailedFetchKeepsTheCopy(t *testing.T) {
 	announce(t, s, dana, []reposettings.Mark{mark("true", "project")}, a.GuidanceRevision(), "s1")
 	want = read(t, s)
 	*now = now.Add(time.Minute)
-	want.Checked = *now // and Fetch stays 2
+	want.Checked, want.Failed = *now, true // and Fetch stays 2
 	if got := commit(t, s, 3, dana, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
+}
+
+// A server that is away is asked once a minute for a repository, whatever its copy is like.
+func TestAFailedFetchHoldsTheNextOneBackForAMinute(t *testing.T) {
+	failed := reposettings.Outcome{Kind: reposettings.Failed}
+	damage := func(t *testing.T, s reposettings.Store) {
+		if err := os.WriteFile(s.Path(slug), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, before := range map[string]func(*testing.T, reposettings.Store){
+		"without a copy":    func(*testing.T, reposettings.Store) {},
+		"with an answer":    func(t *testing.T, s reposettings.Store) { commit(t, s, 1, dana, fresh(answer("true", "project"))) },
+		"of another login":  func(t *testing.T, s reposettings.Store) { commit(t, s, 1, erin, fresh(answer("true", "project"))) },
+		"that is not sound": func(t *testing.T, s reposettings.Store) { commit(t, s, 1, dana, failed); damage(t, s) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, now := clock(t)
+			before(t, s)
+			*now = now.Add(time.Hour)
+			if s.FailedLately(slug, dana) {
+				t.Error("held back before the request")
+			}
+			if _, _, err := s.Commit(t.Context(), slug, 2, dana, linkedTo(&dana), failed); err != nil {
+				t.Fatal(err)
+			}
+			ended := *now
+			for after, want := range map[time.Duration]bool{0: true, reposettings.RetryAfter - time.Nanosecond: true, reposettings.RetryAfter: false, -time.Second: false} {
+				if *now = ended.Add(after); s.FailedLately(slug, dana) != want {
+					t.Errorf("after %v: held back is %v, want %v", after, !want, want)
+				}
+			}
+			*now = ended
+			if s.FailedLately(slug, erin) || s.FailedLately("other", dana) || s.FailedLately("..", dana) {
+				t.Error("it holds back another login, or another project")
+			}
+			commit(t, s, 3, dana, fresh(answer("true", "project")))
+			if s.FailedLately(slug, dana) {
+				t.Error("held back after an answer")
+			}
+			damage(t, s)
+			if s.FailedLately(slug, dana) {
+				t.Error("held back for a copy that was damaged after its answer")
+			}
+		})
+	}
+	t.Run("a damaged copy that was removed", func(t *testing.T) {
+		s, _ := clock(t)
+		commit(t, s, 1, dana, failed)
+		damage(t, s)
+		_, _, _ = s.Commit(t.Context(), slug, 2, dana, linkedTo(&dana), failed)
+		if err := os.Remove(s.Path(slug)); err != nil || s.FailedLately(slug, dana) {
+			t.Errorf("held back (%v), want it asked for at once", err)
+		}
+	})
 }
 
 func TestACopyNamesTheClientThatWroteItsAnswer(t *testing.T) {
@@ -733,9 +788,33 @@ func TestAnUnreadableCopyCountsAsMissing(t *testing.T) {
 		if c, ok := s.Read(slug); ok {
 			t.Errorf("Read of %q = %+v; want none", content, c)
 		}
-		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now}
-		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Failed}); !reflect.DeepEqual(got, want) {
+		want := reposettings.Copy{Answer: nothing, Identity: dana, Checked: *now, Fetch: 1}
+		if got := commit(t, s, 1, dana, reposettings.Outcome{Kind: reposettings.Gone}); !reflect.DeepEqual(got, want) {
 			t.Errorf("over %q Commit wrote %+v", content, got)
+		}
+	}
+}
+
+// What such a file held may have been settings that protect, and a copy without any in its
+// place would say that there are none.
+func TestOnlyTheServersWordReplacesAnUnreadableCopy(t *testing.T) {
+	for kind, replaces := range map[reposettings.OutcomeKind]bool{
+		reposettings.Failed: false, reposettings.NoRoute: false, reposettings.Same: false,
+		reposettings.Fresh: true, reposettings.Gone: true, reposettings.NotFound: true,
+	} {
+		s, _ := clock(t)
+		commit(t, s, 1, dana, fresh(answer("true", "project")))
+		if err := os.WriteFile(s.Path(slug), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o := reposettings.Outcome{Kind: kind}
+		if kind == reposettings.Fresh {
+			o = fresh(answer("true", "project"))
+		}
+		_, written, err := s.Commit(t.Context(), slug, 2, dana, linkedTo(&dana), o)
+		raw, _ := os.ReadFile(s.Path(slug))
+		if err != nil || written != replaces || (string(raw) != "{") != replaces {
+			t.Errorf("outcome %d: written %v, %v; the file is %q, want it replaced: %v", kind, written, err, raw, replaces)
 		}
 	}
 }

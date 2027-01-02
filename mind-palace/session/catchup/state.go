@@ -25,6 +25,15 @@ type state struct {
 	// Looked is Exclusion's, nil when nothing was looked through. An older clued
 	// passes it over, and leaves it out of what it writes.
 	Looked *looked `json:"looked,omitempty"`
+	// Moved says that the lines of the session, its subagents' too, were of folders with
+	// more than one store (Paths.StoreFor). It stays so. An older clued passes it over, and
+	// leaves it out of what it writes: a session without it has stayed when what a run sees
+	// of it says so (tail.Folders).
+	Moved bool `json:"moved,omitempty"`
+	// Names is what the transcripts say of the files of the session, and how far they were
+	// read for it (tail.Folders.Names). Without it, as an older clued leaves it, they are
+	// read from the start once.
+	Names *tail.Names `json:"names,omitempty"`
 }
 
 func loadState(path string) (state, error) {

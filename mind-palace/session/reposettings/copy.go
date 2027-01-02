@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -26,18 +28,26 @@ import (
 // without an answer.
 const NotFoundWait = time.Hour
 
+// RetryAfter is how long this machine does not ask for the settings of a repository again
+// after a request that brought no answer: its hooks would each wait for a server that is away.
+const RetryAfter = time.Minute
+
 // defaultLockWait is the LockWait of a Store that names none.
 const defaultLockWait = 500 * time.Millisecond
 
 // The files of a Store, below its Dir.
 const (
-	copiesName  = "repositories" // a folder with one file for each slug
-	lockName    = "repositories.lock"
-	numberName  = "repositories.seq" // the number of the last fetch, as text
-	allowedName = "repositories-allowed.json"
+	copiesName = "repositories" // a folder with one file for each slug
+	lockName   = "repositories.lock"
+	numberName = "repositories.seq" // the number of the last fetch, as text
 )
 
 var (
+	// ErrAskLater is Renew without a request, since it cannot be made now. A later call can.
+	ErrAskLater = errors.New("the server could not be asked now")
+	// ErrNotKept is Renew with the server's own word on the settings, which could not be
+	// written. They are in Store.Unkept alone.
+	ErrNotKept = errors.New("the server's answer could not be kept")
 	// ErrLocked is a lock that was not taken in time.
 	ErrLocked = errors.New("another process is writing the repository settings")
 	// ErrNotLinked is a decision for a server or an account that the machine is not
@@ -90,8 +100,10 @@ type Copy struct {
 	Client        string    `json:"client,omitempty"` // the version of the client that wrote Answer
 	Identity      Identity  `json:"identity"`
 	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch whose outcome was the server's own word on this copy
+	OthersFetch   bool      `json:"others_fetch,omitempty"`   // Fetch had the server's word to a login before this one, which has had none
 	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
 	Checked       time.Time `json:"checked,omitzero"`         // when a fetch last ended, also one that failed
+	Failed        bool      `json:"failed,omitempty"`         // the fetch at Checked brought no answer
 	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404 that left no answer: when to ask again
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
@@ -134,13 +146,43 @@ type Store struct {
 	Now      func() time.Time // nil is time.Now
 	LockWait time.Duration    // 0 is 500 ms
 	Client   string           // the version of this client; empty is remote.Version
+	Unkept   *Unkept          // of this process; nil keeps none
+}
+
+// Unkept is the copies with the server's own word that could not be written, for the process
+// that asked. There each counts as the one on disk, until a later fetch is there.
+type Unkept struct {
+	mu     sync.Mutex
+	copies map[string]Copy // by slug
+}
+
+func (u *Unkept) put(slug string, c Copy) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.copies == nil {
+		u.copies = map[string]Copy{}
+	}
+	u.copies[slug] = c
+}
+
+// all is the copies now.
+func (u *Unkept) all() map[string]Copy {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return maps.Clone(u.copies)
 }
 
 // checkDir is an error when Dir is no absolute path. In a hook the working directory is
 // the repository, which could hold a copy, and a yes to its settings, of its own.
 func (s Store) checkDir() error {
 	if !filepath.IsAbs(s.Dir) {
-		return fmt.Errorf("the folder of the repository settings, %q, is not an absolute path", s.Dir)
+		return errors.New("the folder of the repository settings is not an absolute path")
 	}
 	return nil
 }
@@ -151,21 +193,34 @@ func (s Store) Path(slug string) string {
 }
 
 // Read is the copy for slug. One that cannot be read counts as missing, and the next
-// fetch writes it again.
+// fetch in which the server says something of it writes it again.
 func (s Store) Read(slug string) (Copy, bool) {
-	if !session.SafeID(slug) || s.checkDir() != nil {
-		return Copy{}, false
-	}
-	data, err := os.ReadFile(s.Path(slug))
-	if err != nil {
-		return Copy{}, false
-	}
+	c, err := s.read(slug)
+	return c, err == nil
+}
+
+func decodeCopy(data []byte) (Copy, error) {
 	var c Copy
 	// Each copy that was written names its identity.
 	if json.Unmarshal(data, &c) != nil || c.Identity == (Identity{}) {
-		return Copy{}, false
+		return Copy{}, errors.New("the copy is damaged")
 	}
-	return c, true
+	return c, nil
+}
+
+// Unanswered reports whether a client of the login id has to ask the server for the
+// settings of a repository before it takes the copy, if has, for what is set there: no
+// answer for id is in it, and the server has not said lately that there is none.
+func (c Copy) Unanswered(has bool, now time.Time, id Identity) bool {
+	switch {
+	case !has || c.Identity != id || c.Checked.After(now):
+		return true
+	case !c.LastAnswered.IsZero():
+		return false
+	case c.Told(id): // a refusal, or that it knows no such project
+		return c.Stale(now, id)
+	}
+	return !now.Before(c.NotFoundUntil)
 }
 
 // Begin is the number of a fetch that starts now: one more than the last one's.
@@ -177,7 +232,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 	defer release()
 	last, err := s.lastNumber()
 	if err != nil {
-		return 0, err
+		return 0, cannotWrite(numberName, noFetch, err)
 	}
 	n := last + 1
 	return n, s.writeNumber(n)
@@ -185,7 +240,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 
 // writeNumber makes n the number of the last fetch; the caller holds the lock.
 func (s Store) writeNumber(n uint64) error {
-	return statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10)))
+	return cannotWrite(numberName, noFetch, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10))))
 }
 
 // lastNumber is the number of the last fetch. When its file is missing or holds no
@@ -201,7 +256,7 @@ func (s Store) lastNumber() (uint64, error) {
 	}
 	files, err := os.ReadDir(filepath.Join(s.Dir, copiesName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, err
+		return 0, unreadableCopies(err)
 	}
 	var last uint64
 	for _, file := range files {
@@ -217,34 +272,55 @@ func (s Store) lastNumber() (uint64, error) {
 // and reports whether it did. It does not when slug is no safe file name, when the
 // server's own word of a fetch with this or a higher number is in the copy, or when
 // current, which it asks under the lock, is no longer started: after a logout or
-// another login. The Copy is the one that is there afterwards.
+// another login. The Copy is the one that is there afterwards. The server's own word that
+// cannot be written, for whatever reason, is in Unkept.
 //
 // The server's own word is Fresh, Gone, NotFound and a Same that confirmed the answer:
 // only these give the copy the number n. Any other outcome writes what it changes and
-// leaves the number, so that it does not shut out the answer of an earlier fetch.
+// leaves the number, so that it does not shut out the answer of an earlier fetch. In the
+// place of a copy that cannot be read it writes nothing, since one without settings would say
+// that nothing is set there, and keeps the time of the request (FailedLately), but not where
+// the folder of the copies cannot be read either: Unreadable says that.
 func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
 	}
-	release, err := s.lock(ctx)
-	if err != nil {
-		stored, _ := s.Read(slug)
-		return stored, false, err
+	release, unlocked := s.lock(ctx)
+	if unlocked == nil {
+		defer release()
 	}
-	defer release()
-	stored, _ := s.Read(slug)
+	stored, unread := s.read(slug)
 	if id, linked := current(); !linked || id != started {
-		return stored, false, nil
+		return stored, false, unlocked
 	}
 	if stored.Fetch >= n {
+		if unlocked != nil {
+			return stored, false, unlocked
+		}
 		return stored, false, s.raiseNumber(stored.Fetch)
 	}
 	next, answered := stored.after(o, started, s.client(), s.now())
-	next.Fetch = stored.Fetch
-	if answered {
-		next.Fetch = n
+	if unlocked != nil && !answered {
+		return stored, false, unlocked
 	}
-	if err := s.write(slug, next); err != nil {
+	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+		if _, hidden := s.There(slug); hidden != nil {
+			return stored, false, nil
+		}
+		return stored, false, s.writeFailure(slug, Failure{Identity: started, At: s.now()})
+	}
+	if next.Fetch = n; !answered {
+		next.Fetch = stored.Fetch
+		next.OthersFetch = stored.OthersFetch || stored.Identity != started && stored.Fetch > 0
+	}
+	err := unlocked
+	if err == nil {
+		err = s.write(slug, next)
+	}
+	if err != nil {
+		if answered {
+			s.Unkept.put(slug, next)
+		}
 		return stored, false, err
 	}
 	return next, true, nil
@@ -256,7 +332,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 func (s Store) raiseNumber(n uint64) error {
 	last, err := s.lastNumber()
 	if err != nil || last >= n {
-		return err
+		return cannotWrite(numberName, noFetch, err)
 	}
 	return s.writeNumber(n)
 }
@@ -290,16 +366,55 @@ func (c Copy) after(o Outcome, id Identity, client string, now time.Time) (next 
 	case NoRoute:
 		// A page of something in between must not take away the settings that protect.
 		if c.LastAnswered.IsZero() {
-			return Copy{Identity: id, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, false
+			return Copy{Identity: id, OthersFetch: c.OthersFetch, Checked: now, NotFoundUntil: now.Add(NotFoundWait)}, false
 		}
 	case Same:
 		// A cleared copy has no revision, so nothing confirms it.
 		if o.Revision != "" && o.Revision == c.Answer.Revision {
-			c.LastAnswered, answered = now, true
+			c.LastAnswered, c.OthersFetch, answered = now, false, true
 		}
 	}
-	c.Checked = now
+	c.Checked, c.Failed = now, o.Kind == Failed
 	return c, answered
+}
+
+// Failure is a request that brought no answer, in a file of its own beside a copy that
+// cannot be read and must stay.
+type Failure struct {
+	Identity Identity  `json:"identity"`
+	At       time.Time `json:"at"`
+}
+
+func (s Store) failurePath(slug string) string {
+	return filepath.Join(s.Dir, copiesName, slug+".failed")
+}
+
+// writeFailure writes f for slug; the caller holds the lock.
+func (s Store) writeFailure(slug string, f Failure) error {
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	return cannotWrite(copiesName+"/"+slug+".failed", askAgain, statefile.WriteFile(s.failurePath(slug), data))
+}
+
+// FailedLately reports whether a request of the login id for the settings of slug brought
+// no answer less than RetryAfter ago. Whoever would ask takes that for the outcome of its
+// own request. Where the copy was removed, the next one asks at once.
+func (s Store) FailedLately(slug string, id Identity) bool {
+	var f Failure
+	if c, err := s.read(slug); err == nil {
+		if !c.Failed {
+			return false
+		}
+		f = Failure{c.Identity, c.Checked}
+	} else if !session.SafeID(slug) || s.checkDir() != nil || errors.Is(err, fs.ErrNotExist) {
+		return false
+	} else if data, err := os.ReadFile(s.failurePath(slug)); err != nil || json.Unmarshal(data, &f) != nil {
+		return false
+	}
+	now := s.now()
+	return f.Identity == id && !f.At.After(now) && now.Sub(f.At) < RetryAfter
 }
 
 // holds reports whether a still sets m's key to its value from its source.
@@ -347,20 +462,22 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	return s.write(slug, c)
 }
 
-// Logout removes every copy and every decision about a checkout. The machine must be
-// unlinked before: a fetch that commits later then finds that it is. The lock and the
-// number of the last fetch stay.
+// Logout removes every copy, every decision about a checkout and the excluded folders of
+// every checkout. The machine must be unlinked before: a fetch that commits later then
+// finds that it is. The lock and the number of the last fetch stay.
 func (s Store) Logout(ctx context.Context) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	err = os.Remove(filepath.Join(s.Dir, allowedName))
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
+	errs := []error{os.RemoveAll(filepath.Join(s.Dir, copiesName))}
+	for _, name := range []string{DecisionsFile, FoldersFile} {
+		if err := os.Remove(filepath.Join(s.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return errors.Join(os.RemoveAll(filepath.Join(s.Dir, copiesName)), err)
+	return errors.Join(errs...)
 }
 
 // lock takes the lock under which everything here is written.
@@ -369,7 +486,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return nil, err
+		return nil, cannotWrite(lockName, noFetch, err)
 	}
 	wait := s.LockWait
 	if wait == 0 {
@@ -377,7 +494,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 	}
 	release, held, err := statefile.WaitLock(ctx, filepath.Join(s.Dir, lockName), time.Now().Add(wait), nil)
 	if err != nil {
-		return nil, fmt.Errorf("locking the repository settings: %w", err)
+		return nil, cannotWrite(lockName, noFetch, fmt.Errorf("locking the repository settings: %w", err))
 	}
 	if held {
 		return nil, ErrLocked
@@ -392,10 +509,15 @@ func (s Store) write(slug string, c Copy) error {
 		return err
 	}
 	path := s.Path(slug)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	err = os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = statefile.WriteFile(path, data)
 	}
-	return statefile.WriteFile(path, data)
+	if err != nil {
+		return cannotWrite(copiesName+"/"+slug+".json", askAgain, err)
+	}
+	_ = os.Remove(s.failurePath(slug)) // the copy has it
+	return nil
 }
 
 func (s Store) client() string {

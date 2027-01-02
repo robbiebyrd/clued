@@ -64,7 +64,7 @@ prints the bundle.
 
 | Engine | What writes the notes | Cost |
 |---|---|---|
-| `extract` (default) | A deterministic note from what the session did: its first request, the commit subjects, the ten files edited most, the errors no later run fixed, the head of its last reply; roll-ups keep the first eight lines of each source. No model runs; nothing leaves the machine. | Free |
+| `extract` (default) | A deterministic note from what the session did: its first request, the commit subjects, the ten files edited most, the errors no later run fixed, the head of its last reply; roll-ups keep the first eight lines of each source. No model runs; nothing leaves the machine. On a machine that is linked to a server the note is stored on that server, and clued asks that server for the repository's settings; no text goes to a model there either. | Free |
 | `claude` | Your own `claude -p --no-session-persistence`, model `memory.model` (`haiku`), at most `memory.maxRunsPerDay` (20) calls a UTC day; past the cap, or when a call fails, the rest of the work falls back to `extract`. | Your Claude Code subscription |
 | `hosted` | Clued Cloud (Pro): the plan's monthly AI allowance, then your own Anthropic key, then `extract`. On a plain clued server or in local mode it falls back to `extract`. | The Pro allowance |
 | `off` | Nothing runs; the records you have stay searchable. | — |
@@ -104,6 +104,26 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   replaces the stored digest of its period with a new one. A range digest is
   written from the digests of its days, so renew or forget the days first, then
   the range.
+- On a machine that is linked to a server, the settings that Clued Cloud gives a
+  repository count for its notes too. `memory run`, `memory edit`,
+  `memory import` and `digest` always mask by the `redactPatterns` of all
+  repositories on this machine together, also when the text is of one of them.
+  If one of these repositories stores no content (`captureContent: false`), its
+  own notes are stored without text, and those of another project keep theirs.
+  For that clued needs a folder of the project on this machine: a checkout that
+  one of its sessions ended in, or the one that you name. Where it finds none,
+  or where the projects of one run differ, the command refuses and changes
+  nothing, since it could empty a text. Then run `memory run` or `memory edit`
+  for one project, with `--cwd` and a checkout of it; for a digest of projects
+  that differ, name one with `--project-path` or `--git-origin`. On such a
+  machine `memory import` always refuses, and so does a digest of several days
+  when one of them has a stored digest.
+- Where no content is stored (`captureContent: false`, also your own setting, and
+  in local mode), a new note or digest is stored without text, and a note, roll-up or
+  digest that has text is never replaced by one without, also not by
+  `session digest --force`: it stays as it is, and the command names it.
+  Older text stays on the server, or in your database, until someone deletes it
+  (`session memory forget`).
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the stored text of the notes, the roll-ups and the
@@ -150,7 +170,8 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 - `mind-palace session memory edit` opens the project's records as Markdown
   in `$VISUAL` or `$EDITOR`: one block per record, keyed by an id line.
   Change a block's text to rewrite the record (it is then `edited`), delete a
-  block (or empty it) to forget the record. A block whose id is not one of
+  block (or empty it) to forget the record. A record that has no text stays
+  until you delete its block. A block whose id is not one of
   the project's records refuses the whole edit.
 - `mind-palace session memory run [--project p | --all]` brings memory up to
   date by hand; `session memory show` lists the records.

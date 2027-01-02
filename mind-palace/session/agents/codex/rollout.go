@@ -495,7 +495,13 @@ func (r *FolderRule) Holds(unresolved string) bool {
 // Capture stores rollout files. It holds what the live capture of the daemon,
 // the relay's catch-up and the backfill share. One goroutine uses it.
 type Capture struct {
-	Store     session.Store
+	Store session.Store
+	// StoreFor, when set, gives the store for the lines that were written in the folder
+	// cwd, by Line.Cwd. Lines that follow each other and have one store, which can be
+	// compared, go together. While they are written, and during Stored, Store is that
+	// one; the session's record goes to the Store that Pull began with. After an error
+	// Pull returns it, and nothing is stored from the line on.
+	StoreFor  func(ctx context.Context, cwd string) (session.Store, error)
 	AccountID string
 	Host      *session.HostInfo
 	Root      Root
@@ -1627,9 +1633,11 @@ func withFile(files []session.RolloutFile, own session.RolloutFile) []session.Ro
 // store writes the file's lines from the cursor on, batch by batch. The
 // cursor moves only behind lines that are stored. The first line goes alone: a
 // write that is cut off can leave holes, and it is by its first line that a
-// file is found again when the list of files was replaced.
+// file is found again when the list of files was replaced. Lines of folders with
+// different stores go in different batches (StoreFor).
 func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64) error {
 	errFull := errors.New("full")
+	defer func(own session.Store) { c.Store = own }(c.Store)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1640,6 +1648,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 			most = 1
 		}
 		var tooLarge []int
+		to, waits := session.Store(nil), error(nil)
 		err := eachLine(f, at.Offset, size, func(l rawLine) error {
 			if at.Lines-r.Lines == most || at.Offset-r.Offset >= cmp.Or(c.Chunk, chunkBytes) {
 				return errFull
@@ -1649,8 +1658,17 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 				return errFull
 			}
 			var line Line
+			before := at
 			if err := c.mayStoreLine(ctx, r.SessionID, &at, l, &line); err != nil {
 				return err
+			}
+			if c.StoreFor != nil {
+				store, err := c.StoreFor(ctx, line.Cwd)
+				if waits = err; err != nil || to != nil && store != to {
+					at = before
+					return errFull
+				}
+				to = store
 			}
 			switch {
 			case l.long:
@@ -1664,6 +1682,9 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 			return err
 		}
 		if at.Offset > r.Offset {
+			if to != nil {
+				c.Store = to
+			}
 			if c.Sending != nil {
 				if err := c.Sending(r, at.Lines-r.Lines, at.Offset-r.Offset); err != nil {
 					return err
@@ -1681,6 +1702,9 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 			if c.Stored != nil {
 				c.Stored(r, b)
 			}
+		}
+		if waits != nil {
+			return waits
 		}
 		if blocked {
 			return &Stopped{OtherLines}

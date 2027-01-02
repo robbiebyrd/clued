@@ -107,15 +107,24 @@ func sendable(revision string) bool {
 // identity c sends its requests as, and current the machine's identity now, as for
 // Commit. It gives the copy it wrote, which is always one of started. It gives false
 // without an error when there was nothing to write: a fetch with a higher number wrote
-// first, or the machine is no longer linked as started. A slug that is no safe file
-// name, a lock not taken in time (ErrLocked) and a failed write are errors.
+// first, the machine is no longer linked as started, or the server gave no answer and the
+// copy cannot be read. A slug that is no safe file
+// name, a lock not taken in time (ErrLocked) and a failed write are errors: ErrAskLater
+// when the last two, or the end of ctx, came before the request, and ErrNotKept after the
+// server's own word. Any other after a request says that the server gave none, and that
+// this could not be written. A ctx that had ended already counts as a request that got
+// no answer: the time went to the exchange of a key for it.
 func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identity, current func() (Identity, bool)) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, fmt.Errorf("the project slug %q is no safe file name", slug)
 	}
+	ended := ctx.Err() != nil
 	n, err := s.Begin(ctx)
 	if err != nil {
-		return Copy{}, false, err
+		return Copy{}, false, fmt.Errorf("%w: %w", ErrAskLater, err)
+	}
+	if !ended && ctx.Err() != nil {
+		return Copy{}, false, fmt.Errorf("%w: the time was used up", ErrAskLater)
 	}
 	// A 304 to the revision of another identity's copy would renew nothing, and this
 	// identity would never get its answer. Another version of the client may have left
@@ -125,7 +134,11 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 		revision = stored.Answer.Revision
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
-	renewed, written, err := s.Commit(ctx, slug, n, started, current, Fetch(ctx, c, slug, revision))
+	outcome := Fetch(ctx, c, slug, revision)
+	renewed, written, err := s.Commit(ctx, slug, n, started, current, outcome)
+	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
+		err = fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
 	if err != nil || !written {
 		return Copy{}, false, err
 	}

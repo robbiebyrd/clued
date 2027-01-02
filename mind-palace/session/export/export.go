@@ -29,6 +29,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 // Format names the bundle layout a zip holds.
@@ -213,9 +214,16 @@ type Failed struct {
 // on. A failure that every session would meet (everySession) ends the import
 // at once. The error is not nil in both cases, beside what was imported.
 func Import(ctx context.Context, store session.Store, accountID, path string, known ...Known) (Imported, error) {
+	return ImportByFolder(ctx, store, nil, accountID, path, known...)
+}
+
+// ImportByFolder is Import with the store that stores gives for the folders of each session
+// (storeOf). A session for which it has none now cannot be taken, and nothing of it is
+// stored. store judges the excluded folders, and everything goes to it when stores is nil.
+func ImportByFolder(ctx context.Context, store session.Store, stores tail.StoreFor, accountID, path string, known ...Known) (Imported, error) {
 	out := Imported{Sessions: []string{}}
 	take := func(b bundle, jsonl bool) error {
-		err := importBundle(ctx, store, accountID, b, jsonl, known, &out)
+		err := importBundle(ctx, store, stores, accountID, b, jsonl, known, &out)
 		if errors.Is(err, errNotTaken) || errors.Is(err, codex.ErrExcluded) {
 			if out.LeftOut++; out.LeftOut == 1 {
 				out.FirstLeftOut = b.id()
@@ -370,7 +378,7 @@ func bundleFromJSONL(path string) (Bundle, error) {
 // importBundle writes one session, once it is judged. jsonl is set for a JSONL
 // transcript, which names no agent. The error is codex.ErrExcluded or errNotTaken for
 // a session that is left out.
-func importBundle(ctx context.Context, store session.Store, accountID string, b bundle, jsonl bool, known []Known, out *Imported) error {
+func importBundle(ctx context.Context, store session.Store, stores tail.StoreFor, accountID string, b bundle, jsonl bool, known []Known, out *Imported) error {
 	id := b.id()
 	if id == "" || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) {
 		return fmt.Errorf("session id %q is not a single path element", id)
@@ -382,6 +390,13 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		return fmt.Errorf("session %s: %w", id, err)
 	} else if err != nil {
 		return err
+	}
+	if stores != nil {
+		to, err := storeOf(asking(ctx, b), stores, b)
+		if err != nil {
+			return fmt.Errorf("session %s: %w", id, err)
+		}
+		store = to
 	}
 	// The store judges what it is given once more. The links were followed above, and
 	// must not lead to a question for a folder that the file made up.
@@ -449,6 +464,51 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	out.Blobs += im.n.Blobs
 	out.HookEvents += im.n.HookEvents
 	return nil
+}
+
+// storeOf is the store for a session: that of its folders, as its record, its lines and its
+// hook events name them. Its blobs name none, so a session of folders with different
+// stores goes as a whole to the one for data without a folder. So does one that names no
+// folder, or one that the file system must not be asked for (asking).
+func storeOf(ctx context.Context, stores tail.StoreFor, b bundle) (session.Store, error) {
+	var to session.Store
+	errMixed := errors.New("mixed")
+	seen := map[string]bool{"": true}
+	look := func(cwd string) error {
+		if seen[cwd] {
+			return nil
+		}
+		seen[cwd] = true
+		if redact.OnlyByName(ctx, cwd) {
+			return errMixed
+		}
+		store, err := stores(ctx, cwd)
+		if err == nil && to != nil && store != to {
+			err = errMixed
+		}
+		to = store
+		return err
+	}
+	cwd, _ := b.session.String("cwd")
+	err := look(cwd)
+	if err == nil {
+		err = b.each(func(list string, d session.Doc, _ int) error {
+			cwd, _ := d.String("cwd")
+			if list != session.ListHookEvents {
+				if cwd = codex.TurnFolder(d["line"]); cwd == "" {
+					cwd = value.LineFolder(value.Object(d["line"]))
+				}
+			}
+			return look(cwd)
+		}, session.ListTranscript, session.ListSubagents, session.ListHookEvents)
+	}
+	if err != nil && !errors.Is(err, errMixed) {
+		return nil, err
+	}
+	if err != nil || to == nil {
+		return stores(ctx, "")
+	}
+	return to, nil
 }
 
 // agentOf is the agent a line of a bundle names, "" for Claude Code, and the

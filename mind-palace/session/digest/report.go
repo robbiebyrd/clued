@@ -87,6 +87,8 @@ type Options struct {
 	// ProjectPath and GitOrigin restrict the sessions (regexes).
 	ProjectPath string
 	GitOrigin   string
+	// Only, unless it is nil, has the ids of the sessions that the report may cover.
+	Only map[string]bool
 	// WithoutPrivate leaves out what a private span holds, as the report in a
 	// prompt does, and masks the credentials that the built-in rules know in the
 	// lines that the report is made of.
@@ -154,21 +156,13 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 	for _, k := range kinds {
 		wanted[k] = true
 	}
-	// Sessions last seen in or after the period; those started after it
-	// are dropped below.
-	sessions, err := svc.Store.FindSessions(ctx, session.SessionQuery{
-		AccountID: svc.AccountID, ProjectPathRe: opts.ProjectPath, GitOriginRe: opts.GitOrigin,
-		LastSeenFrom: p.From, Limit: sessionScan,
-	})
+	sessions, err := sessionsOf(ctx, svc, p, opts)
 	if err != nil {
 		return Report{}, err
 	}
 	rep := Report{Period: p.String(), From: p.FirstDay(), To: p.LastDay(), Sessions: []SessionReport{}}
 	for _, s := range sessions {
 		id, _ := s.String("session_id")
-		if started, ok := s["started_at"].(time.Time); ok && !started.Before(p.To) {
-			continue
-		}
 		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: append(append([]string{}, kinds...), "result"), Since: p.From.Format(time.RFC3339), Limit: sessionScan, WithoutPrivate: opts.WithoutPrivate, Redact: opts.redact})
 		if err != nil {
 			return Report{}, err
@@ -195,6 +189,20 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		rep.Warning = fmt.Sprintf("the report is about %d tokens, past the %d a single prompt should carry; narrow the period or the kinds", rep.Tokens, WarnTokens)
 	}
 	return rep, nil
+}
+
+// sessionsOf are the records of the sessions that Build reads.
+func sessionsOf(ctx context.Context, svc *query.Service, p Period, opts Options) ([]session.Doc, error) {
+	// Sessions last seen in or after the period, without those started after it.
+	sessions, err := svc.Store.FindSessions(ctx, session.SessionQuery{
+		AccountID: svc.AccountID, ProjectPathRe: opts.ProjectPath, GitOriginRe: opts.GitOrigin,
+		LastSeenFrom: p.From, Limit: sessionScan,
+	})
+	return slices.DeleteFunc(sessions, func(s session.Doc) bool {
+		id, _ := s.String("session_id")
+		started, ok := s["started_at"].(time.Time)
+		return ok && !started.Before(p.To) || opts.Only != nil && !opts.Only[id]
+	}), err
 }
 
 // stripPrivate drops the private spans that the texts still hold: a tag that the

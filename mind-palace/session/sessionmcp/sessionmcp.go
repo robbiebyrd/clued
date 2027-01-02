@@ -105,6 +105,15 @@ type Tools struct {
 	// MayStore is the ingest.Service.MayStore of a snapshot that goes to a
 	// clued server; nil stores each.
 	MayStore func(ctx context.Context, event session.Doc) error
+	// Current, when set, is asked at each call for the configuration as it is now, since
+	// a server runs for hours; nil is the one given to New.
+	Current func() session.Config
+	// Storing, when set, is asked before a call stores or sends what sessions hold. It
+	// gives the store for what comes from the folder dir, and the configuration that
+	// holds there. remembers is set for a text that the agent writes itself. After an
+	// error, which is the tool's, nothing is stored. nil is the store and the configuration
+	// of every other call.
+	Storing func(ctx context.Context, dir string, remembers bool) (session.Store, session.Config, error)
 
 	cfg       session.Config
 	accountID string
@@ -257,6 +266,12 @@ func (t *Tools) specs() []toolSpec {
 				if args.SessionID == "" && !t.remote {
 					args.SessionID = t.codeView(ctx).SessionID
 				}
+				if t.Storing != nil && len(args.Add)+len(args.Remove) > 0 {
+					var err error
+					if q, _, err = t.storing(ctx, q, false); err != nil {
+						return nil, err
+					}
+				}
 				return q.Links(ctx, args)
 			}),
 		},
@@ -295,7 +310,13 @@ func (t *Tools) specs() []toolSpec {
 				if kind == "" {
 					kind = "note"
 				}
-				return t.memoryService(q).Remember(ctx, project, kind, args.Text, args.Private)
+				cfg := t.config()
+				if t.Storing != nil {
+					if q, cfg, err = t.storing(ctx, q, true); err != nil {
+						return nil, err
+					}
+				}
+				return t.memoryService(q, cfg).Remember(ctx, project, kind, args.Text, args.Private)
 			}),
 		},
 		{
@@ -309,7 +330,7 @@ func (t *Tools) specs() []toolSpec {
 					return nil, err
 				}
 				dry := args.DryRun == nil || *args.DryRun
-				notes, err := t.memoryService(q).Forget(ctx, project, args.IDs, args.Pattern, dry)
+				notes, err := t.memoryService(q, t.config()).Forget(ctx, project, args.IDs, args.Pattern, dry)
 				if err != nil {
 					return nil, err
 				}
@@ -512,10 +533,34 @@ func (t *Tools) memoryChanged(deleted bool) {
 }
 
 // memoryService is the memory service of a call: its store and account,
-// with the configured redaction (always on for memory).
-func (t *Tools) memoryService(q *query.Service) *memory.Service {
-	r, _ := redact.New(t.cfg.RedactPatterns)
+// with the redaction of cfg (always on for memory).
+func (t *Tools) memoryService(q *query.Service, cfg session.Config) *memory.Service {
+	r, _ := redact.New(cfg.RedactPatterns)
 	return &memory.Service{Store: memory.Watch(q.Store, t.memoryChanged), AccountID: q.AccountID, Redact: r}
+}
+
+// config is the configuration as it is now (Current).
+func (t *Tools) config() session.Config {
+	if t.Current != nil {
+		return t.Current()
+	}
+	return t.cfg
+}
+
+// storing is q over the store for what the call's repository directory stores, and the
+// configuration there (Storing).
+func (t *Tools) storing(ctx context.Context, q *query.Service, remembers bool) (*query.Service, session.Config, error) {
+	dir, err := mcprepo.Dir(ctx)
+	if err != nil {
+		return nil, session.Config{}, err
+	}
+	store, cfg, err := t.Storing(ctx, dir, remembers)
+	if err != nil {
+		return nil, session.Config{}, err
+	}
+	out := *q
+	out.Store = store
+	return &out, cfg, nil
 }
 
 type primeArgs struct {
@@ -551,7 +596,7 @@ func (t *Tools) primeHandler() mcp.ToolHandler {
 // snapshot stores the report as a ContextCollected event: through the
 // remote store when a server is configured and accepts the token, through
 // the daemon when one runs otherwise. A snapshot that cannot be stored does
-// not spoil the report.
+// not spoil the report; when the settings of its repository are why, the log says so.
 func (t *Tools) snapshot(ctx context.Context, root string, result prime.Result) {
 	ev := snapshot.Event{SessionID: result.SessionID, Cwd: filepath.ToSlash(root), Report: result.Report}
 	if !t.cfg.Remote() {
@@ -567,6 +612,12 @@ func (t *Tools) snapshot(ctx context.Context, root string, result prime.Result) 
 	store, err := t.getStore(ctx)
 	if err != nil {
 		return
+	}
+	if t.Storing != nil {
+		if store, _, err = t.Storing(ctx, root, false); err != nil {
+			log.Printf("clued: context snapshot not stored: %v", err)
+			return
+		}
 	}
 	_ = snapshot.Insert(ctx, &ingest.Service{Store: store, AccountID: t.accountID, Host: hostinfo.Read(), WALPath: t.cfg.WalPath, MayStore: t.MayStore}, ev)
 }
@@ -588,7 +639,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		DaemonSocket:      t.cfg.SocketPath,
 		DisabledEnrichers: t.cfg.DisabledEnrichers,
 		EnabledEnrichers:  t.cfg.EnabledEnrichers,
-		MemoryBudget:      t.cfg.Memory.BudgetTokens,
+		MemoryBudget:      t.config().Memory.BudgetTokens,
 		ConfigDir:         t.configDir(),
 		SessionID:         func() string { return os.Getenv(sessionIDEnv) },
 	}
@@ -730,7 +781,7 @@ func (t *Tools) exportHandler() mcp.ToolHandler {
 		}
 		res, err := export.Run(ctx, store, t.account(ctx), export.Options{
 			SessionIDs: []string{args.SessionID}, Format: args.Format, Out: out,
-			RedactPatterns: t.cfg.RedactPatterns, Prices: t.cfg.ModelPrices,
+			RedactPatterns: t.config().RedactPatterns, Prices: t.cfg.ModelPrices,
 		})
 		if err != nil {
 			return failure(err), nil

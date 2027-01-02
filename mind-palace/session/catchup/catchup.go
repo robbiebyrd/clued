@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // Paths locates one session's files. Transcript must be an absolute path
@@ -38,6 +39,17 @@ type Paths struct {
 	ProjectsDir    string
 	FileHistoryDir string
 	Host           *session.HostInfo
+	// StoreFor, when set, gives the store for the lines that were written in the folder
+	// cwd, which each line of a transcript names, by the rules of tail.Router, and for the
+	// files that the lines refer to, by those of tail.MirrorArtifactsWithProgress. All else
+	// of the session goes to the store of Run.
+	StoreFor tail.StoreFor
+	// Over, when set, says why nothing more may go out in this run, or nil. It is asked
+	// before the lines and the files are stored, since some need no StoreFor.
+	Over func() error
+	// Last says that the session's last hook runs this: no later run sends a file that waits
+	// for a line to name it, so none waits longer (tail.Folders.Last).
+	Last bool
 	// Exclusion, when set, is asked before anything is sent.
 	Exclusion *Exclusion
 }
@@ -53,6 +65,13 @@ type Report struct {
 	Reset     bool // the transcript shrank below the saved offset, so it was re-read from the start
 }
 
+// lastWait is how long the last run of a session waits for another one that has the lock,
+// and lockPoll how often it looks.
+const (
+	lastWait = 2 * time.Second * timescale.Factor
+	lockPoll = 20 * time.Millisecond
+)
+
 // ErrOutsideProjects is returned when the transcript path is not an absolute
 // path under ProjectsDir.
 var ErrOutsideProjects = errors.New("transcript path is outside the projects directory")
@@ -64,7 +83,8 @@ var ErrBadSessionID = errors.New("session id is not a single path element")
 // Run pushes the session's delta to the store and records how far it got in
 // <stateDir>/<SessionID>.json. A run that finds <SessionID>.lock held by
 // another run (younger than a minute) returns Report{Skipped: true} and nil;
-// the next hook catches up. A transcript that does not exist yet contributes
+// the next hook catches up. The last one of a session (Paths.Last) waits for it
+// first, up to lastWait. A transcript that does not exist yet contributes
 // nothing. When a store call fails or ctx ends, the state saved covers what
 // succeeded, so the next run resumes from there, and the error is returned with
 // the report. The state is also saved on the way: once the transcript is
@@ -100,6 +120,11 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 		return rep, err
 	}
 	lock, held, err := statefile.Acquire(filepath.Join(stateDir, sid+".lock"))
+	// The last hook often comes while the one before it still sends.
+	for until := time.Now().Add(lastWait); p.Last && held && err == nil && ctx.Err() == nil && time.Now().Before(until); {
+		time.Sleep(lockPoll)
+		lock, held, err = statefile.Acquire(filepath.Join(stateDir, sid+".lock"))
+	}
 	if err != nil {
 		return rep, err
 	}
@@ -131,10 +156,23 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 		if err != nil {
 			return rep, errors.Join(err, s.save())
 		}
-		store = leaving{store, e, p.AccountID, sid}
+	}
+	if p.Exclusion != nil || p.Over != nil {
+		run := &p
+		store = leaving{store, run}
+		if stores := p.StoreFor; stores != nil {
+			p.StoreFor = func(ctx context.Context, cwd string) (session.Store, error) {
+				to, err := stores(ctx, cwd)
+				if err != nil {
+					return nil, err
+				}
+				return leaving{to, run}, nil
+			}
+		}
 	}
 	from := st.Offset
-	if err := pushTranscript(ctx, store, p, transcript, s, &rep); err != nil {
+	route, err := pushTranscript(ctx, store, p, transcript, s, &rep)
+	if err != nil {
 		return rep, errors.Join(err, s.save())
 	}
 	if st.Offset != from {
@@ -142,21 +180,23 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 			return rep, err
 		}
 	}
-	err = pushArtifacts(ctx, store, p, sessionDir, fileHistory, s, &rep)
+	err = pushArtifacts(ctx, store, p, route, sessionDir, fileHistory, s, &rep)
 	return rep, errors.Join(err, s.save())
 }
 
 // pushTranscript upserts the complete lines after the saved offset in
 // batches, advancing the offset and seq after each batch so a failure keeps
-// what was stored.
-func pushTranscript(ctx context.Context, store session.Store, p Paths, transcript string, s *saver, rep *Report) error {
+// what was stored. Each line, and the model and the fields of the session that it
+// names, goes to the store of its folder (Paths.StoreFor). It ends before a line that
+// has none now. The router is the one that they went by.
+func pushTranscript(ctx context.Context, store session.Store, p Paths, transcript string, s *saver, rep *Report) (*tail.Router, error) {
 	st := s.st
 	info, err := os.Stat(transcript)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return tail.NewRouter(store, p.StoreFor, transcript, 0), nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if info.Size() < st.Offset {
 		st.Offset, st.Seq = 0, 0
@@ -164,8 +204,9 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 	}
 	lines, end, err := tail.ReadLines(transcript, st.Offset)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	route := tail.NewRouter(store, p.StoreFor, transcript, st.Offset)
 	// Decoded part by part: a transcript can be long.
 	for part := range slices.Chunk(lines, linebatch.MaxLines) {
 		decoded := make([]session.TranscriptLine, len(part))
@@ -174,30 +215,43 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 				SessionID: p.SessionID, Seq: st.Seq + i, Line: tail.DecodeLine(l.Text), AccountID: p.AccountID, Host: p.Host,
 			}
 		}
-		for _, batch := range linebatch.Split(decoded) {
-			tooLarge, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, batch))
+		for len(decoded) > 0 {
+			to, run, err := tail.Next(ctx, route, decoded)
 			if err != nil {
-				return err
+				return nil, fmt.Errorf("a line of the transcript waits: %w", err)
 			}
-			st.Seq += len(batch)
-			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
-			rep.Lines += len(batch) - len(tooLarge)
-			rep.TooLarge += len(tooLarge)
-			if st.Model, err = modeltrack.Lines(ctx, store, p.AccountID, batch, st.Model); err != nil {
-				return err
+			decoded = decoded[len(run):]
+			for _, batch := range linebatch.Split(run) {
+				tooLarge, err := linebatch.Refused(to.UpsertTranscriptLines(ctx, batch))
+				if err != nil {
+					return nil, err
+				}
+				if !st.Moved {
+					// Before they count as stored: no later run looks at them again, so what
+					// cannot be told now is a move.
+					moved, err := route.Moved(ctx)
+					st.Moved = moved || err != nil
+				}
+				st.Seq += len(batch)
+				st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+				rep.Lines += len(batch) - len(tooLarge)
+				rep.TooLarge += len(tooLarge)
+				if st.Model, err = modeltrack.Lines(ctx, to, p.AccountID, batch, st.Model); err != nil {
+					return nil, err
+				}
+				meta := &sidecar.Tracker{Known: st.Meta}
+				if err := meta.Lines(ctx, to, p.AccountID, p.SessionID, batch); err != nil {
+					return nil, err
+				}
+				st.Meta = meta.Known
+				s.saveDue()
 			}
-			meta := &sidecar.Tracker{Known: st.Meta}
-			if err := meta.Lines(ctx, store, p.AccountID, p.SessionID, batch); err != nil {
-				return err
-			}
-			st.Meta = meta.Known
-			s.saveDue()
 		}
 	}
 	if end > st.Offset {
 		st.Offset = end // trailing blank lines
 	}
-	return nil
+	return route, nil
 }
 
 // pushArtifacts mirrors the changed artifact files. A blob the store refuses
@@ -207,10 +261,17 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 // last batch stored, so the next run sends only the lines not yet stored. What
 // is done with a file goes into the state at once, for a run that ends before
 // this returns.
-func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir, fileHistory string, s *saver, rep *Report) error {
+func pushArtifacts(ctx context.Context, store session.Store, p Paths, route *tail.Router, sessionDir, fileHistory string, s *saver, rep *Report) error {
 	st, before := s.st, s.st.Artifacts
+	var folders *tail.Folders
+	if p.StoreFor != nil {
+		if st.Names == nil {
+			st.Names = &tail.Names{}
+		}
+		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved, Last: p.Last, Names: st.Names, Kept: s.saveDue}
+	}
 	st.Artifacts = maps.Clone(before)
-	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
+	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, folders, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
 		st.Artifacts[key] = stamp
 		if !refused {
 			delete(st.Refused, key)

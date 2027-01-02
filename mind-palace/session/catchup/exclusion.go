@@ -79,12 +79,18 @@ func rulesHash(excludePaths []string) string { return exclusion.RulesHash(exclud
 // time of its stamp has nothing new. The keys are paths below the projects directory.
 type looked struct {
 	Rules string `json:"rules"`
+	// Reading is which folders of a line were judged (reading). A look of another one
+	// does not count, and the files are read from the start.
+	Reading int `json:"reading,omitempty"`
 	// Unresolved is what codex.FolderRule.Now was before the look.
 	Unresolved string                    `json:"unresolved,omitempty"`
 	Files      map[string]tail.FileStamp `json:"files"`
 }
 
 const (
+	// reading goes up when a line can name a folder in another way than before
+	// (value.LineFolder). 1: a relocated line does. Without it a look is of an older clued.
+	reading = 1
 	// unread is the size in the stamp of a file whose look was cut off.
 	unread = -1
 	// keepAfter is how many bytes a look has to read to be kept at once, as one that
@@ -184,7 +190,7 @@ func (e *Exclusion) look(ctx context.Context, id, path string) (read int64, err 
 	e.mu.Unlock()
 	if !known {
 		// A state that cannot be read has looked at nothing.
-		if st, err := loadState(e.statePath(id)); err == nil && st.Looked != nil && st.Looked.Rules == e.rules {
+		if st, err := loadState(e.statePath(id)); err == nil && st.Looked != nil && st.Looked.Rules == e.rules && st.Looked.Reading == reading {
 			before = *st.Looked
 		}
 	}
@@ -196,7 +202,7 @@ func (e *Exclusion) look(ctx context.Context, id, path string) (read int64, err 
 	defer func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.looks[id] = looked{Rules: e.rules, Unresolved: unresolved, Files: now}
+		e.looks[id] = looked{Rules: e.rules, Reading: reading, Unresolved: unresolved, Files: now}
 	}()
 	asked := cwd != "" || e.Cwd == nil
 	for i, file := range files {
@@ -256,7 +262,7 @@ func (e *Exclusion) lookedAt(id string) *looked {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	l := e.looks[id]
-	return &looked{Rules: e.rules, Unresolved: l.Unresolved, Files: maps.Clone(l.Files)}
+	return &looked{Rules: e.rules, Reading: reading, Unresolved: l.Unresolved, Files: maps.Clone(l.Files)}
 }
 
 // keep writes how far the session was looked through into its state, unless another
@@ -347,25 +353,33 @@ func (e *Exclusion) waitingFolders(id string) ([]string, error) {
 }
 
 // leaving is the store of a run. It takes nothing more of the session once another
-// hook found that it is excluded, or the store did, by a line written since the look.
+// hook found that it is excluded, or the store did, by a line written since the look, and
+// nothing at all once the run is over (Paths.Over).
 type leaving struct {
 	session.Store
-	e       *Exclusion
-	account string
-	id      string
+	p *Paths // compared, so one for a run
 }
 
 func (s leaving) Unwrap() session.Store { return s.Store }
 
 func (s leaving) write(do func() error) error {
-	if excluded, err := s.e.isExcluded(s.id); err != nil {
+	if s.p.Over != nil {
+		if err := s.p.Over(); err != nil {
+			return err
+		}
+	}
+	e, id := s.p.Exclusion, s.p.SessionID
+	if e == nil {
+		return do()
+	}
+	if excluded, err := e.isExcluded(id); err != nil {
 		return err
 	} else if excluded {
 		return codex.ErrExcluded
 	}
 	err := do()
-	if st := session.ExcluderOf(s.Store); st != nil && st.SessionExcluded(s.account, s.id) {
-		_ = s.e.exclude(s.id) // the next look finds the line again
+	if st := session.ExcluderOf(s.Store); st != nil && st.SessionExcluded(s.p.AccountID, id) {
+		_ = e.exclude(id) // the next look finds the line again
 		return codex.ErrExcluded
 	}
 	return err

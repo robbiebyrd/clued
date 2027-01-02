@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -1955,4 +1956,101 @@ func assertNoCachedText(t *testing.T, configDir, root string) {
 			t.Errorf("the cache still holds %s: %s", name, en.Data)
 		}
 	}
+}
+
+// A server runs for hours: what it reads of the configuration is that of now.
+func TestTheToolsReadTheCurrentConfiguration(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		st := seeded(t)
+		root := t.TempDir()
+		var mu sync.Mutex
+		var now session.Config
+		set := func(cfg session.Config) {
+			mu.Lock()
+			defer mu.Unlock()
+			now = cfg
+		}
+		tools := newTools(st, session.Config{Port: 1})
+		tools.Current = func() session.Config {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		cs := connectClient(t, tools.Server(), nil)
+		remember := func(text string) string {
+			t.Helper()
+			s, _ := okJSON[obj](t, call(t, cs, "remember", obj{"text": text, "kind": "pinned", "project": filepath.ToSlash(root)}))["text"].(string)
+			return s
+		}
+		exported := func(name string) string {
+			t.Helper()
+			out := filepath.Join(t.TempDir(), name)
+			okJSON[obj](t, call(t, cs, "export_session", obj{"session_id": "exp", "format": "md", "out": out}))
+			raw, err := os.ReadFile(out)
+			must(t, err)
+			return string(raw)
+		}
+		seedSession(t, st, account, "exp", "/work/exp", "")
+		must(t, st.UpsertTranscriptLines(context.Background(), []session.TranscriptLine{{SessionID: "exp", AccountID: account,
+			Line: map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "for CUSTOMER-123"}}}}))
+		budget := func(tokens int) session.Config {
+			return session.Config{Memory: session.MemoryConfig{BudgetTokens: tokens}}
+		}
+
+		long := strings.Repeat("always run make check ", 40)
+		set(budget(5000))
+		if got := remember("for CUSTOMER-123 " + long); !strings.Contains(got, "CUSTOMER-123") || !strings.Contains(exported("a.md"), "CUSTOMER-123") {
+			t.Errorf("without a pattern = %q", got)
+		}
+		shown := func() int {
+			return strings.Count(text(t, call(t, cs, "prime_context", obj{"cwd": root})), "make check")
+		}
+		whole := shown()
+		set(budget(50))
+		if cut := shown(); whole == 0 || cut >= whole {
+			t.Errorf("with a smaller budget the report has %d parts of the note, and had %d", cut, whole)
+		}
+		set(session.Config{RedactPatterns: []string{`CUSTOMER-[0-9]+`}})
+		if got := remember("for CUSTOMER-123"); strings.Contains(got, "CUSTOMER-123") || strings.Contains(exported("b.md"), "CUSTOMER-123") {
+			t.Errorf("with a pattern = %q", got)
+		}
+	})
+}
+
+// What a call stores goes through the store of its folder, or nowhere.
+func TestACallThatStoresAsksWhereItMay(t *testing.T) {
+	const id = "sess-1"
+	st, other := memsession.New(), memsession.New()
+	seedSession(t, st, account, id, "/home/user/myrepo", "")
+	seedSession(t, other, account, id, "/home/user/myrepo", "")
+	tools := newTools(st, session.Config{})
+	var refusal error
+	var dirs []string
+	var texts []bool
+	tools.Storing = func(_ context.Context, dir string, remembers bool) (session.Store, session.Config, error) {
+		dirs, texts = append(dirs, dir), append(texts, remembers)
+		return other, session.Config{RedactPatterns: []string{`CUSTOMER-[0-9]+`}}, refusal
+	}
+	cs := connectClient(t, tools.Server(), nil)
+	notes := func(st session.Store) int {
+		t.Helper()
+		events, err := st.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: account, Kinds: []string{"memory-note"}})
+		must(t, err)
+		return len(events)
+	}
+	if got := okJSON[obj](t, call(t, cs, "remember", obj{"text": "for CUSTOMER-123", "project": "p"})); strings.Contains(fmt.Sprint(got), "CUSTOMER-123") || notes(st) != 0 || notes(other) != 1 {
+		t.Errorf("remember = %v", got)
+	}
+	okJSON[obj](t, call(t, cs, "session_links", obj{"session_id": id, "add": []any{obj{"ref": "ACME-1"}}}))
+	if wd, _ := os.Getwd(); !reflect.DeepEqual(dirs, []string{wd, wd}) || !reflect.DeepEqual(texts, []bool{true, false}) {
+		t.Errorf("folders = %q, %v, want that of the call, and that only the first remembers", dirs, texts)
+	}
+	okJSON[obj](t, call(t, cs, "session_links", obj{"session_id": id}))
+	okJSON[[]obj](t, call(t, cs, "find_sessions", obj{}))
+	if len(dirs) != 2 {
+		t.Errorf("a call that reads asked: %q", dirs)
+	}
+	refusal = errors.New("nothing was stored or sent: why")
+	wantError(t, call(t, cs, "remember", obj{"text": "x", "project": "p"}), refusal.Error())
+	wantError(t, call(t, cs, "session_links", obj{"session_id": id, "remove": []any{"ACME-1"}}), refusal.Error())
 }

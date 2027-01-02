@@ -155,6 +155,13 @@ func (kc *kindCommands) planReview(ctx context.Context, plan string, specs []str
 	if err := kc.checkSessionConfig(); err != nil {
 		return kc.badRequest(err.Error())
 	}
+	kc.sess.noRefresh = dry // it contacts nobody
+	if !dry {
+		// What is sent is masked by the repository's patterns too.
+		if err := kc.settle(ctx, workingDir()); err != nil {
+			return kc.sessionFail(err)
+		}
+	}
 	cfg := kc.sessionConfig()
 	all := kc.reviewers(reviewSettings(cfg))
 	if len(specs) == 0 && !dry {
@@ -305,6 +312,7 @@ func (kc *kindCommands) planReviewersCmd() *cobra.Command {
 		Short: "List the reviewers of `plan review` and whether each is ready; sends nothing of a plan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			kc.sess.noRefresh = true // it contacts nobody
 			cfg := kc.sessionConfig()
 			all := kc.reviewers(reviewSettings(cfg))
 			res := reviewerList{Reviewers: []reviewerEntry{}}

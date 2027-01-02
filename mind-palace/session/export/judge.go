@@ -30,11 +30,7 @@ func judge(ctx context.Context, store session.Store, accountID string, b bundle,
 	if rule.SessionExcluded(accountID, id) {
 		return codex.ErrExcluded
 	}
-	if ofThisMachine(b.session) {
-		ctx = redact.NetworkByName(ctx)
-	} else {
-		ctx = redact.ByName(ctx)
-	}
+	ctx = asking(ctx, b)
 	s := exclusion.Whole{ID: id,
 		RecordCwd: func(ctx context.Context) (string, error) {
 			doc, err := store.GetSession(ctx, accountID, id)
@@ -58,6 +54,15 @@ func judge(ctx context.Context, store session.Store, accountID string, b bundle,
 		rule.ExcludeSession(accountID, id)
 	}
 	return err
+}
+
+// asking is ctx for a look at the folders of the session: the file system is not asked for
+// those of another machine, nor for any on the network.
+func asking(ctx context.Context, b bundle) context.Context {
+	if OfThisMachine(b.session) {
+		return redact.NetworkByName(ctx)
+	}
+	return redact.ByName(ctx)
 }
 
 // names reports whether a line or a hook event of the session excludes it, in one read.
@@ -106,12 +111,12 @@ func judgeLine(ctx context.Context, rule *redact.Store, d session.Doc, cwd strin
 	return false, nil
 }
 
-// ofThisMachine reports whether the record of a session can be from this machine: it
+// OfThisMachine reports whether the record of a session can be from this machine: it
 // has the same host name, or none that says otherwise, as one from a JSONL, one that
 // session backfill or an import stored, or one that is masked. Only the first part
 // counts and no case, because the rest can change with the network. In doubt it is
 // from here, which excludes more.
-func ofThisMachine(record session.Doc) bool {
+func OfThisMachine(record session.Doc) bool {
 	named, _ := record.Map("host").String("hostname")
 	own, err := os.Hostname()
 	if err != nil || named == "" || own == "" || strings.Contains(named, "[REDACTED:") || strings.Contains(named, "[PRIVATE]") {

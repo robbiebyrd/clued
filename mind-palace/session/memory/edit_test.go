@@ -134,17 +134,17 @@ func TestExportSkipsPrivateImportDedupes(t *testing.T) {
 
 	other := memsession.New()
 	restored := &Service{Store: other, AccountID: "acc-2", Now: c.now}
-	n, err := restored.Import(ctx, bytes.NewReader(out.Bytes()))
+	rep, err := restored.Import(ctx, bytes.NewReader(out.Bytes()))
 	must(t, err)
-	if n != 4 {
-		t.Errorf("imported %d, want 4", n)
+	if rep.Imported != 4 {
+		t.Errorf("imported %d, want 4", rep.Imported)
 	}
 	events, _ := other.MemoryEvents(ctx, session.MemoryQuery{AccountID: "acc-2"})
 	if len(events) != 4 || events[0]["created_at"] == nil {
 		t.Errorf("restored = %v", events)
 	}
-	if n, _ := restored.Import(ctx, bytes.NewReader(out.Bytes())); n != 0 {
-		t.Errorf("a second import stored %d", n)
+	if rep, _ := restored.Import(ctx, bytes.NewReader(out.Bytes())); rep.Imported != 0 {
+		t.Errorf("a second import stored %d", rep.Imported)
 	}
 	if again, _ := other.MemoryEvents(ctx, session.MemoryQuery{AccountID: "acc-2"}); len(again) != 4 {
 		t.Errorf("duplicates after a second import: %d", len(again))
@@ -153,8 +153,8 @@ func TestExportSkipsPrivateImportDedupes(t *testing.T) {
 		t.Error("a line that is no memory record must fail")
 	}
 	privateLine := `{"hook_event_name":"MemorySaved","memory":{"id":"memory-note/p/x","kind":"memory-note","text":"secret","hash":"h1","private":true}}`
-	if n, err := restored.Import(ctx, strings.NewReader(privateLine+"\n")); err != nil || n != 0 {
-		t.Errorf("a private record was imported: %d, %v", n, err)
+	if rep, err := restored.Import(ctx, strings.NewReader(privateLine+"\n")); err != nil || rep.Imported != 0 {
+		t.Errorf("a private record was imported: %d, %v", rep.Imported, err)
 	}
 }
 

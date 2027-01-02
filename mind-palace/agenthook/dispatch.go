@@ -29,6 +29,10 @@ type Dispatcher struct {
 	// `hook run` must pass the absolute <config dir>/hook.log.
 	LogPath   string
 	NoCapture bool
+	// Before, when set, runs once for each event that decodes, before every
+	// listener and its Prepare. It is waited for, unlike a listener past its
+	// timeout: it has to return in time itself, also when its work hangs.
+	Before func(ctx context.Context, ev *Event, background bool)
 	// Detach starts the background run of a Codex event (hook run
 	// --background) with the payload on its stdin; nil never detaches.
 	Detach func(agent string, payload []byte) error
@@ -86,6 +90,7 @@ func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, std
 		noOpinion(nil)
 		return
 	}
+	d.before(ctx, agent, ev, background)
 	if background {
 		d.runBackground(ctx, agent, ev)
 		return
@@ -96,6 +101,20 @@ func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, std
 		if err := d.Detach(agent, payload); err != nil {
 			d.logf("%s: detaching background run: %v", agent, err)
 		}
+	}
+}
+
+// before runs Before. A panic in it costs the listeners nothing but what it was
+// to do for them.
+func (d *Dispatcher) before(ctx context.Context, agent string, ev *Event, background bool) {
+	defer func() {
+		// The panic value is left out of the log: it may hold hook content.
+		if recover() != nil {
+			d.logf("%s: panic in the step before the listeners", agent)
+		}
+	}()
+	if d.Before != nil {
+		d.Before(ctx, ev, background)
 	}
 }
 

@@ -236,6 +236,7 @@ func TestAPageThatIsNotTheServersClearsNothing(t *testing.T) {
 			want := read(t, s)
 			*now = now.Add(time.Hour)
 			want.Checked = *now // and not Fetch: nothing of the server came
+			want.Failed = name == "a 403 page"
 			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
 				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
@@ -428,7 +429,7 @@ func TestRenewGivesNothingOfAnotherLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, now := clock(t)
 			commit(t, s, 1, erin, fresh(answer("true", "project")))
-			want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now}
+			want := reposettings.Copy{Identity: dana, Fetch: 1, OthersFetch: true, Checked: *now, Failed: name == "a failed fetch"}
 			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
 				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
@@ -461,7 +462,7 @@ func TestRenewRecordsAFetchThatRanOutOfTime(t *testing.T) {
 	s, now := clock(t)
 	want := commit(t, s, 1, dana, fresh(answer("true", "project")))
 	*now = now.Add(time.Hour)
-	want.Checked = *now // and not Fetch: an earlier fetch can still bring an answer
+	want.Checked, want.Failed = *now, true // and not Fetch: an earlier fetch can still bring an answer
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	got, written, err := s.Renew(ctx, serve(t, hang), slug, dana, linkedTo(&dana))
@@ -483,16 +484,60 @@ func TestRenewDoesNotAskForWhatItCannotKeep(t *testing.T) {
 		t.Fatal(held, err)
 	}
 	defer release()
-	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
-		t.Errorf("without the lock Renew = %+v, %v, %v; want ErrLocked", got, written, err)
+	if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) || !errors.Is(err, reposettings.ErrAskLater) {
+		t.Errorf("without the lock Renew = %+v, %v, %v; want ErrLocked before the request", got, written, err)
+	}
+}
+
+// overAfter is a context whose time is over once Err was asked n times, without a word on
+// Done: what a wait for the lock sees that gets it at the last moment.
+type overAfter struct {
+	context.Context
+	n int
+}
+
+func (c *overAfter) Err() error {
+	if c.n--; c.n < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A request without time brings no answer, and would count as a server that gave none: the
+// data of the repository would go out.
+func TestRenewAsksLaterWhenTheWaitForTheLockTookTheTime(t *testing.T) {
+	s, _ := clock(t)
+	var asked atomic.Int32
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		result(quoted(t, answer("true", "project")))(w, r)
+	})
+	_, written, err := s.Renew(&overAfter{t.Context(), 1}, c, slug, dana, linkedTo(&dana))
+	if written || !errors.Is(err, reposettings.ErrAskLater) || asked.Load() != 0 {
+		t.Errorf("Renew = %v, %v after %d requests; want ErrAskLater before one", written, err, asked.Load())
+	}
+	if _, there := s.Read(slug); there || s.FailedLately(slug, dana) {
+		t.Error("it is kept as a server without an answer")
 	}
 }
 
 // The lock can also be taken while the request is under way.
 func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
 	a := answer("true", "project")
+	// inHand fails the test when the answer is not in the store of this process, or is in
+	// that of another one.
+	inHand := func(t *testing.T, s reposettings.Store) {
+		t.Helper()
+		if c, ok := s.Read(slug); !ok || c.Answer.Revision != a.Revision || c.Unanswered(ok, c.Checked, dana) {
+			t.Errorf("Read = %+v, %v; want the answer", c, ok)
+		}
+		if c, ok := (reposettings.Store{Dir: s.Dir}).Read(slug); ok {
+			t.Errorf("another process reads %+v", c)
+		}
+	}
 	t.Run("the lock is held", func(t *testing.T) {
 		s, _ := clock(t)
+		s.Unkept = new(reposettings.Unkept)
 		s.LockWait = 20 * time.Millisecond
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			release, held, err := statefile.TryLock(filepath.Join(s.Dir, "repositories.lock"))
@@ -503,12 +548,14 @@ func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
 			t.Cleanup(release)
 			result(quoted(t, a))(w, r)
 		})
-		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) {
-			t.Errorf("Renew = %+v, %v, %v; want ErrLocked", got, written, err)
+		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || !errors.Is(err, reposettings.ErrLocked) || !errors.Is(err, reposettings.ErrNotKept) {
+			t.Errorf("Renew = %+v, %v, %v; want ErrLocked after the answer", got, written, err)
 		}
+		inHand(t, s)
 	})
 	t.Run("the write fails", func(t *testing.T) {
 		s, _ := clock(t)
+		s.Unkept = new(reposettings.Unkept)
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			// A file where the folder of the copies belongs.
 			if err := os.WriteFile(filepath.Join(s.Dir, "repositories"), nil, 0o600); err != nil {
@@ -518,6 +565,18 @@ func TestRenewSaysWhyItDidNotWrite(t *testing.T) {
 		})
 		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); written || err == nil {
 			t.Errorf("Renew = %+v, %v, %v; want an error", got, written, err)
+		}
+		inHand(t, s)
+		// A later one that is kept counts instead.
+		if err := os.Remove(filepath.Join(s.Dir, "repositories")); err != nil {
+			t.Fatal(err)
+		}
+		c = serve(t, reply(http.StatusForbidden, `{"error":{"kind":"forbidden","message":"no"}}`))
+		if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !written || err != nil {
+			t.Errorf("Renew = %+v, %v, %v; want it kept", got, written, err)
+		}
+		if c, _ := s.Read(slug); !c.LastAnswered.IsZero() {
+			t.Errorf("Read = %+v, want the later word of the server", c)
 		}
 	})
 	t.Run("a later fetch wrote first", func(t *testing.T) {

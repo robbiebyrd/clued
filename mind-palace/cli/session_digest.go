@@ -117,6 +117,8 @@ get_digest, the prime report's MEMORY section), once per finished period:
 a past day is answered from the store unless --force, which replaces the
 stored digest of the period; today is always regenerated. A range digest
 is built from its days' digests, generating the missing ones first.
+Where content is left out (captureContent is false) a stored digest that has
+text stays, also with --force, and "skipped" in the answer names it.
 --show prints the stored digest and generates nothing.`,
 		Args: cobra.NoArgs,
 	}
@@ -132,6 +134,16 @@ is built from its days' digests, generating the missing ones first.
 			return a.sessionBadRequest(err.Error())
 		}
 		opts.Kinds = splitKinds(include)
+		if !show && engine != "none" {
+			stored, err := a.settleDigest(cmd.Context(), p, &opts, force)
+			if err != nil {
+				return a.sessionFail(err)
+			}
+			if stored != nil {
+				a.print(a.Stdout, map[string]any{"ok": true, "result": session.JSONTimes(stored)})
+				return nil
+			}
+		}
 		defer a.closeSessionStore()
 		store, err := a.sessionStore(cmd.Context())
 		if err != nil {
@@ -169,7 +181,7 @@ is built from its days' digests, generating the missing ones first.
 			return nil
 		}
 		svc.Store = memory.Watch(store, a.memoryChanged)
-		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{}, model, force)
+		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{Env: a.engineEnv()}, model, force)
 		if err != nil {
 			if errors.Is(err, digest.ErrNoSessions) {
 				return a.fail(&service.Error{Kind: service.KindNotFound, Message: err.Error()})

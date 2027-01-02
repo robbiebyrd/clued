@@ -21,14 +21,15 @@ import (
 )
 
 // The timeouts of the synchronous listeners. For one Codex event they add up
-// (the dispatcher runs them one after the other) and must stay within
-// codex.EntryTimeout; TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
+// (the dispatcher runs them one after the other), with the repoRenewTimeout of
+// the step before them, and must stay within codex.EntryTimeout;
+// TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
 const (
 	writeGuardTimeout    = 2 * time.Second
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	primeTimeout         = 6 * time.Second // primeTokenWait, primeBudget and a second to render
+	primeTimeout         = 4 * time.Second // primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
@@ -202,7 +203,8 @@ func (a *App) listenStopGuard(_ context.Context, ev *agenthook.Event) (agenthook
 // log) in local mode, on the clued server with the transcript delta in
 // remote mode. The body is the agent's own payload plus clued_agent; the
 // store it goes through redacts it, and the projection (agent_event) is
-// made there, outside the redactor.
+// made there, outside the redactor. In a call that holds back (holdsBack) it only goes
+// into the write-ahead log, and no memory run starts.
 func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 	cfg := a.sessionConfig()
 	var doc session.Doc
@@ -217,6 +219,16 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 	// event says so, and the capture records it on the session.
 	if os.Getenv(session.MemoryOffEnv) == "off" {
 		doc["clued_memory"] = "off"
+	}
+	if cfg.Remote() && a.holdsBack() {
+		lost := a.holdCapture(cfg, ev, doc)
+		if lost == nil {
+			return nil
+		}
+		if err := a.nowhereToWait(ev, lost); err != nil {
+			return err
+		}
+		cfg = a.sessionConfig()
 	}
 	if cfg.Remote() {
 		// The memory run does not depend on the server taking the event.
@@ -245,8 +257,12 @@ func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error 
 
 // listenOldMarkers removes the markers of excluded sessions that cannot come back, in
 // remote mode; the daemon does it in local mode. What keeps one is no problem to log
-// at each session start.
+// at each session start. It judges the markers by the list of excluded folders, so a call
+// that may not know all of them leaves them alone (holdsBack).
 func (a *App) listenOldMarkers(ctx context.Context, _ *agenthook.Event) error {
+	if a.holdsBack() {
+		return nil
+	}
 	cfg := a.sessionConfig()
 	if c := exclusion.NewCleaner(cfg, filepath.Dir(absPath(a.sess.configPath))); c != nil && cfg.Remote() {
 		_, _ = c.Run(ctx)
@@ -255,13 +271,14 @@ func (a *App) listenOldMarkers(ctx context.Context, _ *agenthook.Event) error {
 }
 
 // listenCodexLongTry gives a line of a Codex rollout that the capture had no time
-// for a longer try, in remote mode (catchup.Codex.RunLong).
+// for a longer try, in remote mode (catchup.Codex.RunLong), unless the call holds its
+// capture back.
 func (a *App) listenCodexLongTry(ctx context.Context, ev *agenthook.Event) error {
 	cfg := a.sessionConfig()
-	if !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
+	if a.holdsBack() || !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
 		return nil
 	}
-	p := &problems{}
+	p := a.relayProblems()
 	a.relayCodexLong(ctx, cfg, filepath.Dir(absPath(a.sess.configPath)), p)
 	if msg := p.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
@@ -294,11 +311,15 @@ func startMemoryFor(cfg session.Config, ev *agenthook.Event) error {
 	if ev.Session.ID == "" || os.Getenv(session.MemoryOffEnv) == "off" || cfg.Memory.Engine == "off" {
 		return nil
 	}
+	args := []string{"session", "memory", "run", "--session", ev.Session.ID}
+	if ev.Session.CWD != "" { // whose settings apply; this process can run in another folder
+		args = append(args, "--cwd", ev.Session.CWD)
+	}
 	switch ev.Kind {
 	case agenthook.KindSessionEnd:
-		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--delay", "10s"})
+		return startMemoryRun(append(args, "--quiet", "--delay", "10s"))
 	case agenthook.KindCompactPre:
-		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--checkpoint"})
+		return startMemoryRun(append(args, "--quiet", "--checkpoint"))
 	}
 	return nil
 }
@@ -308,15 +329,16 @@ func startMemoryFor(cfg session.Config, ev *agenthook.Event) error {
 var warmingTools = map[agenthook.ToolKind]bool{agenthook.ToolFileWrite: true, agenthook.ToolFileEdit: true, agenthook.ToolShell: true}
 
 // listenContextWarm keeps the context cache of the event's project warm
-// (remote mode; in local mode the daemon's own warming does it).
+// (remote mode; in local mode the daemon's own warming does it). A call that holds its
+// capture back asks the server nothing, and git only once.
 func (a *App) listenContextWarm(ctx context.Context, ev *agenthook.Event) error {
-	if !a.sessionConfig().Remote() {
+	if a.holdsBack() || !a.sessionConfig().Remote() {
 		return nil
 	}
 	if ev.Kind == agenthook.KindToolPost && (ev.Tool == nil || !warmingTools[ev.Tool.Kind]) {
 		return nil
 	}
-	p := &problems{}
+	p := a.relayProblems()
 	a.relayWarm(ctx, ev, p)
 	if msg := p.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)

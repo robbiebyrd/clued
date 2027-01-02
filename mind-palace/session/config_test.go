@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -448,7 +449,7 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		WalPath:             filepath.Join(dir, "events.wal"),
 		TokenCache:          filepath.Join(dir, "server-token.json"),
 		// Keys added later take their defaults.
-		SocketPath:           socketPath("", p),
+		SocketPath:           socketPath("", p, log.Printf),
 		CodexSessionsDir:     filepath.Join(home(t), ".codex", "sessions"),
 		OTLPPort:             8087,
 		OTLPCertDir:          filepath.Join(dir, "otlp-tls"),
