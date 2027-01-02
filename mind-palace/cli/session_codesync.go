@@ -45,9 +45,9 @@ shows the local state only.`,
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
 			}
-			a.sess.noRefresh = dryRun // it sends nothing
+			a.proc.NoRefresh = dryRun // it sends nothing
 			if !dryRun {
-				if err := a.settle(cmd.Context(), cwd); err != nil {
+				if err := a.proc.Settle(cmd.Context(), cwd); err != nil {
 					return a.sessionFail(err)
 				}
 			}
@@ -97,7 +97,7 @@ per worktree, and asks the server nothing. With --path only the worktree
 containing DIR is shown (an empty list when it was never synced).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a.sess.noRefresh = true // it asks the server nothing
+			a.proc.NoRefresh = true // it asks the server nothing
 			cfg := a.sessionConfig()
 			stateDir := codesync.StateDir(filepath.Dir(a.sess.configPath))
 			var ids []string

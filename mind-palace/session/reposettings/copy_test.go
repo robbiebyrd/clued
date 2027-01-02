@@ -2,6 +2,7 @@ package reposettings_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -589,6 +590,40 @@ func TestTheGuidanceRevisionIsOfTheGuidanceAlone(t *testing.T) {
 	}
 }
 
+// Clued Cloud changes an author's label with that person's rights, which changes no guidance.
+func TestTheGuidanceRevisionIsOfItsScopeAndItsText(t *testing.T) {
+	two := func(change func(texts []reposettings.Text)) string {
+		texts := []reposettings.Text{
+			{From: "workspace", Name: "Acme", Text: "One.", UpdatedAt: start, UpdatedBy: "Dana"},
+			{From: "project", Name: "github.com/acme/shop", Text: "Two.", UpdatedAt: start, UpdatedBy: "Dana"},
+		}
+		change(texts)
+		return reposettings.Answer{Guidance: texts}.GuidanceRevision()
+	}
+	first := two(func([]reposettings.Text) {})
+	for name, tc := range map[string]struct {
+		change func(texts []reposettings.Text)
+		same   bool
+	}{
+		"another author": {func(texts []reposettings.Text) { texts[0].UpdatedBy = "a former member" }, true},
+		"another time":   {func(texts []reposettings.Text) { texts[0].UpdatedAt = start.Add(time.Hour) }, true},
+		"another text":   {func(texts []reposettings.Text) { texts[1].Text = "Three." }, false},
+		"another name":   {func(texts []reposettings.Text) { texts[0].Name = "Apex" }, false},
+		"another source": {func(texts []reposettings.Text) { texts[1].From = "workspace" }, false},
+	} {
+		if got := two(tc.change); (got == first) != tc.same {
+			t.Errorf("%s: the revision is %q, and was %q; want the same: %v", name, got, first, tc.same)
+		}
+	}
+	one := reposettings.Answer{Guidance: []reposettings.Text{{From: "workspace", Name: "Acme", Text: "One.", UpdatedAt: start, UpdatedBy: "Dana"}}}
+	if one.GuidanceRevision() == first {
+		t.Error("a guidance that went away did not change it")
+	}
+	if one.Guidance[0].UpdatedBy != "Dana" {
+		t.Error("the answer itself was changed")
+	}
+}
+
 func TestNotFoundWaitsAnHour(t *testing.T) {
 	s, now := clock(t)
 	commit(t, s, 1, dana, fresh(answer("true", "project")))
@@ -718,7 +753,7 @@ func TestACopyNamesTheClientThatWroteItsAnswer(t *testing.T) {
 	}
 }
 
-func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
+func TestLogoutRemovesAllButTheLock(t *testing.T) {
 	s, _ := clock(t)
 	n, err := s.Begin(t.Context())
 	if err != nil {
@@ -734,9 +769,9 @@ func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
 		if err := s.Logout(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"config.json", "repositories.lock", "repositories.seq"}
+		want := []string{"config.json", "repositories.lock"}
 		if runtime.GOOS == "windows" { // a release removes the lock file there
-			want = []string{"config.json", "repositories.seq"}
+			want = []string{"config.json"}
 		}
 		if got := files(t, s.Dir); !reflect.DeepEqual(got, want) {
 			t.Errorf("the files are %q, want %q", got, want)
@@ -745,8 +780,27 @@ func TestLogoutRemovesCopiesAndDecisionsAndKeepsTheLock(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "repositories")); !os.IsNotExist(err) {
 		t.Errorf("the folder of the copies is still there (%v)", err)
 	}
-	if next, err := s.Begin(t.Context()); err != nil || next != n+1 {
-		t.Errorf("Begin after the logout = %d, %v; want %d", next, err, n+1)
+	if next, err := s.Begin(t.Context()); err != nil || next != 1 {
+		t.Errorf("Begin after the logout = %d, %v; want 1", next, err)
+	}
+}
+
+// The config file can be in a folder that has a folder of this name for another reason.
+func TestLogoutLeavesWhatIsNotOfThisPackage(t *testing.T) {
+	s, _ := clock(t)
+	commit(t, s, 1, dana, fresh(answer("true", "project")))
+	other := filepath.Join(s.Dir, "repositories", "shop", "main.go")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(other), 0o700), os.WriteFile(other, []byte("package main"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(s.Path(slug)); !os.IsNotExist(err) {
+		t.Errorf("the copy is still there (%v)", err)
 	}
 }
 

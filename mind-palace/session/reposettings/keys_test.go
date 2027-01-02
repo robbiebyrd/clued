@@ -267,7 +267,7 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 		}
 		return s
 	}
-	// An answer joins the scopes, so there is no limit on the number or the length.
+	// An answer joins the scopes, so the limits of one scope do not count.
 	var joined []string
 	for i := range 25 {
 		from := []string{reposettings.FromProject, reposettings.FromWorkspace, reposettings.FromPolicy}[i%3]
@@ -290,6 +290,10 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 	for _, p := range climbingPaths {
 		climbing.Entries = append(climbing.Entries, reposettings.Entry{Value: p, From: reposettings.FromWorkspace})
 	}
+
+	// The longest path, in bytes, and one that is a byte longer.
+	long := strings.Repeat("é/", reposettings.MaxPathBytes/3) + "x"
+	longer := long + "x"
 
 	for _, c := range []struct {
 		name, key string
@@ -316,6 +320,9 @@ func TestAcceptKeepsWhatIsValidAlone(t *testing.T) {
 			listed("policy /home/u/secret", "project fixtures/customers"), true,
 		},
 		{"bad globs of code sync", "codeSyncExclude", listed("workspace [", "project *.gen.go", "project x*["), listed("project *.gen.go"), true},
+		{"a folder that is too long", "excludePaths", listed("project "+longer, "project "+long, "policy /"+long, "workspace docs"), listed("project "+long, "workspace docs"), true},
+		{"a path of code sync that is too long", "codeSyncExclude", listed("project "+longer, "workspace "+long), listed("workspace " + long), true},
+		{"a pattern has no such limit", "redactPatterns", listed("project " + longer), listed("project " + longer), true},
 		{"a switch with a text", "codeSync", value(`"yes"`), reposettings.Setting{}, false},
 		{"a switch", "peerGuard", value(`true`), value(`true`), true},
 		{"a key outside the list", "serverUrl", value(`"https://clued.example"`), reposettings.Setting{}, false},

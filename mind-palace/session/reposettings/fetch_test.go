@@ -80,6 +80,11 @@ func TestFetchMapsEveryAnswer(t *testing.T) {
 		return result(fmt.Sprintf(`{"project":"p","revision":%q,"settings":{}}`, revision))
 	}
 	longest := strings.Repeat("r", 128)
+	ofWorkspace := func(id string) http.HandlerFunc {
+		return result(fmt.Sprintf(`{"project":"p","workspace":"Acme","workspace_id":%s,"revision":"r","settings":{"codeSync":{"value":false,"from":"workspace"}}}`, quoted(t, id)))
+	}
+	longestID := strings.Repeat("w", reposettings.MaxWorkspaceID)
+	workspaces := fresh(reposettings.Answer{Project: "p", Workspace: "Acme", WorkspaceID: longestID, Revision: "r", Settings: map[string]reposettings.Setting{"codeSync": from("workspace", "false")}})
 	bare := func(revision string) reposettings.Outcome {
 		return fresh(reposettings.Answer{Project: "p", Revision: revision, Settings: map[string]reposettings.Setting{}})
 	}
@@ -117,6 +122,12 @@ func TestFetchMapsEveryAnswer(t *testing.T) {
 		"no ASCII in the revision":    {revised("é"), failed},
 		"a revision of 129 bytes":     {revised(longest + "r"), failed},
 		"a revision of 128 bytes":     {revised(longest), bare(longest)},
+		"a workspace id of 128 bytes": {ofWorkspace(longestID), workspaces},
+		"a workspace id of 129 bytes": {ofWorkspace(longestID + "w"), failed},
+		"a line feed in the id":       {ofWorkspace("w1\n"), failed},
+		"an ESC in the id":            {ofWorkspace("w1\x1b[2J"), failed},
+		"a space in the id":           {ofWorkspace("w 1"), failed},
+		"no ASCII in the id":          {ofWorkspace("wé"), failed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var requests []*http.Request
@@ -204,7 +215,7 @@ func TestFetchDropsWhatTheClientDoesNotAccept(t *testing.T) {
 		"peerGuard": {"value":false,"from":"project"},
 		"redactPatterns": {"entries":[
 			{"value":"a+","from":"workspace"},{"value":"(","from":"workspace"},{"value":"b+","from":"project"}]},
-		"excludePaths": {"entries":[{"value":"../other","from":"project"}]}
+		"excludePaths": {"entries":[{"value":"../other","from":"project"},{"value":"`+strings.Repeat("a", reposettings.MaxPathBytes+1)+`","from":"project"}]}
 	}}`))
 	want := map[string]reposettings.Setting{
 		"peerGuard": {Value: json.RawMessage("false"), From: "project"},
@@ -453,6 +464,54 @@ func TestRenewAfterALogoutGivesNoCopy(t *testing.T) {
 	}
 	if stored := read(t, s); !reflect.DeepEqual(stored, want) {
 		t.Errorf("stored %+v\nwant %+v", stored, want)
+	}
+}
+
+// After a logout that leaves the machine linked only the number tells that it was.
+func TestRenewOfAMachineThatStaysLinkedWritesNothingAfterALogout(t *testing.T) {
+	for name, later := range map[string]func(s reposettings.Store) error{
+		"nothing since":      func(reposettings.Store) error { return nil },
+		"another one begins": func(s reposettings.Store) error { _, err := s.Begin(t.Context()); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			s.Unkept = new(reposettings.Unkept)
+			for range 3 {
+				if _, err := s.Begin(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := answer("true", "project")
+			c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+				if err := errors.Join(s.Logout(t.Context()), later(s)); err != nil {
+					t.Error(err)
+				}
+				raw, _ := json.Marshal(a)
+				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
+			})
+			if got, written, err := s.Renew(t.Context(), c, slug, dana, linkedTo(&dana)); !errors.Is(err, reposettings.ErrNotKept) || written || !reflect.DeepEqual(got, reposettings.Copy{}) {
+				t.Errorf("Renew = %+v, %v, %v; want none, as the answer could not be kept", got, written, err)
+			}
+			// This process has the answer in hand, and tells nobody else of it.
+			if c, ok := s.Read(slug); !ok || c.Answer.Revision != a.Revision {
+				t.Errorf("Read = %+v, %v; want the answer", c, ok)
+			}
+			if err := s.Announce(t.Context(), slug, dana, nil, "", "sid"); !errors.Is(err, reposettings.ErrNotKept) {
+				t.Errorf("Announce = %v, want nothing recorded of an answer that is not kept", err)
+			}
+			if _, err := os.Stat(filepath.Join(s.Dir, "repositories")); !os.IsNotExist(err) {
+				t.Errorf("there is a folder of copies (%v)", err)
+			}
+			if _, written, err := s.Renew(t.Context(), serve(t, func(w http.ResponseWriter, _ *http.Request) {
+				raw, _ := json.Marshal(a)
+				_, _ = w.Write([]byte(`{"ok":true,"result":` + string(raw) + `}`))
+			}), slug, dana, linkedTo(&dana)); err != nil || !written {
+				t.Errorf("the next fetch = %v, %v; want it written", written, err)
+			}
+			if err := s.Announce(t.Context(), slug, dana, nil, "", "sid"); err != nil {
+				t.Errorf("Announce of the copy on disk = %v", err)
+			}
+		})
 	}
 }
 

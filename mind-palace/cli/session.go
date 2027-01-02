@@ -23,6 +23,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
@@ -91,37 +92,12 @@ var openServerSessionStore = func(ctx context.Context, cfg session.Config) (sess
 var stdioTransport = func() mcp.Transport { return &mcp.StdioTransport{} }
 
 // sessionState is what the session commands share within one process: the
-// --config path, the loaded config and the connected store.
+// --config path and the connected store.
 type sessionState struct {
 	configPath string
-	// cfg is set in a hook, and by settle.
-	cfg   *session.Config
-	store session.Store
+	store      session.Store
 	// opened is store without what capturing wraps around it.
 	opened session.Store
-	// repo is what Clued Cloud sets for the repository that cfg is for, nil when
-	// cfg is the machine's (loadMachineConfig).
-	repo *repoState
-	// foldersErr is reposettings.ErrFoldersUnknown when cfg lacks the folders that Clued
-	// Cloud excludes in other repositories, because their file cannot be read.
-	foldersErr error
-	// untold says that the step before the listeners could not tell the repository of a
-	// hook's event, on a linked machine (beforeListeners).
-	untold bool
-	// hookSession is the session of the hook that this process is, "" for none (repoProblem).
-	hookSession string
-	// unkept is the answers of the server that could not be written (repoStore).
-	unkept reposettings.Unkept
-	// repos is the stores for data of other repositories than the event's (storeFor).
-	repos repoStores
-	// command is the configuration of a process that is no hook, until settle sets cfg.
-	command commandRepo
-	// refresh is shared by the calls of an MCP server.
-	refresh *repoRefresh
-	// noRefresh keeps this process from starting the refresh of a stale copy: it is that
-	// refresh (startRepoRefresh), or a command that is documented to contact nobody or to
-	// read only what is on this machine.
-	noRefresh bool
 	// cleanOrigins is the opened store's, when it has one (originCleaner).
 	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
@@ -136,36 +112,9 @@ type sessionState struct {
 	fwd   *events.HTTPPublisher
 }
 
-// sessionConfig is the capture configuration. In a hook run it is that of the event's
-// repository (beforeListeners), in a command that stores that of the repository it stores
-// for (settle), and in every other process that of the working directory's, as it is now
-// (commandConfig).
-func (a *App) sessionConfig() session.Config {
-	if a.sess.cfg != nil {
-		return *a.sess.cfg
-	}
-	return a.commandConfig()
-}
-
-// loadMachineConfig sets the configuration of a process that has no repository: the
-// machine's own, on a linked machine with the folders that Clued Cloud excludes in any
-// of its checkouts. Without these foldersErr is set, which the caller tells.
-func (a *App) loadMachineConfig() {
-	cfg, err := a.machineConfig()
-	a.sess.cfg, a.sess.foldersErr = &cfg, err
-}
-
-// machineConfig is the configuration of loadMachineConfig. The error is foldersErr.
-func (a *App) machineConfig() (session.Config, error) {
-	cfg := a.ownSessionConfig()
-	id, linked := reposettings.IdentityOf(cfg)
-	if !linked {
-		return cfg, nil
-	}
-	folders, err := a.repoStore().Folders(id)
-	cfg.ExcludePaths = reposettings.JoinFolders(cfg.ExcludePaths, folders)
-	return cfg, err
-}
+// sessionConfig is the capture configuration of this process, by the settings of the
+// repository that it works for (repocall.Process.Config).
+func (a *App) sessionConfig() session.Config { return a.proc.Config() }
 
 // ownSessionConfig is the machine's own configuration as it is now, without anything
 // that Clued Cloud sets for a repository.
@@ -313,6 +262,9 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.Current = a.sessionConfig
+	tools.Cloud = func(root string) *ctxdata.Cloud {
+		return cloudShown(a.proc.ShownFor(context.Background(), root))
+	}
 	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
 	if id, linked := reposettings.IdentityOf(cfg); linked {
 		tools.Storing = a.storingCalls(id, func() session.Store {
@@ -362,13 +314,7 @@ func (a *App) closeSessionStore() {
 	if a.sess.store != nil {
 		_ = a.sess.store.Close(context.Background())
 		a.sess.store, a.sess.opened = nil, nil
-		a.sess.repos.mu.Lock()
-		defer a.sess.repos.mu.Unlock()
-		for _, r := range a.sess.repos.folders {
-			if r.repo != nil {
-				r.repo.store = nil // it is over the one that is closed
-			}
-		}
+		a.proc.CloseStores()
 	}
 }
 
@@ -689,13 +635,7 @@ older sessions or resends after an outage. Spans sent before are skipped
 (the state is under <config dir>/otel).`,
 		Args: cobra.NoArgs,
 	}
-	strictest := func(context.Context) error { // the sessions can be of every project
-		id, linked := reposettings.IdentityOf(a.ownSessionConfig())
-		if !linked {
-			return nil
-		}
-		return a.settleStrictest(id)
-	}
+	strictest := func(context.Context) error { return a.proc.SettleStrictest() } // the sessions can be of every project
 	run := a.storingAction(strictest, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
 		exp := otel.New(cfg)
@@ -766,7 +706,10 @@ of it is stored, and what is stored of it stays. A session of which it cannot
 be told is not imported: it is in failed, or for a JSONL the error. The folders
 of a session from another machine count by their names only, symlinks not
 followed, and so does every folder on the network. A line too large to store
-is skipped and counted in too_large, which is there only then.
+is skipped and counted in too_large, which is there only then. When the
+settings that apply store no content (captureContent), the lines and blobs are
+not stored: content_left_out counts them, the other counts do not, and a line on
+stderr says so. Keep the file then.
 A session of a zip that cannot be imported is named in failed, with its file
 in the zip and the reason, and the others are still imported. When every
 session would fail (the store does not answer, or refuses the login), the
@@ -774,7 +717,7 @@ import stops, and not_tried counts the sessions that are left. In both cases
 the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+			return a.storingAction(a.proc.SettleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 				// Imported hook events can hold memory records: the memory is
 				// marked stale once for the import, also when it fails part way.
 				var mu sync.Mutex
@@ -795,11 +738,12 @@ the result has "ok": false, and the exit code is 10.`,
 				if k := a.knownExcluded(); k != nil {
 					known = append(known, k)
 				}
-				stores, _ := a.storesByFolder()
+				stores, _ := a.proc.StoresByFolder()
 				got, err := export.ImportByFolder(ctx, watch(store), watchedStores(stores, watch), svc.AccountID, args[0], known...)
 				if got.LeftOut > 0 {
 					warnings(a.Stderr).Warn("import left out sessions that are excluded or stored under another account", "sessions", got.LeftOut, "first_session_id", got.FirstLeftOut)
 				}
+				a.sayLeftOut(got.ContentLeftOut, "the file")
 				if len(got.Failed) > 0 || got.NotTried > 0 {
 					a.print(a.Stdout, map[string]any{"ok": false, "result": got})
 				}
@@ -1050,7 +994,9 @@ left_out. It is excluded when its transcript or that of a subagent names an
 excluded folder, or when a hook event named one; what is stored of it
 stays. When a file cannot be read that says so, the session is not stored in
 this run, and counted in untold. A line too large to store is skipped and
-counted in too_large. Both are there only when they are not zero.
+counted in too_large. Lines that are not stored because the settings that apply
+store no content (captureContent) are counted in content_left_out, not in lines,
+and a line on stderr says so. The three are there only when they are not zero.
 
 With --codex it loads Codex's rollout files under codexSessionsDir instead,
 and nothing of Claude Code: run both commands for both. It works with
@@ -1059,14 +1005,14 @@ that are stored already are not written again. It prints the folder
 (sessions_dir), the files found, the sessions, lines and subagent_lines it
 wrote, left_out, compressed (.jsonl.zst files, which are not read), and
 stopped, which names each file that is not stored, or not to its end, and
-each folder that cannot be read, with the reason. too_large, unfinished
+each folder that cannot be read, with the reason. too_large, content_left_out, unfinished
 (files without a whole first line) and not_tried (files that were left when
 the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
 		Args: cobra.NoArgs,
-		RunE: a.storingAction(a.settleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		RunE: a.storingAction(a.proc.SettleHere, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			cfg := a.sessionConfig()
-			stores, refused := a.storesByFolder()
+			stores, refused := a.proc.StoresByFolder()
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 			}
@@ -1087,6 +1033,7 @@ is refused before anything is sent.`,
 					Git: git, Excluded: redact.FolderRule(cfg.ExcludePaths),
 					Known: exclusion.NewCodexEvents(cfg).Known,
 				}, logger)
+				a.sayLeftOut(stats.ContentLeftOut, "the files of Codex")
 				return a.loaded(struct {
 					SessionsDir string `json:"sessions_dir"`
 					backfill.CodexStats
@@ -1097,12 +1044,16 @@ is refused before anything is sent.`,
 				known = append(known, e.Known)
 			}
 			stats, err := backfill.RunByFolder(ctx, store, stores, cfg.ProjectsDir, svc.AccountID, git, logger, known...)
-			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
+			counts := map[string]any{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
 			if stats.TooLarge > 0 {
 				counts["too_large"] = stats.TooLarge
 			}
 			if stats.Untold > 0 {
 				counts["untold"] = stats.Untold
+			}
+			if left := (redact.ContentLeftOut{Lines: stats.ContentLeftOut}); left.Lines > 0 {
+				counts["content_left_out"] = left
+				a.sayLeftOut(left, "the transcript files")
 			}
 			return a.loaded(counts, err, refused)
 		}),
@@ -1258,7 +1209,7 @@ func (a *App) sessionStatusCmd() *cobra.Command {
 		Short: "Show how the daemon's capture of Codex sessions goes: sessions without hook events and files not stored further",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a.sess.noRefresh = true // it asks the daemon alone
+			a.proc.NoRefresh = true // it asks the daemon alone
 			cfg := a.sessionConfig()
 			report, err := cfg.DaemonEndpoint().Report(cmd.Context())
 			down := errors.Is(err, daemonsock.ErrDown)

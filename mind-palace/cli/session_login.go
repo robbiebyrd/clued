@@ -267,7 +267,9 @@ func (a *App) sessionLogoutCmd() *cobra.Command {
 clued server has no such route and is skipped; a token the server no longer
 knows is fine too) and removes serverUrl, serverToken, serverCaFile,
 serverInsecure and the server's captureContent hint from the config file, which puts the plugin back in local
-mode. --keep-config revokes only.`,
+mode. --keep-config leaves the config file alone. Either way it removes what
+this machine keeps of the settings that Clued Cloud gives repositories: the
+copies, the answers about checkouts and the folders that they excluded.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := a.ownSessionConfig() // this is about the machine, in whatever repository
@@ -292,11 +294,14 @@ mode. --keep-config revokes only.`,
 					return a.sessionFail(err)
 				}
 			}
+			if err := a.proc.Logout(cmd.Context()); err != nil {
+				return a.sessionFail(err)
+			}
 			a.print(a.Stdout, map[string]any{"ok": true, "result": map[string]any{"server": client.BaseURL(), "revoked": revoked, "config": a.sess.configPath, "config_kept": keep}})
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&keep, "keep-config", false, "revoke the token but leave the config file alone")
+	c.Flags().BoolVar(&keep, "keep-config", false, "leave the config file alone")
 	return c
 }
 

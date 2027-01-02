@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
@@ -193,6 +194,67 @@ func TestCollectSectionsInOrder(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.String(), "=== ENV ===\n") {
 		t.Fatalf("report does not start with ENV:\n%s", r.String())
+	}
+}
+
+// cloudOfShop is what a linked machine has for a repository with notes.
+func cloudOfShop() *ctxdata.Cloud {
+	return &ctxdata.Cloud{
+		Author: `written in clued cloud by members of workspace "Acme"`,
+		Notes:  []ctxdata.CloudNote{{From: "workspace", Name: `Workspace "Acme"`, Text: "  | " + strings.ReplaceAll(strings.TrimSpace(lines(300, "a note")), "\n", "\n  | ")}},
+		Line:   "cloud settings: peerGuard off (project)",
+	}
+}
+
+func TestTheSectionIsCutWhenTheBudgetIsShort(t *testing.T) {
+	c := collector(t, repo(t))
+	c.Cloud = cloudOfShop
+	r := c.Collect(t.Context(), Options{})
+	const max = 2500
+	got := r.Capped(max)
+	if len(got) > max {
+		t.Errorf("%d bytes, want %d at most", len(got), max)
+	}
+	_, notes, _ := strings.Cut(got, "=== CLOUD NOTES ===\n")
+	notes, _, _ = strings.Cut(notes, "\n\n=== MEMORY ===")
+	all := strings.Split(notes, "\n")
+	if len(all) < 4 || all[0] != cloudOfShop().Author || all[len(all)-1] != "… (trimmed)" {
+		t.Fatalf("the section = %q, want its first line, notes and the sign of the cut", notes)
+	}
+	for _, line := range all[2 : len(all)-1] {
+		if !strings.HasPrefix(line, "  | a note ") {
+			t.Errorf("a line of the note is %q, want it set in", line)
+		}
+	}
+}
+
+func TestTheCloudSourceInEachState(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cloud func() *ctxdata.Cloud
+		want  string
+		notes string // the section of the built-in report, "" for none
+	}{
+		"no cloud":                  {nil, "disabled||", ""},
+		"a machine that is no part": {func() *ctxdata.Cloud { return nil }, "disabled||", ""},
+		"settings, and no note":     {func() *ctxdata.Cloud { return &ctxdata.Cloud{Line: "a line"} }, "fresh|a line|", ""},
+		"a repository not told":     {func() *ctxdata.Cloud { return &ctxdata.Cloud{Capture: "waiting", Reason: "why"} }, "fresh||waiting: why", ""},
+		"notes": {func() *ctxdata.Cloud {
+			return &ctxdata.Cloud{Author: "by", Notes: []ctxdata.CloudNote{{Name: "N", Text: "  | x"}}}
+		}, "fresh||", "by\nN:\n  | x"},
+		"what the package says fails": {func() *ctxdata.Cloud { panic("x") }, "unavailable||", "[FALLBACK: CLOUD NOTES]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := collector(t, repo(t))
+			c.Cloud, c.ConfigDir = tc.cloud, t.TempDir()
+			writeFile(t, c.ConfigDir, "context-templates/mine.tmpl", "---\nhandlesUnavailable: true\n---\n{{.Cloud.State}}|{{.Cloud.Line}}|{{if .Cloud.Capture}}{{.Cloud.Capture}}: {{.Cloud.Reason}}{{end}}")
+			chosen := c.CollectChosen(t.Context(), "mine", Options{})
+			if got := strings.TrimSpace(chosen.Result.Text); got != tc.want || chosen.Note != "" {
+				t.Errorf("the template printed %q (%s), want %q", got, chosen.Note, tc.want)
+			}
+			if got := sectionMap(t, c.Collect(t.Context(), Options{}))["CLOUD NOTES"]; got != tc.notes {
+				t.Errorf("CLOUD NOTES = %q, want %q", got, tc.notes)
+			}
+		})
 	}
 }
 

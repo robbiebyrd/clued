@@ -16,6 +16,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
@@ -33,6 +34,9 @@ type CodexStats struct {
 	// account.
 	LeftOut  int `json:"left_out"`
 	TooLarge int `json:"too_large,omitempty"`
+	// ContentLeftOut is the lines that are not stored because the settings store no
+	// content. Lines and SubagentLines leave them out.
+	ContentLeftOut redact.ContentLeftOut `json:"content_left_out,omitempty,omitzero"` // session.JSONTimes reads omitempty
 	// Unfinished is the files without a whole first line.
 	Unfinished int `json:"unfinished,omitempty"`
 	// Compressed is the .jsonl.zst files, which are not read.
@@ -288,7 +292,7 @@ func (r *codexRun) stop(f *codex.Rollout, reason string) {
 	r.stats.Stopped = append(r.stats.Stopped, daemonsock.CodexStopped{SessionID: f.SessionID, ThreadID: thread, File: f.Rel, Reason: reason})
 }
 
-// stored counts a batch that is in the store, and records the models its lines
+// stored counts a batch that the store took, and records the models its lines
 // name for a session that had none: each switch is an event. It is not done for
 // a session with a model, whose switches the hooks or the daemon record.
 func (r *codexRun) stored(ctx context.Context, f *codex.Rollout, b codex.Batch) {
@@ -299,11 +303,15 @@ func (r *codexRun) stored(ctx context.Context, f *codex.Rollout, b codex.Batch) 
 		}
 	}
 	r.stats.TooLarge += len(b.TooLarge)
+	lines, subagentLines := &r.stats.Lines, &r.stats.SubagentLines
+	if redact.LeavesContentOut(r.Store) { // that of the batch
+		lines, subagentLines = &r.stats.ContentLeftOut.Lines, &r.stats.ContentLeftOut.SubagentLines
+	}
 	if f.Subagent {
-		r.stats.SubagentLines += n
+		*subagentLines += n
 		return
 	}
-	r.stats.Lines += n
+	*lines += n
 
 	last, known := r.models[f.SessionID]
 	if !known {

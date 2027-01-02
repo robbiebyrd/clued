@@ -50,10 +50,10 @@ func holding(settings map[string]reposettings.Setting, marks ...reposettings.Mar
 	}
 }
 
-// inSession is a call of the session s2, a minute after start, in an allowed checkout
-// without a top folder.
+// inSession is a call a minute after start, in an allowed checkout without a top folder.
 func inSession() reposettings.Use {
-	return reposettings.Use{Allowed: true, Session: "s2", Now: start.Add(time.Minute)}
+	now := start.Add(time.Minute)
+	return reposettings.Use{Allowed: true, Call: reposettings.Call{Began: now}, Now: now}
 }
 
 func from(source, jsonText string) reposettings.Setting {
@@ -540,28 +540,47 @@ func TestALooseningValueOverADefaultWaits(t *testing.T) {
 	}
 }
 
-func TestAValueAnnouncedInThisSessionStartWaitsForTheNextCall(t *testing.T) {
+// toldSteps is calls around a telling of the event e1 of the turn t1 at start, and whether each goes without
+// what it told.
+var toldSteps = []struct {
+	name string
+	call reposettings.Call
+	held bool
+}{
+	{"the background run of that event, begun before", reposettings.Call{Began: start.Add(-time.Second), Event: "e1"}, true},
+	{"the background run of that event, begun after", reposettings.Call{Began: start.Add(time.Minute), Event: "e1"}, true},
+	{"another call that began before", reposettings.Call{Began: start.Add(-time.Second), Event: "e0"}, true},
+	{"a command that began before", reposettings.Call{Began: start.Add(-time.Second)}, true},
+	{"the next call", reposettings.Call{Began: start.Add(time.Millisecond)}, false},
+	{"its background run", reposettings.Call{Began: start.Add(time.Millisecond), Event: "e2"}, false},
+	{"an event that looks the same, later", reposettings.Call{Began: start.Add(reposettings.HoldFor), Event: "e1"}, false},
+	{"a call before a clock was put back", reposettings.Call{Began: start.Add(-reposettings.HoldFor)}, false},
+	{"a later call of that turn", reposettings.Call{Began: start.Add(time.Minute), Turn: "t1"}, true},
+	{"its background run", reposettings.Call{Began: start.Add(time.Minute), Event: "e2", Turn: "t1"}, true},
+	{"a call of another turn", reposettings.Call{Began: start.Add(time.Minute), Event: "e2", Turn: "t2"}, false},
+	{"that turn, eleven minutes later", reposettings.Call{Began: start.Add(11 * time.Minute), Turn: "t1"}, false},
+	{"no call", reposettings.Call{}, false},
+}
+
+func TestAnAnnouncedValueAppliesFromTheNextCallOn(t *testing.T) {
 	path := machine(t, "")
 	announced := mark("true", "project")
-	c := holding(map[string]reposettings.Setting{"codeSync": value("true")}, announced)
-	use := inSession()
-	for _, step := range []struct {
-		name    string
-		session string
-		start   bool
-		held    bool
-	}{
-		{"the session start that announced it", announced.Session, true, true},
-		{"the next call of that session", announced.Session, false, false},
-		{"another session's start", "s2", true, false},
-	} {
-		use.Session, use.SessionStart = step.session, step.start
-		a := reposettings.Effective(path, c, true, dana, use)
-		if change := changed(t, a, "codeSync"); change.Held != step.held || a.Config.CodeSyncEnabled() == step.held {
-			t.Errorf("%s: %+v, code sync %v; want held %v", step.name, change, a.Config.CodeSyncEnabled(), step.held)
-		}
-		if got := a.Unannounced(); len(got) > 0 {
-			t.Errorf("%s: Unannounced = %+v, want none", step.name, got)
+	announced.Told = reposettings.Told{Event: "e1", Turn: "t1", At: start}
+	// One of an event that told at the same time, which holds for the runs of that one.
+	other := announced
+	other.Told = reposettings.Told{Event: "e9", At: start}
+	for _, marks := range [][]reposettings.Mark{{announced}, {announced, other}, {other, announced}} {
+		c := holding(map[string]reposettings.Setting{"codeSync": value("true")}, marks...)
+		for _, step := range toldSteps {
+			use := inSession()
+			use.Call = step.call
+			a := reposettings.Effective(path, c, true, dana, use)
+			if change := changed(t, a, "codeSync"); change.Held != step.held || a.Config.CodeSyncEnabled() == step.held {
+				t.Errorf("%s: %+v, code sync %v; want held %v", step.name, change, a.Config.CodeSyncEnabled(), step.held)
+			}
+			if got := a.Unannounced(); len(got) > 0 {
+				t.Errorf("%s: Unannounced = %+v, want none", step.name, got)
+			}
 		}
 	}
 }

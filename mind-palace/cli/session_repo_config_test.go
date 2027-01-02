@@ -22,6 +22,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -169,7 +170,7 @@ func TestTheRefreshChildAndAHookStartNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := commandApp(path)
-	child.sess.noRefresh = true
+	child.proc.NoRefresh = true
 	child.sessionConfig()
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "cwd": dir, "session_id": "sid-1", "tool_name": "Bash"})
 	if r := hookRun(t, string(payload), "--config", path); r.code != 0 {
@@ -254,8 +255,8 @@ func TestTheFoldersAreInWhateverACommandReads(t *testing.T) {
 		gitThat(t, gitHangs)
 		began := time.Now()
 		wantExcluded(t, commandApp(path), secrets)
-		if took := time.Since(began); took > commandLookTimeout+2*time.Second {
-			t.Errorf("took %v, want %v at most", took, commandLookTimeout)
+		if took := time.Since(began); took > repocall.LookTimeout+2*time.Second {
+			t.Errorf("took %v, want %v at most", took, repocall.LookTimeout)
 		}
 	})
 }
@@ -396,7 +397,7 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 		"git does not answer": {shopOrigin, func(t *testing.T, m machine) { gitThat(t, gitHangs) }, "no answer within"},
 		"the repository's configuration": {shopOrigin, func(t *testing.T, m machine) {
 			writeIn(t, filepath.Join(m.top, "mind-palace.config.json"), "{")
-		}, errRepoConfig.Error()},
+		}, repocall.ErrConfig.Error()},
 		"the decisions": {"", func(t *testing.T, m machine) {
 			slug := strings.ToLower(filepath.Base(m.top))
 			keep(t, appFor(m.path), slug, masking(slug, `CUSTOMER-[0-9]+`, nil), time.Now())
@@ -439,7 +440,7 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return true
 			}
-		}, errLoginChanged.Error()},
+		}, repocall.ErrLoginChanged.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			top := checkout(t, tc.origin)
@@ -766,7 +767,7 @@ func TestABackfillOfCodexGoesByTheSettingsOfEachFolder(t *testing.T) {
 	startIn(t, shop)
 	back := gitThat(t, gitHangsIn(blog))
 	got := runSessionConfig(t, c.configPath, "backfill", "--codex")
-	if got.code != 10 || !strings.Contains(got.stdout, `"ok": false`) || !strings.Contains(got.stdout, `"reason": "`+settingsUnknown+`"`) || c.stored(codexSubagent, "") != "" {
+	if got.code != 10 || !strings.Contains(got.stdout, `"ok": false`) || !strings.Contains(got.stdout, `"reason": "`+repocall.SettingsUnknown+`"`) || c.stored(codexSubagent, "") != "" {
 		t.Errorf("got %+v, want the file in stopped", got)
 	}
 	if doc, err := c.backing.GetSession(context.Background(), testAccount, codexSubagent); !errors.Is(err, session.ErrNotFound) {
@@ -795,7 +796,7 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 		state   string
 		asked   int
 	}{
-		"local mode":                         {nil, shop, false, "local mode", "none", 0},
+		"local mode":                         {nil, shop, false, "local mode", "local", 0},
 		"not linked":                         {map[string]any{"serverUrl": "https://", "serverToken": repoToken}, shop, false, "not linked", "none", 0},
 		"a folder of the machine's own list": {srv.linked(map[string]any{"excludePaths": []string{shop}}), shop, false, "excludePaths", "none", 0},
 		"no repository":                      {srv.linked(nil), plain, false, "no git repository", "none", 0},
@@ -821,7 +822,10 @@ func TestRepoSettingsSaysWhatItDid(t *testing.T) {
 			if tc.asked == 1 && res["project"] != shopSlug {
 				t.Errorf("project = %v", res["project"])
 			}
-			for _, secret := range []string{repoToken, repoText, filepath.Dir(path)} {
+			if strings.Contains(r.stdout, repoText) != tc.answer {
+				t.Errorf("the note is in the output: %v, want %v", !tc.answer, tc.answer)
+			}
+			for _, secret := range []string{repoToken, filepath.Dir(path)} {
 				if strings.Contains(r.stdout+r.stderr, secret) {
 					t.Errorf("printed %q: %+v", secret, r)
 				}
@@ -868,7 +872,7 @@ func TestACheckoutWithoutAYesFetchesAndAppliesNothing(t *testing.T) {
 	if text := fmt.Sprint(res["refresh"]); len(srv.asked()) != 1 || res["state"] != "undecided" || !strings.Contains(text, "the server answered") || !strings.Contains(text, none) || res["problem"] != nil {
 		t.Errorf("got %v, want one request and that nothing of the answer applies", res)
 	}
-	if c, has := appFor(path).repoStore().Read(slug); !has || c.LastAnswered.IsZero() {
+	if c, has := appFor(path).proc.Copies().Read(slug); !has || c.LastAnswered.IsZero() {
 		t.Errorf("the copy = %+v, %v, want the answer", c, has)
 	}
 	fresh := repoRefreshes(t)

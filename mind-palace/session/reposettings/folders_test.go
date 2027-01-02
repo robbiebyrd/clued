@@ -8,10 +8,14 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
@@ -49,7 +53,11 @@ func wantRetired(t *testing.T, s reposettings.Store, id reposettings.Identity, w
 
 func freeFolders(t *testing.T, s reposettings.Store, id reposettings.Identity, shown ...reposettings.RetiredFolder) {
 	t.Helper()
-	if err := s.FreeFolders(t.Context(), id, shown, linkedTo(&id)); err != nil {
+	told := reposettings.Told{Event: "e1", At: start}
+	if s.Now != nil {
+		told.At = s.Now()
+	}
+	if err := s.FreeFolders(t.Context(), id, shown, told, linkedTo(&id)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -186,7 +194,7 @@ func TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed(t *testing.T) {
 	wantFolders(t, s, dana, "/new", "/stays")
 	wantRetired(t, s, dana)
 
-	// Nothing is left of a checkout that has none.
+	// Nothing is left of a checkout that has none, once no call goes without that any more.
 	keepFolders(t, s, dana, "/src/shop")
 	last, err := s.Retired(dana)
 	if err != nil {
@@ -194,8 +202,15 @@ func TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed(t *testing.T) {
 	}
 	freeFolders(t, s, dana, last...)
 	wantFolders(t, s, dana)
-	if data, err := os.ReadFile(foldersFile(s)); string(data) != "[]" || err != nil {
-		t.Errorf("the file holds %q, %v", data, err)
+	for _, step := range []struct {
+		after time.Duration
+		left  bool
+	}{{reposettings.HoldFor - time.Second, true}, {reposettings.HoldFor, false}} {
+		*now = start.Add(3*time.Hour + step.after)
+		keepFolders(t, s, dana, "/src/blog", step.after.String()) // a write
+		if data, err := os.ReadFile(foldersFile(s)); strings.Contains(string(data), "/src/shop") != step.left || err != nil {
+			t.Errorf("%v after it the file holds %q, %v", step.after, data, err)
+		}
 	}
 }
 
@@ -212,7 +227,7 @@ func TestAnotherLoginKeepsAndFreesNothing(t *testing.T) {
 			if err := s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/b"}, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
 				t.Errorf("KeepFolders = %v, want ErrNotLinked", err)
 			}
-			if err := s.FreeFolders(t.Context(), dana, shown, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
+			if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{At: start}, linkedTo(current)); !errors.Is(err, reposettings.ErrNotLinked) {
 				t.Errorf("FreeFolders = %v, want ErrNotLinked", err)
 			}
 			wantFolders(t, s, dana, "/a")
@@ -242,7 +257,7 @@ func wantUnknown(t *testing.T, s reposettings.Store) {
 	_, errs["Retired"] = s.Retired(dana)
 	errs["KeepFolders"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, []string{"/a"}, linkedTo(&dana))
 	errs["KeepFolders of none"] = s.KeepFolders(t.Context(), dana, "/src/shop", slug, nil, linkedTo(&dana))
-	errs["FreeFolders"] = s.FreeFolders(t.Context(), dana, []reposettings.RetiredFolder{{Root: "/src/shop", Slug: slug, Folder: "/a"}}, linkedTo(&dana))
+	errs["FreeFolders"] = s.FreeFolders(t.Context(), dana, []reposettings.RetiredFolder{{Root: "/src/shop", Slug: slug, Folder: "/a"}}, reposettings.Told{At: start}, linkedTo(&dana))
 	for name, err := range errs {
 		if !errors.Is(err, reposettings.ErrFoldersUnknown) {
 			t.Errorf("%s = %v, want ErrFoldersUnknown", name, err)
@@ -437,6 +452,186 @@ func TestARetiredFolderSaysWhetherItIsStillExcluded(t *testing.T) {
 	}
 }
 
+// A folder is named as captured again only when neither the machine nor another copy
+// excludes it, by whatever entry; else it is freed without a word.
+func TestWhatStillExcludesAFolder(t *testing.T) {
+	const notice = `clued cloud no longer excludes "%s" on this machine; ` +
+		"sessions there are captured from now on, also those that were in it before."
+	link := filepath.Join(t.TempDir(), "link")
+	real := t.TempDir()
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	for name, tc := range map[string]struct {
+		folder string
+		own    []string // the machine's
+		others []string // another copy's
+		still  bool
+	}{
+		"nothing":                        {folder: "/src/shop/fixtures"},
+		"other folders":                  {folder: "/src/shop/fixtures", own: []string{"/src/shop/fix", "/srv"}, others: []string{"/src/blog"}},
+		"an entry below it":              {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures/a"}},
+		"the same entry":                 {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures"}, still: true},
+		"the same entry, written anew":   {folder: "/src/shop/fixtures", own: []string{" /src/shop//fixtures/ "}, still: true},
+		"an entry above it":              {folder: "/src/shop/fixtures", own: []string{"/src/*"}, still: true},
+		"an entry of the home folder":    {folder: filepath.Join(home(t), "x", "y"), own: []string{"~/x"}, still: true},
+		"a symlink to it":                {folder: filepath.Join(real, "x"), own: []string{link}, still: true},
+		"the same entry of another copy": {folder: "/src/shop/fixtures", others: []string{"/src/shop/fixtures"}, still: true},
+		"an entry of another copy above": {folder: "/src/shop/fixtures", others: []string{"/src/shop"}, still: true},
+		"the same glob":                  {folder: "/src/shop/fix[ab]*", own: []string{"/src/shop/fix[ab]*"}, still: true},
+		"an entry above a glob":          {folder: "/src/shop/fix*/a", own: []string{"/src/shop"}, still: true},
+		"a narrower glob":                {folder: "/src/shop/*", own: []string{"/src/shop/?"}},
+		"a sign of a glob in a name":     {folder: "/src/[[]a]/[*]x/fixtures", own: []string{"/src/[[]a]/?x"}, still: true},
+		"a name that the glob is not of": {folder: "/src/[[]a]/fixtures", own: []string{"/src/a"}},
+		"an entry that cannot be read":   {folder: "/src/shop/fixtures", own: []string{"/src/shop/fixtures["}},
+		"a folder that is not readable":  {folder: "/src/shop/[", own: []string{"/src"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := clock(t)
+			keepFolders(t, s, dana, "/src/shop", tc.folder)
+			keepFolders(t, s, dana, "/src/other", tc.others...)
+			keepFolders(t, s, dana, "/src/shop") // retired
+			retired, err := s.Retired(dana)
+			if err != nil || len(retired) != 1 {
+				t.Fatalf("Retired = %+v, %v", retired, err)
+			}
+			excludes, err := s.StillExcludes(t.Context(), dana, tc.own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := excludes(tc.folder); got != tc.still {
+				t.Errorf("still excluded: %v, want %v", got, tc.still)
+			}
+			want := ""
+			if !tc.still {
+				want = strings.Replace(notice, "%s", tc.folder, 1)
+			}
+			text, free := reposettings.FreedNotice(retired, excludes)
+			if text != want || !slices.Equal(free, retired) {
+				t.Errorf("FreedNotice = %q, %+v\nwant %q, %+v", text, free, want, retired)
+			}
+		})
+	}
+}
+
+func home(t *testing.T) string {
+	t.Helper()
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	return dir
+}
+
+// An entry for a link keeps out also what the link leads to, and one above the link does
+// not. So such a folder is freed without a word only when both stay excluded.
+func TestALinkIsNamedUnlessWhatItLeadsToStaysExcluded(t *testing.T) {
+	type entries = []string
+	for name, tc := range map[string]struct {
+		folder  string  // the retired one; each path is below a new folder
+		own     entries // the machine's
+		others  entries // another copy's
+		session string
+		away    bool // the file system does not say where a link leads
+		named   bool
+	}{
+		"an entry above the link":                 {folder: "shop/fixtures", own: entries{"shop"}, session: "data", named: true},
+		"a glob below the link":                   {folder: "shop/fixtures/*", own: entries{"shop"}, session: "data/x", named: true},
+		"an entry of another copy above the link": {folder: "shop/fixtures", others: entries{"shop"}, session: "data", named: true},
+		"what it leads to is excluded too":        {folder: "shop/fixtures", own: entries{"shop", "data"}, session: "data"},
+		"an entry above what it leads to":         {folder: "shop/fixtures/*", own: entries{"shop"}, others: entries{"dat?"}, session: "data/x"},
+		"only what it leads to is excluded":       {folder: "shop/fixtures", own: entries{"data"}, session: "shop/fixtures"},
+		"a link to a folder that is not there":    {folder: "shop/gone", own: entries{"shop"}, session: "nowhere", named: true},
+		"a link that cannot be resolved":          {folder: "shop/fixtures", own: entries{"shop"}, session: "shop/fixtures", away: true, named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(paths ...string) entries {
+				var all entries
+				for _, path := range paths {
+					all = append(all, filepath.Join(top, filepath.FromSlash(path)))
+				}
+				return all
+			}
+			for _, dir := range at("shop", "data/x") {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for link, target := range map[string]string{"shop/fixtures": "data", "shop/gone": "nowhere"} {
+				if err := os.Symlink(at(target)[0], at(link)[0]); err != nil {
+					t.Skip(err)
+				}
+			}
+			if tc.away {
+				t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
+			}
+
+			s, _ := clock(t)
+			own, folder := at(tc.own...), at(tc.folder)[0]
+			keepFolders(t, s, dana, "/src/shop", folder)
+			keepFolders(t, s, dana, "/src/other", at(tc.others...)...)
+			keepFolders(t, s, dana, "/src/shop") // retired
+			captured := func() bool {
+				t.Helper()
+				kept, err := s.Folders(dana)
+				if err != nil {
+					t.Fatal(err)
+				}
+				excluded, _ := redact.FolderRule(slices.Concat(own, kept)).Judge(t.Context(), at(tc.session)[0])
+				return !excluded
+			}
+			if captured() {
+				t.Fatal("the session is captured before the folder is freed")
+			}
+
+			retired, err := s.Retired(dana)
+			if err != nil {
+				t.Fatal(err)
+			}
+			excludes, err := s.StillExcludes(t.Context(), dana, own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, free := reposettings.FreedNotice(retired, excludes)
+			if named := strings.Contains(text, strconv.Quote(folder)); named != tc.named || !slices.Equal(free, retired) {
+				t.Errorf("FreedNotice = %q, %+v; want the folder named: %v, and freed", text, free, tc.named)
+			}
+			if captured() {
+				t.Error("the session is captured before FreeFolders")
+			}
+			freeFolders(t, s, dana, free...)
+			if captured() && text == "" {
+				t.Error("the session is captured again, and the folder was not named")
+			}
+		})
+	}
+}
+
+// Another login's folders and the retired ones exclude nothing, and the machine's own
+// entries count also when the file cannot be read.
+func TestStillExcludesGoesByTheFoldersOfTheLogin(t *testing.T) {
+	s, _ := clock(t)
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/old")
+	keepFolders(t, s, dana, "/src/shop", "/src/shop/new")
+	for id, want := range map[reposettings.Identity]bool{dana: true, erin: false} {
+		excludes, err := s.StillExcludes(t.Context(), id, nil)
+		if err != nil || excludes("/src/shop/old") || excludes("/src/shop/new") != want {
+			t.Errorf("for %s: %v; want /src/shop/new excluded: %v, and /src/shop/old not", id.Credential, err, want)
+		}
+	}
+	if err := os.WriteFile(foldersFile(s), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	excludes, err := s.StillExcludes(t.Context(), dana, []string{"/own"})
+	if !errors.Is(err, reposettings.ErrFoldersUnknown) || !excludes("/own/x") || excludes("/src") {
+		t.Errorf("with a damaged file: %v; want ErrFoldersUnknown and the machine's own entries", err)
+	}
+}
+
 // A yes that could not be read is not a no.
 func TestAllowedTellsDecisionsThatCannotBeRead(t *testing.T) {
 	s, _ := clock(t)
@@ -473,4 +668,39 @@ func TestAllowedTellsDecisionsThatCannotBeRead(t *testing.T) {
 	if allowed, err := ask(); allowed || err == nil {
 		t.Errorf("a file that cannot be read: %v, %v; want an error", allowed, err)
 	}
+}
+
+// A folder that was freed stays excluded in the calls that go without that.
+func TestAFreedFolderIsFreeFromTheNextCallOn(t *testing.T) {
+	s, _ := clock(t)
+	keepFolders(t, s, dana, "/src/shop", "/a")
+	keepFolders(t, s, dana, "/src/shop")
+	shown, err := s.Retired(dana)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for event, turn := range map[string]string{"e1": "t1", "e9": ""} { // two at the same time
+		if err := s.FreeFolders(t.Context(), dana, shown, reposettings.Told{Event: event, Turn: turn, At: start}, linkedTo(&dana)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantRetired(t, s, dana)
+	for _, step := range append(toldSteps, toldSteps[1]) {
+		s.Call = step.call
+		got, err := s.Folders(dana)
+		if err != nil || slices.Contains(got, "/a") != step.held {
+			t.Errorf("%s: %q, %v; want it excluded %v", step.name, got, err, step.held)
+		}
+		cfg, err := s.Strictest(filepath.Join(s.Dir, "config.json"), dana)
+		if err != nil || slices.Contains(cfg.ExcludePaths, "/a") != step.held {
+			t.Errorf("%s: the strictest settings exclude %q, %v; want it excluded %v", step.name, cfg.ExcludePaths, err, step.held)
+		}
+	}
+	s.Call = reposettings.Call{Began: start.Add(time.Minute), Event: "e9"}
+	wantFolders(t, s, dana, "/a")
+	// Once it is excluded again the telling is over.
+	s.Call = reposettings.Call{}
+	keepFolders(t, s, dana, "/src/shop", "/a")
+	keepFolders(t, s, dana, "/src/shop")
+	wantFolders(t, s, dana, "/a")
 }

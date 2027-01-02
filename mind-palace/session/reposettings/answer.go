@@ -30,7 +30,7 @@ func Path(project string) string {
 type Answer struct {
 	Project     string             `json:"project"`
 	Workspace   string             `json:"workspace,omitempty"`    // none for a personal project
-	WorkspaceID string             `json:"workspace_id,omitempty"` // as Workspace
+	WorkspaceID string             `json:"workspace_id,omitempty"` // as Workspace; printable ASCII without a space, at most MaxWorkspaceID
 	Revision    string             `json:"revision"`               // a hash of everything else
 	Settings    map[string]Setting `json:"settings"`               // by the name of a Key
 	Notes       []Text             `json:"notes"`                  // the workspace's first

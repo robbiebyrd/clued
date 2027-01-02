@@ -268,6 +268,7 @@ These parts say what was left out:
 | `left_out` | Sessions in a folder that `excludePaths` names, or stored under another account |
 | `compressed` | Files that Codex has compressed (`.jsonl.zst`). clued does not read them |
 | `too_large` | Lines that are too large to store. The rest of the session is stored |
+| `content_left_out` | Lines that are not stored, because the settings that apply store no content (`captureContent`). Keep Codex's files: these lines are nowhere else |
 | `not_tried` | Files that were left when MongoDB or the clued server stopped answering. Run the command again |
 
 The import also works with a clued server. When the server is too old to keep

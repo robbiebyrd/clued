@@ -13,7 +13,7 @@ The report is a sequence of `=== NAME ===` blocks, each from one source of the c
 | Section | What it holds | Where it comes from |
 |---|---|---|
 | `ENV` | `cwd`, `project_path` (the encoded path Claude Code stores sessions under), `git_origin`, `git_branch`, `account_id`, `host` | The working directory, git, `config.json`, the machine |
-| `CLUED` | The config file's path; in remote mode the server's health, URL, token name and account, in local mode the daemon's health and port; the disabled and enabled enrichers | `config.json`, the daemon's socket or a `whoami` call to the server |
+| `CLUED` | The config file's path; in remote mode the server's health, URL, token name and account, in local mode the daemon's health and port; the disabled and enabled enrichers; on a machine that is linked to Clued Cloud the settings it changed for the repository (`cloud settings: …`), and `capture: …` when what the sessions here capture waits, goes out under the strictest settings, goes out under your own since the server gave no answer about the repository, or can do the first (outside a hook, which asks no server), with the reason | `config.json`, the daemon's socket or a `whoami` call to the server, what this machine keeps of the repository's settings |
 | `FILES` | The first 80 lines of `README.md`, 60 of `AGENTS.md` and `CLAUDE.md`, 120 of `SPEC.md`, 30 of `CHANGELOG.md`, each with a `... (N more lines)` tail, then the number of files under `docs/plans` and `docs/stories` | The repository root |
 | `BRANCH` | The branch (or `detached HEAD`), clean or the number of changed files, and `pr:` the open pull request for the branch (`none`, with the last merged or closed one) | `git status`, `gh pr list` |
 | `LOG:<base>` | The last 15 commits of the base branch (`origin/main` when it exists) | `git log` |
@@ -23,6 +23,7 @@ The report is a sequence of `=== NAME ===` blocks, each from one source of the c
 | `PLANS` | The active plans, then the first 100 lines of the top one | `docs/plans/` |
 | `SESSION` | The most recent captured session of this directory: id, model, state, hotness, start and last-seen times, its commands | The MongoDB or the server (`--no-store` skips it) |
 | `LINKS` | What the sessions of this branch are linked to: the stories and plans they worked on, in any status (`story: id [type/status] title`), then the tickets, pull requests, documents and designs, detected or added with `/clued-link` ([Linked artifacts](session-capture.md#linked-artifacts)), or `none` | The MongoDB or the server |
+| `CLOUD NOTES` | The notes that members of the workspace and of the project wrote in Clued Cloud for everyone who works in the repository, each line set in. There is no such section without a note, and none with `cloudContext: false` | What this machine keeps of the repository's settings ([session-capture.md](session-capture.md#settings-that-clued-cloud-gives-a-repository)) |
 | `MEMORY` | The memory bundle, within 1500 tokens by default (`budgetTokens` in `config.json`): the pinned note, the newest handoff under seven days old, the recent roll-up, today's notes ([memory.md](memory.md)) | The MongoDB or the server |
 | `BUILD` | Languages and toolchains found by marker files (`go.mod`, `package.json`, `mise.toml`, ...) with their versions | The repository root and one level down |
 
@@ -41,7 +42,7 @@ Each source has a rule for when its last answer is still good: a fingerprint (fo
 
 In remote mode the `context-warm` listener of the event relay keeps the cache warm after `SessionStart`, each prompt, a file-writing, file-editing or shell tool call, `FileChanged`, `Stop` and `CwdChanged`, within what is left of the relay's budget and at most 2 s; in local mode the daemon warms it itself. So the report at the next session start is mostly a read of the cache.
 
-When the daemon is running (local mode), the rendered report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that.
+When the daemon is running (local mode), the rendered report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that. In remote mode `context prime` and the `prime_context` tool store it on the server, next to the session, in the account of whoever ran them. The stored report is the whole one, so it also holds the notes of Clued Cloud (`CLOUD NOTES`). The report is masked and left out by the same rules as any event, so none is stored from a folder that `excludePaths` cover. The hook of a session start stores no report, in either mode.
 
 ## Probes
 

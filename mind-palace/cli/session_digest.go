@@ -135,7 +135,7 @@ text stays, also with --force, and "skipped" in the answer names it.
 		}
 		opts.Kinds = splitKinds(include)
 		if !show && engine != "none" {
-			stored, err := a.settleDigest(cmd.Context(), p, &opts, force)
+			stored, err := a.proc.SettleDigest(cmd.Context(), p, &opts, force)
 			if err != nil {
 				return a.sessionFail(err)
 			}
@@ -181,7 +181,7 @@ text stays, also with --force, and "skipped" in the answer names it.
 			return nil
 		}
 		svc.Store = memory.Watch(store, a.memoryChanged)
-		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{Env: a.engineEnv()}, model, force)
+		d, err := svc.Generate(ctx, p, opts, digest.ClaudeEngine{Env: a.proc.EngineEnv()}, model, force)
 		if err != nil {
 			if errors.Is(err, digest.ErrNoSessions) {
 				return a.fail(&service.Error{Kind: service.KindNotFound, Message: err.Error()})

@@ -300,7 +300,7 @@ prints JSON.
 | `session search <words…> [--session id] [--git-origin re] [--project re] [--limit n]` | Ranked search over the text of transcript lines (what `search_transcripts` does) |
 | `session export [--session id]... [--project re] [--since day] [--format md\|html\|jsonl\|zip] [--out path] [--force] [--raw]` | Write sessions to Markdown, a self-contained HTML page, the agent's JSONL, or a zip of many (which `session import` reads back); redacted unless `--raw`; only what was stored under the current account id. Codex lines are written with their exact text; those without one are written as decoded and counted as `lines_without_original`. From a clued server the session is read in parts, so its size does not matter as long as each part comes within 5 minutes: a single line, the lines of one subagent, the blobs; a server from before `POST /hook-events/query` sends it as one answer, for which the command waits up to 5 minutes. The session is written as it is read, so a very large one does not fill the memory; the folder of `--out` needs room for about twice its size meanwhile |
 | `session otel-export [--session id]... [--project re] [--since day]` | Send sessions to `otelEndpoint` as traces (older sessions, or after an outage; spans sent before are skipped) |
-| `session import <file.jsonl\|export.zip>` | Read a Claude Code JSONL transcript or a zip export back into the store (a Codex session only from a zip: its JSONL is refused); a line too large to store is skipped and counted as `too_large`. A session that was ever in an excluded folder, by its record, a line of its transcript or of a subagent, a hook event in the zip, or what a hook named while it was captured here, is left out whole (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. A JSONL has no subagent lines and no events, so there only its own lines and what a hook named count. A session of which that cannot be told is not imported. A session of a zip that cannot be imported is named in `failed` with the reason, the others are still imported, and the exit code is 10; when the database or the server does not answer, or refuses the login, the import stops, and `not_tried` counts what is left. Upgrade clued before you import a zip with Codex sessions: a release that does not know their exact text reports success, but loses that text and which agent the session is from |
+| `session import <file.jsonl\|export.zip>` | Read a Claude Code JSONL transcript or a zip export back into the store (a Codex session only from a zip: its JSONL is refused); a line too large to store is skipped and counted as `too_large`. Where the settings that apply store no content (`captureContent`), the lines and blobs are not stored: `content_left_out` counts them, and a line on stderr tells you to keep the file. A session that was ever in an excluded folder, by its record, a line of its transcript or of a subagent, a hook event in the zip, or what a hook named while it was captured here, is left out whole (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. A JSONL has no subagent lines and no events, so there only its own lines and what a hook named count. A session of which that cannot be told is not imported. A session of a zip that cannot be imported is named in `failed` with the reason, the others are still imported, and the exit code is 10; when the database or the server does not answer, or refuses the login, the import stops, and `not_tried` counts what is left. Upgrade clued before you import a zip with Codex sessions: a release that does not know their exact text reports success, but loses that text and which agent the session is from |
 | `session forget [--session id]... [--project re] [--before day] [--limit n]` | Delete captured sessions from the store (local MongoDB or the server) with everything stored for them; at least one criterion; `--limit` deletes the oldest n and reports `more` when others match |
 | `session usage [--by session\|model\|day] [--session id] [--git-origin re] [--project re] [--since day] [--until day] [--limit n]` | Token usage and estimated cost (what `usage` does) |
 | `session limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]` | The context and usage-limit samples (what `get_limits` does) |
@@ -320,13 +320,13 @@ prints JSON.
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
 | `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: [Codex's own files](codex.md#restore-a-session), only under `codexSessionsDir` or the folder given |
-| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder, by its transcript or by what a hook named, is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large` |
+| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that was ever in an excluded folder, by its transcript or by what a hook named, is left out whole, also when it entered it later (what is stored of it stays), and so is one that a server holds for another account; both are counted as `left_out`. One of which that cannot be told, because a file cannot be read, is not stored in that run and counted as `untold`. A line too large to store is skipped and counted as `too_large`, and one that is not stored because the settings that apply store no content is counted in `content_left_out` |
 | `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import old sessions](codex.md#import-old-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon (local mode only) |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
-| `session repo-settings [--cwd dir] [--refresh]` | Remote mode: what this machine has of the settings that Clued Cloud gives the repository, how old it is, and what is wrong with it; `--refresh` asks the server first |
+| `session repo-settings [--cwd dir] [--refresh] [--allow \| --deny] [--accept]` | Remote mode: [what Clued Cloud sets for the repository](#settings-that-clued-cloud-gives-a-repository), what of it applies here and why not, with the notes and the guidance. Without a flag it changes nothing. `--refresh` asks the server first, `--allow` and `--deny` answer for a checkout whose project is not from its git origin, and `--accept` records that you were told of the values that let more out and of the folders that are captured again |
 | `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version), and name the `project` the plan and story tools use in this folder; exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
 
 The remote-mode commands are described with the server: `session login` and
@@ -395,7 +395,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](context-templates.md) that session start renders |
 | `statusLine` | `false` | `CLUED_STATUS_LINE` | `true` makes `mind-palace hook status` Claude Code's status line (`register-hooks` writes it into `settings.json`, since a plugin cannot set one, and keeps running the status line configured before it after the sample); it posts the `LimitsSampled` events behind `get_limits`. `/clued-setup` asks |
 | `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
-| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions; no version of clued reads the key yet |
+| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -422,9 +422,10 @@ SSE on port 8086).
 `cloudContext: false` keeps the text that Clued Cloud holds for a repository
 out of your sessions: its guidance, which an agent is to follow, and its
 notes, which it reads as facts. It is on by default. `CLUED_CLOUD_CONTEXT`
-overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. No version
-of clued reads the key yet: it is here so that you can set it before the
-release that brings those texts.
+overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. Sessions get
+the guidance at their start, and the notes as the section `CLOUD NOTES` of the
+[prime report](context.md#the-prime-report). The notice of a setting that
+lets more leave this machine does not depend on this key, and neither do the settings.
 
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
@@ -432,13 +433,107 @@ repository, not here: see
 
 ### Settings that Clued Cloud gives a repository
 
-On a machine that is linked to Clued Cloud, a workspace or a project can tighten
-`excludePaths`, `redactPatterns` and `captureContent`, among others, for its
-repositories. The hooks fetch these settings and keep a copy beside the config file.
-In this release a value can only make the capture stricter than your own settings.
+On a machine that is linked to Clued Cloud, a workspace or a project can set these keys of
+the configuration for its repositories:
+
+| What | Keys |
+|---|---|
+| What is masked and left out | `redactAtCapture`, `redactPatterns`, `excludePaths` |
+| What is captured and sent | `captureContent`, `captureLinks`, `codeSync`, `codeSyncMaxFileBytes`, `codeSyncExclude`, `ticketProjects` |
+| How your sessions begin and run | `primeOnStart`, `primeTemplate`, `peerGuard`, `memory.budgetTokens` |
+
+Nothing else of an answer is taken. The hooks fetch these settings, and commands and MCP servers
+renew them in the background; a copy is kept beside the config file.
+
+- **Order.** A value of the workspace wins over one of the project, and both win over the file on
+  your machine. A `CLUED_*` variable wins over all of them. What a policy of a workspace enforces wins over the
+  workspace's value, and never lets more leave your machine than your own configuration does.
+- **Lists.** `excludePaths`, `redactPatterns` and `codeSyncExclude` are joined: a workspace and a
+  project can only add to yours. A folder that you excluded stays excluded, whatever they set, and
+  a folder that they exclude in one repository is excluded everywhere on your machine.
+- **Stricter or looser.** A value that makes the capture stricter than your own settings applies at
+  once. One that lets more leave this machine waits until you were told (below).
+- **24 hours.** When the server has not answered for that long, only what protects still applies: the stricter
+  values and the three lists. The rest, the notes and the guidance come back with its next answer.
+- **Which checkouts.** The settings are for the project that the git origin names. In any other
+  checkout nothing of them applies without your yes (below).
+
+`session repo-settings` shows all of it for the repository you are in: each key with its value, yours, where it is
+from, and why it does not apply when it does not; the texts; and the folders. It changes nothing unless you add a flag.
+`session logout` removes the copies, your answers and the list of folders.
+
 As long as your Clued Cloud does not serve such settings, your own apply alone.
 
-You may notice it in three ways. A hook that cannot tell a repository's settings now
+**A value that lets more leave this machine** than your own (code sync on, redaction
+off, content captured, a larger file size) is held back until clued has told you:
+
+```
+clued cloud changed what leaves this machine in this repository: codeSync on (project github.com/acme/shop, machine: off); redactAtCapture off (workspace "Acme", machine: on). CLUED_CODE_SYNC and CLUED_REDACT_AT_CAPTURE override it.
+```
+
+- Claude Code shows you this at a session start. Codex shows no message of a hook at a
+  session start, so there it comes with your first prompt.
+- clued cannot tell whether anybody reads the message. A session that nobody watches, for example
+  `claude -p` or a scheduled run, counts as told: the values apply after it, and the folders that it named are captured again.
+- The value applies from the next turn on, and in other sessions from their next hook on. The session start or
+  the prompt that told you is still captured with your own value, the prompt as an event and as a line of the
+  transcript, because every hook of that turn goes by your own value. So does what clued sends with them,
+  such as an event that was waiting.
+- A line of that turn can still go out with the new value in three cases: when the agent ends the turn without another
+  hook, so that the first hook of the next turn or the end of the session sends the line; when the next hook of the turn
+  comes more than ten minutes later; or when a hook of another Codex session sends the line first.
+- You see it again when a value in it is new or changes, or comes from another source. Your agent
+  gets the line at each session start. Nothing that Clued Cloud sets turns it off.
+- To keep your own value, set the variable that the line names. It wins over the config file and
+  over Clued Cloud:
+
+| Setting | Lets more out when | Variable that overrides it |
+|---|---|---|
+| `redactAtCapture` | off | `CLUED_REDACT_AT_CAPTURE` |
+| `captureContent` | on | `CLUED_CAPTURE_CONTENT` |
+| `captureLinks` | on | `CLUED_CAPTURE_LINKS` |
+| `codeSync` | on | `CLUED_CODE_SYNC` |
+| `codeSyncMaxFileBytes` | larger | `CLUED_CODE_SYNC_MAX_FILE_BYTES` |
+
+**A folder that is captured again.** When Clued Cloud no longer excludes a folder, it stays
+excluded until a line of the same message has named it: `clued cloud no longer excludes
+"/src/shop/fixtures" on this machine; …`. The session start that showed you the line, or the whole turn of the prompt that did,
+sends nothing of the folder, but for the same three cases as for a value (above). From then on sessions in it are captured, also
+those that were in it before; the import of older sessions that a start of Claude Code also begins
+can send them too when it begins after the line was shown. A line names ten folders at most, the next one the others.
+To keep a folder out, add it to your own `excludePaths` when you read the line: from the next hook on nothing more of it is captured,
+and a session that was in it is not sent any further. What was sent in between stays on the server until you delete it there.
+
+**A question about a checkout.** When the project of a folder is not from its git origin but from
+a configuration file or the folder's name, nothing of the settings applies there until you
+decide. When Clued Cloud has a setting, a note or a guidance for that project, a message names
+the project, whose settings they are and the two commands, `session repo-settings --allow` and
+`session repo-settings --deny`. The answer holds for the whole checkout, for that project and for the workspace or account that the settings are from;
+when one of them changes, you are asked again. Until then `session repo-settings` shows what a yes would bring.
+Claude Code shows the question at each session start until you answer, Codex with your first prompt of a session. Two
+Codex sessions side by side in one repository ask again at each prompt until you answer, and each names the next ten folders that are captured again.
+
+**An agent without hooks** shows you none of these messages. `session repo-settings --accept` stands in for them: it prints the values
+that let more out and the folders that are captured again, and records that you were told. In a checkout that needs your yes and has none
+it accepts the folders alone, and `not_accepted` says why the values wait and what to run. When it cannot print, nothing is recorded as accepted; with `--allow --accept` the yes
+stands all the same, and the message says so ([other agents](other-agents.md#what-works-without-capture)).
+
+**Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each
+session start and before the prime report; `cloudContext: false` keeps it out.
+
+**Notes and the settings line.** The prime report has the notes that members of the workspace
+and of the project wrote, as the section `CLOUD NOTES`; `cloudContext: false` keeps them out too.
+Its section `CLUED` names every setting that Clued Cloud changed here, the stricter ones
+too:
+
+```
+cloud settings: codeSync on (project, held back); peerGuard off (project)
+```
+
+`held back` is for a value that you are only now being told of. When the server could not be
+reached, the line ends in when it last answered.
+
+You may notice it in these ways. A hook that cannot tell a repository's settings now
 keeps its data on this machine until a later hook can. Where waiting would not
 help (git is not on the agent's `PATH`, git refuses the folder, or you may not write
 in the config folder) the data goes out under the strictest settings that this machine
@@ -446,12 +541,24 @@ has of any repository. Where what this machine keeps of the settings is there an
 cannot be read (a damaged copy, or a folder `repositories` beside the config file that
 belongs to another user, as after a run as root), the data waits, since stricter
 settings can be in there, and the line says what to do. For the folder that is to make
-it and the files `repositories.lock` and `repositories.seq` beside it yours again, or to
-remove all three, after which the settings are fetched again. And a command that stores or sends what sessions hold, such
+the files `repositories.lock` and `repositories.seq` beside it yours again and then the
+folder, or to remove all three in that order, after which the settings are fetched again.
+The order matters: with the folder first, a hook in between can send data under the
+strictest settings known instead of waiting. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
-reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a
+report at a session start says it in its section `CLUED`, as `capture: waiting, …` or
+`capture: under the strictest settings this machine has, …`, with the reason.
+
+When the server cannot be asked about a repository that this machine never got settings
+for, your sessions there are captured under your own settings.
+clued says so in the report, as `capture: under the machine's own settings, …`, and in
+`hook.log`, and no longer once the server answered.
+
+The reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or
-`WAL flush: …`, comes with each hook); `session repo-settings` shows the state of one repository.
+`WAL flush: …`, comes with each hook). `session repo-settings` says the same for one repository, in `capture` and `problem`.
+It asks no server, so it can say that the capture `depends on the server (…)`; with `--refresh` it asks, and says what that settled, or
+which file beside the config file cannot be written.
 
 ### What a pattern sees
 

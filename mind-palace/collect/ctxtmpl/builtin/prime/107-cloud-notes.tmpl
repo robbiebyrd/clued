@@ -1,0 +1,9 @@
+{{- if eq .Cloud.State "unavailable"}}{{section "CLOUD NOTES"}}
+{{.Cloud.Sentinel}}
+{{- else if .Cloud.Notes}}{{section "CLOUD NOTES"}}
+{{.Cloud.Author}}
+{{- range .Cloud.Notes}}
+{{.Name}}:
+{{.Text}}
+{{- end}}
+{{- end}}

@@ -47,7 +47,8 @@ var (
 	ErrAskLater = errors.New("the server could not be asked now")
 	// ErrNotKept is Renew with the server's own word on the settings, which could not be
 	// written. They are in Store.Unkept alone.
-	ErrNotKept = errors.New("the server's answer could not be kept")
+	ErrNotKept    = errors.New("the server's answer could not be kept")
+	errNumberGone = errors.New("the number of its request in repositories.seq was removed meanwhile, by a logout or by hand")
 	// ErrLocked is a lock that was not taken in time.
 	ErrLocked = errors.New("another process is writing the repository settings")
 	// ErrNotLinked is a decision for a server or an account that the machine is not
@@ -92,6 +93,7 @@ type Mark struct {
 	Value   json.RawMessage `json:"value"`
 	From    string          `json:"from"`
 	Session string          `json:"session"` // the one it was announced in
+	Told
 }
 
 // Copy is what a client keeps of a repository's settings.
@@ -107,16 +109,25 @@ type Copy struct {
 	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404 that left no answer: when to ask again
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
-	AskedSession  string    `json:"asked_session,omitempty"`  // the last session that asked about the checkout
+	AskedSession  string    `json:"asked_session,omitempty"`  // the last session in which a prompt asked about the checkout, or named folders that are captured again
+
+	// InHand is a copy of Unkept that may not be written, nor what follows from it: what it was
+	// asked for was removed meanwhile, as a logout does.
+	InHand bool `json:"-"`
 }
 
 // GuidanceRevision is a hash of the guidance alone, and empty without any: what
-// Announce takes as the guidance that was shown.
+// Announce takes as the guidance that was shown. Who changed it and when do not count,
+// since an author's name goes with that person's rights while the guidance stays.
 func (a Answer) GuidanceRevision() string {
 	if len(a.Guidance) == 0 {
 		return ""
 	}
-	return Answer{Guidance: a.Guidance}.WithRevision().Revision
+	texts := make([]Text, len(a.Guidance))
+	for i, text := range a.Guidance {
+		texts[i] = Text{From: text.From, Name: text.Name, Text: text.Text}
+	}
+	return Answer{Guidance: texts}.WithRevision().Revision
 }
 
 // OutcomeKind is how a fetch ended.
@@ -147,13 +158,38 @@ type Store struct {
 	LockWait time.Duration    // 0 is 500 ms
 	Client   string           // the version of this client; empty is remote.Version
 	Unkept   *Unkept          // of this process; nil keeps none
+	Call     Call             // the one that asks; Folders goes by it
 }
 
 // Unkept is the copies with the server's own word that could not be written, for the process
 // that asked. There each counts as the one on disk, until a later fetch is there.
 type Unkept struct {
 	mu     sync.Mutex
-	copies map[string]Copy // by slug
+	copies map[string]Copy     // by slug
+	failed map[string]Identity // who had no answer, in a request that could not be written down either; by slug
+}
+
+// gaveNone records that the server gave id no answer about slug, which no copy has.
+func (u *Unkept) gaveNone(slug string, id Identity) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.failed == nil {
+		u.failed = map[string]Identity{}
+	}
+	u.failed[slug] = id
+}
+
+func (u *Unkept) hadNone(slug string, id Identity) bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	of, ok := u.failed[slug]
+	return ok && of == id
 }
 
 func (u *Unkept) put(slug string, c Copy) {
@@ -166,6 +202,16 @@ func (u *Unkept) put(slug string, c Copy) {
 		u.copies = map[string]Copy{}
 	}
 	u.copies[slug] = c
+}
+
+// drop forgets the copy for slug, as a later one is on disk.
+func (u *Unkept) drop(slug string) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.copies, slug)
 }
 
 // all is the copies now.
@@ -290,6 +336,9 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		defer release()
 	}
 	stored, unread := s.read(slug)
+	if stored.InHand {
+		stored, unread = s.readFile(slug)
+	}
 	if id, linked := current(); !linked || id != started {
 		return stored, false, unlocked
 	}
@@ -323,7 +372,40 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		}
 		return stored, false, err
 	}
+	if answered {
+		s.Unkept.drop(slug)
+	}
 	return next, true, nil
+}
+
+// holdInHand keeps the outcome of a fetch whose number is gone for this process alone, and
+// reports whether it was the server's own word. asked is the answer that the request had the
+// revision of: a 304 confirms it also when its copy was removed since, but not what this
+// machine told of it. Only a fetch that begins later has a higher number than the copy gets.
+func (s Store) holdInHand(slug string, asked Answer, id Identity, o Outcome) bool {
+	c, err := s.readFile(slug)
+	if err != nil || c.Identity != id {
+		c = Copy{Identity: id, Fetch: c.Fetch, Answer: asked, Client: s.client()}
+	}
+	next, answered := c.after(o, id, s.client(), s.now())
+	if !answered {
+		return false
+	}
+	last, _ := s.lastNumber()
+	next.Fetch, next.InHand = max(last, c.Fetch, 1), true
+	s.Unkept.put(slug, next)
+	return true
+}
+
+// numberGone reports whether the number n of a fetch that runs was removed since (Logout), also
+// when another one began to count again. Nothing else makes the number lower.
+func (s Store) numberGone(n uint64) bool {
+	data, err := os.ReadFile(filepath.Join(s.Dir, numberName))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	last, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	return err == nil && last < n
 }
 
 // raiseNumber makes the number of the last fetch at least n, that of a copy. One that is
@@ -417,6 +499,17 @@ func (s Store) FailedLately(slug string, id Identity) bool {
 	return f.Identity == id && !f.At.After(now) && now.Sub(f.At) < RetryAfter
 }
 
+// NotKnown reports whether nothing tells the login id what is set for slug, of which the copy is
+// c, has for whether there is one: the last request brought no answer, and none before it did. A
+// refusal is an answer, and so is the 404 of a server without the route, also an earlier one: it
+// has no settings to miss. A copy that is there and cannot be read is for Unreadable.
+func (s Store) NotKnown(slug string, c Copy, has bool, id Identity) bool {
+	if has && c.Identity == id {
+		return c.Failed && c.LastAnswered.IsZero() && c.NotFoundUntil.IsZero() && !c.Told(id)
+	}
+	return s.Unkept.hadNone(slug, id)
+}
+
 // holds reports whether a still sets m's key to its value from its source.
 func (a Answer) holds(m Mark) bool {
 	setting, ok := a.Settings[m.Key]
@@ -431,10 +524,12 @@ func sameValue(a, b json.RawMessage) bool {
 }
 
 // Announce records in the copy for slug what this machine showed of it: the values
-// shown, the guidance by its GuidanceRevision, and asked, the session in which the
-// question about the checkout was put. An empty one leaves what is recorded. Of the
-// first two it records only what the copy still holds, and nothing at all when there is
-// no copy of id.
+// shown, the guidance by its GuidanceRevision, and asked, the session in which a prompt
+// put the question about the checkout or named folders that are captured again. An empty
+// one leaves what is recorded. Of the first two it records only what the copy still
+// holds, and nothing at all when there is no copy of id, or one that is InHand, which is
+// ErrNotKept. A value that two events told at the
+// same time has a mark of each, as it holds for the runs of both.
 func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []Mark, guidance, asked string) error {
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -445,9 +540,12 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	if !ok || c.Identity != id {
 		return nil
 	}
+	if c.InHand {
+		return fmt.Errorf("what was told of the settings is not recorded: %w: %w", ErrNotKept, errNumberGone)
+	}
 	for _, m := range shown {
 		known := slices.ContainsFunc(c.Announced, func(k Mark) bool {
-			return k.Key == m.Key && k.From == m.From && sameValue(k.Value, m.Value)
+			return k.Key == m.Key && k.From == m.From && sameValue(k.Value, m.Value) && k.Event == m.Event
 		})
 		if !known && c.Answer.holds(m) {
 			c.Announced = append(c.Announced, m)
@@ -462,19 +560,48 @@ func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []M
 	return s.write(slug, c)
 }
 
-// Logout removes every copy, every decision about a checkout and the excluded folders of
-// every checkout. The machine must be unlinked before: a fetch that commits later then
-// finds that it is. The lock and the number of the last fetch stay.
+// LogoutFiles are the names of what Logout removes from the folder of the config file.
+var LogoutFiles = []string{copiesName, DecisionsFile, FoldersFile, numberName}
+
+// Logout removes every copy, every decision about a checkout, the excluded folders of every
+// checkout and the number of the last fetch, with what a write that was cut off left of them.
+// The machine must be unlinked before: a fetch that commits later then finds that it is, and
+// one for a machine that stays linked that its number is gone (Renew). The lock stays, since it
+// is held here. In the folder of the copies it removes only what this package writes, as the
+// config file can be in a folder that has other things.
 func (s Store) Logout(ctx context.Context) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	errs := []error{os.RemoveAll(filepath.Join(s.Dir, copiesName))}
-	for _, name := range []string{DecisionsFile, FoldersFile} {
-		if err := os.Remove(filepath.Join(s.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+	copies := filepath.Join(s.Dir, copiesName)
+	var errs []error
+	files, err := os.ReadDir(copies)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, unreadableCopies(err))
+	}
+	remove := func(path string) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
+		}
+	}
+	others := false
+	for _, file := range files {
+		if name := file.Name(); !file.IsDir() && slices.Contains([]string{".json", ".failed", ".tmp"}, filepath.Ext(name)) {
+			remove(filepath.Join(copies, name))
+		} else {
+			others = true
+		}
+	}
+	if !others && len(errs) == 0 {
+		remove(copies)
+	}
+	for _, name := range LogoutFiles[1:] {
+		remove(filepath.Join(s.Dir, name))
+		cut, _ := filepath.Glob(filepath.Join(literal(s.Dir), name+".*.tmp"))
+		for _, path := range cut {
+			remove(path)
 		}
 	}
 	return errors.Join(errs...)

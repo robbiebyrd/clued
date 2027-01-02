@@ -37,6 +37,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
 	"github.com/robbiebyrd/clued/mind-palace/service"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
@@ -89,7 +90,10 @@ type App struct {
 	st     *store.MultiStore
 	remote *clientcfg.Remote // the clued server store, in remote mode
 	sess   sessionState
-	ctx    contextState
+	// proc is what this process knows of the settings that Clued Cloud gives repositories,
+	// and the rules for them.
+	proc *repocall.Process
+	ctx  contextState
 	// noSession keeps writes uncredited: serve answers many clients, so
 	// the session that started it is not theirs.
 	noSession bool
@@ -108,7 +112,7 @@ type App struct {
 func New() *App {
 	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, regs: ops.All(), reviewers: planreview.All}
 	a.terminalSecret = a.stdinSecret
-	a.sess.refresh = &repoRefresh{}
+	a.proc = repocall.New(a.repoHost())
 	return a
 }
 
@@ -269,21 +273,25 @@ func (a *App) fail(err error) error {
 	return &cliError{err: e}
 }
 
-func (a *App) print(w io.Writer, v any) {
+func (a *App) print(w io.Writer, v any) { _ = a.write(w, v) }
+
+// write is print for a command that has to know whether it was printed.
+func (a *App) write(w io.Writer, v any) error {
 	switch a.format {
 	case "yaml":
 		b, err := yaml.Marshal(v)
 		if err != nil {
 			fmt.Fprintln(w, err)
-			return
+			return err
 		}
-		w.Write(b)
+		_, err = w.Write(b)
+		return err
 	default:
 		enc := json.NewEncoder(w)
 		if !a.compact {
 			enc.SetIndent("", "  ")
 		}
-		_ = enc.Encode(v)
+		return enc.Encode(v)
 	}
 }
 
@@ -384,7 +392,7 @@ or the path to the file.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// A command finds the copies beside a relative --config too. A hook refuses that
-		// folder, which would be one of the repository (repoStore).
+		// folder, which would be one of the repository (repocall.Process.Copies).
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 			if a.sess.configPath != "" && !(cmd.Name() == "run" && cmd.HasParent() && cmd.Parent().Name() == "hook") {
 				a.sess.configPath = absPath(a.sess.configPath)

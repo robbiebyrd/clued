@@ -141,7 +141,7 @@ func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Do
 	if dir == "" {
 		dir = workingDir()
 	}
-	if err := a.settle(ctx, dir); err != nil {
+	if err := a.proc.Settle(ctx, dir); err != nil {
 		return err
 	}
 	cfg = a.sessionConfig()

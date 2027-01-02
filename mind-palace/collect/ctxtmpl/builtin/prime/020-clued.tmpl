@@ -5,3 +5,7 @@ disabled enrichers: {{if .Clued.DisabledEnrichers}}{{join .Clued.DisabledEnriche
 enabled enrichers: {{if .Clued.EnabledEnrichers}}{{join .Clued.EnabledEnrichers " "}}{{else}}none{{end}}{{if .Clued.CodexHooks}}
 codex hooks: {{.Clued.CodexHooks}}{{if .Clued.CodexNext}} ({{.Clued.CodexNext}}){{end}}{{end}}
 {{- end}}
+{{- if .Cloud.Line}}
+{{.Cloud.Line}}{{if .Cloud.Unreached}}, as of {{rfc3339 .Cloud.FetchedAt}}, server not reached{{end}}{{end}}
+{{- if .Cloud.Capture}}
+capture: {{.Cloud.Capture}}{{if .Cloud.Reason}}, {{.Cloud.Reason}}{{end}}{{end}}

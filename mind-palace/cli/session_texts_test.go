@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -378,7 +379,7 @@ func TestTheRunSettingsHaveTheContentThatTheRunKeeps(t *testing.T) {
 			if got := runSessionConfig(t, r.configPath, "memory", "run", "--session", "s-1", "--cwd", tc.folder); got.code != 0 {
 				t.Fatalf("got %+v", got)
 			}
-			var s runSettings
+			var s repocall.RunSettings
 			if err := json.Unmarshal([]byte(envOf(t, claude, session.RunSettingsEnv)), &s); err != nil || s.CaptureContent == nil || *s.CaptureContent != tc.keeps {
 				t.Errorf("%s = %s, %v; want captureContent %v", session.RunSettingsEnv, envOf(t, claude, session.RunSettingsEnv), err, tc.keeps)
 			}

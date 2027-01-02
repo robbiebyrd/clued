@@ -18,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
@@ -29,10 +30,12 @@ type GitInfo func(ctx context.Context, dir string) (origin, branch string)
 
 // Stats counts the sessions found, without those left out, the transcript
 // lines upserted, the sessions left out because the store does not take
-// them, the lines skipped because they are too large to store, and the sessions
-// left out because it cannot be told whether they were in an excluded folder.
+// them, the lines skipped because they are too large to store, the sessions
+// left out because it cannot be told whether they were in an excluded folder, and
+// the lines that are not stored because the settings store no content, which Lines
+// leaves out.
 type Stats struct {
-	Sessions, Lines, LeftOut, TooLarge, Untold int
+	Sessions, Lines, LeftOut, TooLarge, Untold, ContentLeftOut int
 }
 
 // errNotTaken is processSession's for a session the store left out.
@@ -70,7 +73,7 @@ func RunByFolder(ctx context.Context, store session.Store, stores tail.StoreFor,
 
 	gate := newGate(store, projectsDir, accountID, transcripts, known)
 
-	var lines, tooLarge, untold atomic.Int64
+	var lines, tooLarge, untold, contentLeftOut atomic.Int64
 	leftOut := make([]bool, len(transcripts))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, concurrency)
@@ -82,7 +85,7 @@ func RunByFolder(ctx context.Context, store session.Store, stores tail.StoreFor,
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			stored, large, err := processSession(ctx, store, stores, gate, t, accountID, git)
+			n, err := processSession(ctx, store, stores, gate, t, accountID, git)
 			if errors.Is(err, errNotTaken) {
 				leftOut[i] = true
 				return
@@ -94,13 +97,14 @@ func RunByFolder(ctx context.Context, store session.Store, stores tail.StoreFor,
 				logger.Error("backfill error", "file", t.filePath, "error", err)
 				return
 			}
-			lines.Add(int64(stored))
-			tooLarge.Add(int64(large))
+			lines.Add(int64(n.stored))
+			tooLarge.Add(int64(n.tooLarge))
+			contentLeftOut.Add(int64(n.contentLeftOut))
 		}()
 	}
 	wg.Wait()
 
-	stats := Stats{Lines: int(lines.Load()), TooLarge: int(tooLarge.Load()), Untold: int(untold.Load())}
+	stats := Stats{Lines: int(lines.Load()), TooLarge: int(tooLarge.Load()), Untold: int(untold.Load()), ContentLeftOut: int(contentLeftOut.Load())}
 	first := ""
 	for i, out := range leftOut {
 		if !out {
@@ -114,7 +118,7 @@ func RunByFolder(ctx context.Context, store session.Store, stores tail.StoreFor,
 	if stats.LeftOut > 0 {
 		logger.Warn("backfill left out sessions that are excluded or stored under another account", "sessions", stats.LeftOut, "first_session_id", first)
 	}
-	logger.Info("backfill complete", "sessions", stats.Sessions, "lines", stats.Lines, "left_out", stats.LeftOut, "too_large", stats.TooLarge, "untold", stats.Untold)
+	logger.Info("backfill complete", "sessions", stats.Sessions, "lines", stats.Lines, "left_out", stats.LeftOut, "too_large", stats.TooLarge, "untold", stats.Untold, "content_left_out", stats.ContentLeftOut)
 	return stats, ctx.Err()
 }
 
@@ -142,16 +146,19 @@ func findTranscripts(projectsDir string) []transcript {
 	return found
 }
 
-// processSession stores one session and returns how many of its lines are
-// stored and how many are too large for that.
-func processSession(ctx context.Context, store session.Store, stores tail.StoreFor, gate *gate, t transcript, accountID string, git GitInfo) (stored, tooLarge int, err error) {
+// lineCounts is what became of the lines of a session: stored, too large for that, or
+// left out since the settings store no content.
+type lineCounts struct{ stored, tooLarge, contentLeftOut int }
+
+// processSession stores one session.
+func processSession(ctx context.Context, store session.Store, stores tail.StoreFor, gate *gate, t transcript, accountID string, git GitInfo) (n lineCounts, err error) {
 	info, err := os.Stat(t.filePath)
 	if err != nil {
-		return 0, 0, gate.unread(err)
+		return lineCounts{}, gate.unread(err)
 	}
 	content, err := os.ReadFile(t.filePath)
 	if err != nil {
-		return 0, 0, gate.unread(err)
+		return lineCounts{}, gate.unread(err)
 	}
 	var batch []session.TranscriptLine
 	for _, raw := range strings.Split(string(content), "\n") {
@@ -166,11 +173,11 @@ func processSession(ctx context.Context, store session.Store, stores tail.StoreF
 		})
 	}
 	if err := gate.judge(ctx, t, batch); err != nil {
-		return 0, 0, err
+		return lineCounts{}, err
 	}
 	parts, err := split(ctx, store, stores, t.filePath, batch)
 	if err != nil {
-		return 0, 0, fmt.Errorf("%w: %w", errUntold, err)
+		return lineCounts{}, fmt.Errorf("%w: %w", errUntold, err)
 	}
 	store = parts[0].store
 	// The session starts at its first line and was last seen at its last
@@ -191,30 +198,35 @@ func processSession(ctx context.Context, store session.Store, stores tail.StoreF
 		s.GitOrigin, s.GitBranch = git(ctx, t.projectPath)
 	}
 	if err := store.UpsertSession(ctx, s); err != nil {
-		return 0, 0, err
+		return lineCounts{}, err
 	}
 	known, err := store.GetSession(ctx, accountID, t.sessionID)
 	if errors.Is(err, session.ErrNotFound) {
 		// Without its session nothing else is stored: the lines would be a
 		// part no one can read as a session.
-		return 0, 0, errNotTaken
+		return lineCounts{}, errNotTaken
 	}
 	if err != nil {
-		return 0, 0, err
+		return lineCounts{}, err
 	}
 	if err := store.TouchSession(ctx, accountID, t.sessionID, last); err != nil {
-		return 0, 0, err
+		return lineCounts{}, err
 	}
 	if len(batch) == 0 {
-		return 0, 0, nil
+		return n, nil
 	}
 	for _, p := range parts {
 		for _, part := range linebatch.Split(p.lines) {
 			refused, err := linebatch.Refused(p.store.UpsertTranscriptLines(ctx, part))
 			if err != nil {
-				return 0, 0, err
+				return lineCounts{}, err
 			}
-			tooLarge += len(refused)
+			n.tooLarge += len(refused)
+			if took := len(part) - len(refused); redact.LeavesContentOut(p.store) {
+				n.contentLeftOut += took
+			} else {
+				n.stored += took
+			}
 		}
 	}
 	// The whole transcript is replayed, so the model is tracked only for a
@@ -223,23 +235,23 @@ func processSession(ctx context.Context, store session.Store, stores tail.StoreF
 	// live hook may have set it while the lines were stored.
 	if model, _ := known.String("model"); model == "" {
 		if known, err = store.GetSession(ctx, accountID, t.sessionID); err != nil {
-			return 0, 0, err
+			return lineCounts{}, err
 		}
 	}
 	if model, _ := known.String("model"); model == "" {
 		for _, p := range parts {
 			if model, err = modeltrack.Lines(ctx, p.store, accountID, p.lines, model); err != nil {
-				return 0, 0, err
+				return lineCounts{}, err
 			}
 		}
 	}
 	meta := &sidecar.Tracker{}
 	for _, p := range parts {
 		if err := meta.Lines(ctx, p.store, accountID, t.sessionID, p.lines); err != nil {
-			return 0, 0, err
+			return lineCounts{}, err
 		}
 	}
-	return len(batch) - tooLarge, tooLarge, nil
+	return n, nil
 }
 
 // part is lines of a transcript that follow each other and go to one store.

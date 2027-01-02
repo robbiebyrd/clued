@@ -77,6 +77,7 @@ func New(d Deps, o Options) Registry {
 		peersSource(d, o),
 		impactSource(d, o),
 		linksSource(d, o),
+		cloudSource(d),
 	}
 }
 

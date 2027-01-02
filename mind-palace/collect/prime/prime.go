@@ -75,6 +75,10 @@ type Collector struct {
 	// Links reads the artifacts sessions are linked to, for the LINKS
 	// section; nil switches it off.
 	Links LinkSource
+	// Cloud gives what Clued Cloud sets for the repository of Root: the CLOUD
+	// NOTES section, and the last lines of CLUED. nil, or a nil value, leaves
+	// them out.
+	Cloud func() *ctxdata.Cloud
 
 	// Graph is the clued server's code graph the impact source asks (remote
 	// mode); nil switches it off. The prime report does not use it.
@@ -134,7 +138,8 @@ type Result struct {
 }
 
 // primeSections are the sections of the built-in prime template, in order;
-// a report that cannot be rendered prints each one's fallback.
+// a report that cannot be rendered prints each one's fallback. CLOUD NOTES is
+// not among them: most repositories have none, and then no section.
 var primeSections = []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "LINKS", "MEMORY", "BUILD"}
 
 // Collect builds the report. Every source runs under the shared budget, side
@@ -146,7 +151,8 @@ func (c *Collector) Collect(ctx context.Context, opts Options) collect.Report {
 
 // CollectResult is Collect with the session id the SESSION section found. It
 // always renders the built-in prime template, whatever the user's templates
-// hold, so every ContextCollected event has the same sections.
+// hold, so every ContextCollected event has the same sections (CLOUD NOTES only
+// where there are some).
 func (c *Collector) CollectResult(ctx context.Context, opts Options) Result {
 	t, err := builtinPrime()
 	var res ctxtmpl.Result
@@ -524,6 +530,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		Budget:            c.Limits,
 		Peers:             c.Peers,
 		Links:             c.Links,
+		Cloud:             c.Cloud,
 		Graph:             c.Graph,
 		SessionID:         c.SessionID,
 	}

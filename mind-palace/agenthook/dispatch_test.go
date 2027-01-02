@@ -514,3 +514,128 @@ func TestAPanicInBeforeStillAnswers(t *testing.T) {
 		t.Errorf("log = %q, want one line without the value", *logs)
 	}
 }
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// after is a listener whose AfterReply notes its name in did.
+func after(name string, prio int, did *[]string) Listener {
+	return Listener{Name: name, Priority: prio, Handle: func(context.Context, *Event) (Response, error) {
+		return Response{Context: name, AfterReply: func(context.Context) { *did = append(*did, name) }}, nil
+	}}
+}
+
+func TestAfterReplyRunsOnceTheReplyIsWritten(t *testing.T) {
+	var did []string
+	d, logs := newDisp(t, "codex", 1000, after("b", 2, &did), after("a", 1, &did))
+	d.Registry.ls = append(d.Registry.ls, Listener{Name: "capture", Mode: Background, Timeout: time.Second, Observe: func(context.Context, *Event) error { return nil }})
+	d.Adapters = map[string]Adapter{"codex": detachingAdapter{fakeAdapter{"codex", 1000}}}
+	d.Detach = func(string, []byte) error { did = append(did, "detach"); return nil }
+	d.Run(t.Context(), "codex", false, strings.NewReader(prePayload), writerFunc(func(p []byte) (int, error) {
+		did = append(did, "reply")
+		return len(p), nil
+	}))
+	if got := strings.Join(did, " "); got != "reply a b detach" || len(*logs) != 0 {
+		t.Errorf("order = %q, log = %q", got, *logs)
+	}
+}
+
+type failingEncoder struct{ fakeAdapter }
+
+func (failingEncoder) Encode(*Event, Response) ([]byte, error) { return nil, errors.New("no") }
+
+// silent is an agent for which no opinion is no output.
+type silent struct{ fakeAdapter }
+
+func (silent) Encode(*Event, Response) ([]byte, error) { return nil, nil }
+
+func TestAfterReplyRunsWhenThereIsNothingToSay(t *testing.T) {
+	var did []string
+	d, _ := newDisp(t, "claude-code", 1000, after("a", 1, &did))
+	d.Adapters["claude-code"] = silent{}
+	if out := run(d, "claude-code", false, prePayload); out != "" || len(did) != 1 {
+		t.Errorf("reply %q, did %q", out, did)
+	}
+}
+
+func TestAfterReplyDoesNotRunWithoutTheReply(t *testing.T) {
+	ends := func(f func(context.Context) (Response, error)) Listener {
+		return Listener{Name: "late", Priority: 2, Handle: func(ctx context.Context, _ *Event) (Response, error) { return f(ctx) }}
+	}
+	for name, tc := range map[string]struct {
+		out     writerFunc
+		adapter Adapter
+		later   func(cancel func()) Listener
+	}{
+		"the write fails":     {out: func([]byte) (int, error) { return 0, errors.New("closed") }},
+		"a part is written":   {out: func(p []byte) (int, error) { return len(p) / 2, nil }},
+		"no reply is encoded": {adapter: failingEncoder{fakeAdapter{"claude-code", 1000}}},
+		"a later listener was cancelled": {later: func(cancel func()) Listener {
+			return ends(func(ctx context.Context) (Response, error) { cancel(); <-ctx.Done(); return Response{}, ctx.Err() })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var did []string
+			ls := []Listener{after("a", 1, &did)}
+			if tc.later != nil {
+				ls = append(ls, tc.later(cancel))
+			}
+			d, _ := newDisp(t, "claude-code", 1000, ls...)
+			if tc.adapter != nil {
+				d.Adapters["claude-code"] = tc.adapter
+			}
+			if tc.out == nil {
+				tc.out = func(p []byte) (int, error) { return len(p), nil }
+			}
+			d.Run(ctx, "claude-code", false, strings.NewReader(prePayload), tc.out)
+			if len(did) != 0 {
+				t.Errorf("it ran: %q", did)
+			}
+		})
+	}
+}
+
+// What a listener does after the reply is in the sum of the timeouts that an agent's own
+// timeout has to cover.
+func TestAfterReplyHasWhatIsLeftOfTheTimeout(t *testing.T) {
+	const timeout, used = 300 * time.Millisecond, 100 * time.Millisecond
+	lefts := make(chan time.Duration, 1)
+	d, logs := newDisp(t, "claude-code", 1000, Listener{Name: "a", Timeout: timeout, Handle: func(context.Context, *Event) (Response, error) {
+		time.Sleep(used)
+		return Response{AfterReply: func(ctx context.Context) {
+			at, _ := ctx.Deadline()
+			lefts <- time.Until(at)
+			select {} // and it is not waited for past that
+		}}, nil
+	}})
+	began := time.Now()
+	run(d, "claude-code", false, prePayload)
+	took := time.Since(began)
+	var left time.Duration
+	select {
+	case left = <-lefts:
+	default: // it did not run
+	}
+	if left <= 0 || left > timeout-used || took > 2*timeout {
+		t.Errorf("left %v of %v, the run took %v", left, timeout, took)
+	}
+	if len(*logs) != 1 || !strings.Contains((*logs)[0], "listener a: after the reply: timeout") {
+		t.Errorf("log = %q", *logs)
+	}
+}
+
+func TestAPanicAfterTheReplyIsContained(t *testing.T) {
+	var did []string
+	d, logs := newDisp(t, "claude-code", 1000, Listener{Name: "a", Priority: 1, Handle: func(context.Context, *Event) (Response, error) {
+		return Response{AfterReply: func(context.Context) { panic("secret") }}, nil
+	}}, after("b", 2, &did))
+	if out := run(d, "claude-code", false, prePayload); !strings.Contains(out, `"Context":"b"`) {
+		t.Errorf("reply = %q", out)
+	}
+	if len(did) != 1 || len(*logs) != 1 || !strings.Contains((*logs)[0], "panic") || strings.Contains((*logs)[0], "secret") {
+		t.Errorf("did %q, log %q", did, *logs)
+	}
+}

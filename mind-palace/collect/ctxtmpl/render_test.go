@@ -71,6 +71,7 @@ func populated() map[string]ctxdata.Value {
 		"Budget":  fresh(fullBudget()),
 		"Peers":   fresh(twoPeers()),
 		"Impact":  fresh(fullImpact()),
+		"Cloud":   fresh(ctxdata.Cloud{}),
 	}
 }
 

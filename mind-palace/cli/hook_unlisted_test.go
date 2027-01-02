@@ -38,7 +38,7 @@ func closed(t *testing.T, r *claudeRelay, mode os.FileMode) (open func()) {
 // read and what ends that, and names no file in it.
 func (r *claudeRelay) namesTheFolder(where, text string) {
 	r.t.Helper()
-	if !strings.Contains(text, "the folder repositories cannot be read") || !strings.Contains(text, "make the folder and the files repositories.lock and repositories.seq beside it this user's again, or remove all three") ||
+	if !strings.Contains(text, "the folder repositories cannot be read") || !strings.Contains(text, "make the files repositories.lock and repositories.seq beside it this user's again and then the folder, or remove all three in that order") ||
 		strings.Contains(text, ".json") || strings.Contains(text, "remove the file") || strings.Contains(text, r.configDir) {
 		r.t.Errorf("%s = %s\nwant the folder by its name, and what ends it", where, text)
 	}

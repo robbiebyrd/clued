@@ -193,6 +193,21 @@ func LeavesContentOut(st session.Store) bool {
 	return s != nil && s.MetadataOnly
 }
 
+// ContentLeftOut counts what a load of sessions wrote to a store that leaves content out
+// (LeavesContentOut). That took it without an error and stored nothing of it.
+type ContentLeftOut struct {
+	Lines         int `json:"lines"`
+	SubagentLines int `json:"subagent_lines"`
+	Blobs         int `json:"blobs"`
+}
+
+// Add adds the counts of more.
+func (n *ContentLeftOut) Add(more ContentLeftOut) {
+	n.Lines += more.Lines
+	n.SubagentLines += more.SubagentLines
+	n.Blobs += more.Blobs
+}
+
 // Excluding is the session.ExcluderOf of st when that is a Store with excluded
 // folders, else nil.
 func Excluding(st session.Store) *Store {

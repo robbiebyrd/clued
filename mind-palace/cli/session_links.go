@@ -58,7 +58,7 @@ captured in the working directory.`,
 			args.SessionID = positional[0]
 		}
 		if len(add)+len(args.Remove) > 0 {
-			return a.storingAction(a.settleHere, change)(cmd, positional)
+			return a.storingAction(a.proc.SettleHere, change)(cmd, positional)
 		}
 		return a.sessionAction(change)(cmd, positional)
 	}

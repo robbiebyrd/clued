@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -72,14 +73,18 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 }
 
 // readAnswer is the answer in a 200 with the settings that Accept takes, and false for
-// a body that is no answer: a proxy's page, or one without settings or without a
-// revision that the client can send back.
+// a body that is no answer: a proxy's page, or one without settings, without a
+// revision that the client can send back, or with a workspace id that it cannot show.
 func readAnswer(resp *remote.Response) (Answer, bool) {
 	if !resp.OK || len(resp.Result) > MaxAnswerBytes {
 		return Answer{}, false
 	}
 	var answer Answer
 	if json.Unmarshal(resp.Result, &answer) != nil || !sendable(answer.Revision) || answer.Settings == nil {
+		return Answer{}, false
+	}
+	// It is shown and stored as it came (Authority), and no part of it would name the same one.
+	if len(answer.WorkspaceID) > MaxWorkspaceID || !visible(answer.WorkspaceID) {
 		return Answer{}, false
 	}
 	for name, setting := range answer.Settings {
@@ -95,12 +100,12 @@ func readAnswer(resp *remote.Response) (Answer, bool) {
 // sendable reports whether revision fits between the quotes of an If-None-Match header.
 // With another one each later request would fail, and the copy would never be renewed.
 func sendable(revision string) bool {
-	for i := range len(revision) {
-		if b := revision[i]; b < 0x21 || b > 0x7E || b == '"' {
-			return false
-		}
-	}
-	return revision != "" && len(revision) <= maxRevisionBytes
+	return revision != "" && len(revision) <= maxRevisionBytes && visible(revision) && !strings.Contains(revision, `"`)
+}
+
+// visible reports whether text has nothing but printable ASCII, and no space.
+func visible(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r < 0x21 || r > 0x7E })
 }
 
 // Renew fetches the settings of slug and writes the outcome to its copy. started is the
@@ -108,7 +113,9 @@ func sendable(revision string) bool {
 // Commit. It gives the copy it wrote, which is always one of started. It gives false
 // without an error when there was nothing to write: a fetch with a higher number wrote
 // first, the machine is no longer linked as started, or the server gave no answer and the
-// copy cannot be read. A slug that is no safe file
+// copy cannot be read. When the number of this fetch is gone, by a logout that left the
+// machine linked or by hand, it writes nothing either, and the server's own word is an
+// answer that is not kept (holdInHand). A slug that is no safe file
 // name, a lock not taken in time (ErrLocked) and a failed write are errors: ErrAskLater
 // when the last two, or the end of ctx, came before the request, and ErrNotKept after the
 // server's own word. Any other after a request says that the server gave none, and that
@@ -129,13 +136,25 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 	// A 304 to the revision of another identity's copy would renew nothing, and this
 	// identity would never get its answer. Another version of the client may have left
 	// out of its copy what this one reads, and a 304 would not bring that.
-	var revision string
+	var confirms Copy
 	if stored, ok := s.Read(slug); ok && stored.Identity == started && stored.Client == s.client() {
-		revision = stored.Answer.Revision
+		confirms = stored
 	}
 	// Commit also writes once ctx has ended, unless it has to wait for the lock.
-	outcome := Fetch(ctx, c, slug, revision)
-	renewed, written, err := s.Commit(ctx, slug, n, started, current, outcome)
+	outcome := Fetch(ctx, c, slug, confirms.Answer.Revision)
+	gone := false
+	renewed, written, err := s.Commit(ctx, slug, n, started, func() (Identity, bool) {
+		if gone = s.numberGone(n); gone {
+			return Identity{}, false
+		}
+		return current()
+	}, outcome)
+	if id, linked := current(); gone && linked && id == started && s.holdInHand(slug, confirms.Answer, started, outcome) {
+		return Copy{}, false, fmt.Errorf("%w: %w", ErrNotKept, errNumberGone)
+	}
+	if outcome.Kind == Failed && !written {
+		s.Unkept.gaveNone(slug, started)
+	}
 	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
 		err = fmt.Errorf("%w: %w", ErrNotKept, err)
 	}

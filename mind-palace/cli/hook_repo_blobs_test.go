@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -318,7 +319,7 @@ func TestALoginThatChangesBeforeTheSettingsAreReadHoldsTheDataBack(t *testing.T)
 	if events, _ := r.eventsOf("sid-b"); events != "" {
 		t.Errorf("sent = %s, want it to wait", events)
 	}
-	if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], errLoginChanged.Error()) {
+	if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], repocall.ErrLoginChanged.Error()) {
 		t.Errorf("hook.log = %q, want one line with the login", lines)
 	}
 	back()

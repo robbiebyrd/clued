@@ -26,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/summary"
 )
 
@@ -97,6 +98,11 @@ func (p *projectFlags) folder() string {
 	return workingDir()
 }
 
+// choice is what the flags say, for the rules that settle whose settings apply.
+func (p *projectFlags) choice() repocall.MemoryProject {
+	return repocall.MemoryProject{Named: p.project, All: p.all, FolderNamed: p.cwd != "", Folder: p.folder, Key: p.resolve}
+}
+
 // memoryDir holds the memory state (run lock, run counts) and prompt
 // overrides: memory/ next to the config file.
 func (a *App) memoryDir() string {
@@ -156,7 +162,7 @@ func (a *App) memoryEngine(name string) (digest.Engine, error) {
 	case session.MemoryEngineExtract:
 		return summary.ExtractEngine{}, nil
 	case session.MemoryEngineClaude:
-		return digest.ClaudeEngine{Env: a.engineEnv()}, nil
+		return digest.ClaudeEngine{Env: a.proc.EngineEnv()}, nil
 	case session.MemoryEngineHosted:
 		cfg := a.sessionConfig()
 		client, err := remote.FromConfigE(cfg)
@@ -238,10 +244,10 @@ allowance, then extract) or off (nothing runs).`,
 				return nil
 			}
 		}
-		scope, err := a.settleRun(cmd.Context(), &pf, sessionID)
+		scope, err := a.proc.SettleRun(cmd.Context(), pf.choice(), sessionID)
 		if err != nil {
 			if quiet && sessionID != "" { // a hook started it, and its output goes nowhere (agenthook.DetachSelf)
-				a.hookLogf("memory run session=%s: no note is written: %s", sessionID, a.plainly(err))
+				a.hookLogf("memory run session=%s: no note is written: %s", sessionID, a.proc.Plainly(err))
 			}
 			return a.sessionFail(err)
 		}
@@ -407,7 +413,7 @@ func (a *App) memoryEditCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		if err := a.settleEdit(cmd.Context(), &pf); err != nil {
+		if err := a.proc.SettleEdit(cmd.Context(), pf.choice()); err != nil {
 			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()
@@ -495,7 +501,7 @@ func (a *App) memoryRememberCmd() *cobra.Command {
 			}
 			text = string(raw)
 		}
-		if err := a.settleToRemember(cmd.Context(), pf.folder()); err != nil {
+		if err := a.proc.SettleToRemember(cmd.Context(), pf.folder()); err != nil {
 			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()
@@ -615,7 +621,7 @@ func (a *App) memoryImportCmd() *cobra.Command {
 			defer f.Close()
 			r = f
 		}
-		if err := a.settleMemoryImport(cmd.Context()); err != nil {
+		if err := a.proc.SettleMemoryImport(cmd.Context()); err != nil {
 			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()
