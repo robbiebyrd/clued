@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -628,5 +630,45 @@ func TestTheRecordFollowsTheReply(t *testing.T) {
 				t.Errorf("recorded: %s\nwant %s", got, want)
 			}
 		})
+	}
+}
+
+// An answer whose workspace id cannot be shown or stored is no answer: nothing of it applies,
+// is shown or is stored, and the hooks go on as with a server that gives none.
+func TestAHookGoesByNoAnswerWithAnUnusableWorkspaceID(t *testing.T) {
+	const id = "w1\n\x1b[2J"
+	t.Setenv("CLAUDE_SESSION_ID", "")
+	shop := checkout(t, shopOrigin)
+	startIn(t, shop)
+	run := func(answer reposettings.Answer, status int) (out, stored string, copied reposettings.Copy, r *claudeRelay) {
+		r = newClaudeRelay(t, nil)
+		asked := r.answers(shopSlug, answer, status)
+		start := hookPayload("SessionStart", "s1", shop, nil)
+		got := execStdin(t, start, "hook", "run", "--agent", session.AgentClaudeCode, "--config", r.configPath)
+		runRelay(t, r.configPath, start)
+		runRelay(t, r.configPath, hookPayload("UserPromptSubmit", "s1", shop, map[string]any{"prompt": "for " + customer}))
+		if got.code != 0 || asked() == 0 {
+			t.Fatalf("got %+v after %d requests", got, asked())
+		}
+		events, _ := r.eventsOf("s1")
+		copied, _ = appFor(r.configPath).proc.Copies().Read(shopSlug)
+		return got.stdout, events, copied, r
+	}
+	bad := masking(shopSlug, `CUSTOMER-[0-9]+`, map[string]string{"codeSync": "true"})
+	bad.Workspace, bad.WorkspaceID = "Acme", id
+	out, stored, copied, r := run(bad.WithRevision(), 0)
+	without, _, none, _ := run(reposettings.Answer{}, http.StatusInternalServerError)
+	if !strings.Contains(stored, customer) {
+		t.Errorf("stored: %s\nwant the prompt by the machine's own configuration", stored)
+	}
+	if _, message := hookReply(t, out); message != "" || strings.Contains(out, "codeSync") || strings.Contains(out, repoText) || strings.Contains(without, repoText) {
+		t.Errorf("the start says %q, want nothing of the answer", out)
+	}
+	if !copied.Failed || !copied.LastAnswered.IsZero() || !reflect.DeepEqual(copied.Answer, none.Answer) || copied.Failed != none.Failed {
+		t.Errorf("the copy is %+v\nwant one without an answer, as %+v", copied, none)
+	}
+	got := runSessionConfig(t, r.configPath, "repo-settings")
+	if res := result(t, got); res["state"] != "none" || res["authority"] != nil || strings.Contains(got.stdout, "w1") {
+		t.Errorf("repo-settings = %+v, want nothing of the answer", got)
 	}
 }

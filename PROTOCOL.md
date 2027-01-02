@@ -5376,7 +5376,7 @@ The answer is the `result` of the envelope of section 1.1:
 
 | Field | Value |
 |---|---|
-| `workspace`, `workspace_id` | the workspace the project is bound to; absent for a personal project |
+| `workspace`, `workspace_id` | the workspace the project is bound to; absent for a personal project. The id is at most 128 visible ASCII characters, without a space |
 | `revision` | a hash of everything else in the answer; 1 to 128 visible ASCII characters without a double quote |
 | `settings` | always an object, `{}` when nothing is set, by the name of a configuration key (section 11.1). A key has `value` and `from`; a joined list (`redactPatterns`, `excludePaths`, `codeSyncExclude`) has `entries`, each with its own `value` and `from` |
 | `notes`, `guidance` | lists of texts, the workspace's first; `[]` without any |
@@ -5387,7 +5387,8 @@ The keys that can be set are `redactAtCapture`, `redactPatterns`,
 `codeSyncMaxFileBytes`, `codeSyncExclude`, `ticketProjects`, `primeOnStart`,
 `primeTemplate`, `peerGuard` and `memory.budgetTokens`. A client leaves out any
 other key, and a value of the wrong type or from an unknown source, and takes
-the rest. Of a joined list it keeps each entry that is valid alone. An
+the rest. Of a joined list it keeps each entry that is valid alone. An entry of
+`excludePaths` or `codeSyncExclude` that is longer than 4,096 bytes is not, and is left out. An
 `excludePaths` entry of a workspace or a project is a folder of the repository,
 relative to its top folder and written with slashes; one of a policy is an
 absolute path or begins with `~`.
@@ -5407,7 +5408,7 @@ login:
 
 | Status | The client |
 |---|---|
-| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` as above or no `settings` object, or is over 1 MiB counts as a failure |
+| 200 | keeps the answer in place of the one it had. One that is not the envelope above, has no `revision` as above, a `workspace_id` that is not as above or no `settings` object, or is over 1 MiB counts as a failure: nothing of it is applied, shown or stored |
 | 304 | keeps the answer it has, as confirmed now when its revision is still the one the request sent |
 | 401, 403 with the envelope, also of the exchange of an environment key | drops the answer it has |
 | 404 with the envelope | drops the answer it has and asks again after an hour |

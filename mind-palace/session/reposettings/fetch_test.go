@@ -80,6 +80,11 @@ func TestFetchMapsEveryAnswer(t *testing.T) {
 		return result(fmt.Sprintf(`{"project":"p","revision":%q,"settings":{}}`, revision))
 	}
 	longest := strings.Repeat("r", 128)
+	ofWorkspace := func(id string) http.HandlerFunc {
+		return result(fmt.Sprintf(`{"project":"p","workspace":"Acme","workspace_id":%s,"revision":"r","settings":{"codeSync":{"value":false,"from":"workspace"}}}`, quoted(t, id)))
+	}
+	longestID := strings.Repeat("w", reposettings.MaxWorkspaceID)
+	workspaces := fresh(reposettings.Answer{Project: "p", Workspace: "Acme", WorkspaceID: longestID, Revision: "r", Settings: map[string]reposettings.Setting{"codeSync": from("workspace", "false")}})
 	bare := func(revision string) reposettings.Outcome {
 		return fresh(reposettings.Answer{Project: "p", Revision: revision, Settings: map[string]reposettings.Setting{}})
 	}
@@ -117,6 +122,12 @@ func TestFetchMapsEveryAnswer(t *testing.T) {
 		"no ASCII in the revision":    {revised("é"), failed},
 		"a revision of 129 bytes":     {revised(longest + "r"), failed},
 		"a revision of 128 bytes":     {revised(longest), bare(longest)},
+		"a workspace id of 128 bytes": {ofWorkspace(longestID), workspaces},
+		"a workspace id of 129 bytes": {ofWorkspace(longestID + "w"), failed},
+		"a line feed in the id":       {ofWorkspace("w1\n"), failed},
+		"an ESC in the id":            {ofWorkspace("w1\x1b[2J"), failed},
+		"a space in the id":           {ofWorkspace("w 1"), failed},
+		"no ASCII in the id":          {ofWorkspace("wé"), failed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var requests []*http.Request
@@ -204,7 +215,7 @@ func TestFetchDropsWhatTheClientDoesNotAccept(t *testing.T) {
 		"peerGuard": {"value":false,"from":"project"},
 		"redactPatterns": {"entries":[
 			{"value":"a+","from":"workspace"},{"value":"(","from":"workspace"},{"value":"b+","from":"project"}]},
-		"excludePaths": {"entries":[{"value":"../other","from":"project"}]}
+		"excludePaths": {"entries":[{"value":"../other","from":"project"},{"value":"`+strings.Repeat("a", reposettings.MaxPathBytes+1)+`","from":"project"}]}
 	}}`))
 	want := map[string]reposettings.Setting{
 		"peerGuard": {Value: json.RawMessage("false"), From: "project"},

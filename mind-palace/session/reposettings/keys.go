@@ -14,7 +14,9 @@ import (
 )
 
 // The limits of one scope: of the texts, of each entry of a joined list and of a
-// name in characters, of the lists in entries, and of the two numbers.
+// name in characters, of the lists in entries, and of the two numbers. The last two
+// are of an answer, in bytes: a client leaves out a longer path, and takes no answer
+// with a longer workspace id.
 const (
 	MaxNotes        = 2000
 	MaxGuidance     = 1500
@@ -24,6 +26,8 @@ const (
 	MaxNameChars    = 64 // of primeTemplate and of each of ticketProjects
 	MaxFileBytes    = 1 << 30
 	MaxBudgetTokens = 1_000_000
+	MaxPathBytes    = 4096 // of an entry of excludePaths and codeSyncExclude
+	MaxWorkspaceID  = 128
 )
 
 // templateRE is the name of a context template. session.Config reads any other
@@ -129,8 +133,8 @@ func Check(name string, s Setting) error {
 }
 
 // Accept is what a client takes of one setting of an answer. Of a joined list it
-// keeps the entries that are valid alone, without a limit on their number or
-// their length: each scope kept its limits on input. Nor does it drop a pattern
+// keeps the entries that are valid alone, without a limit on their number, and on
+// their length only that of a path (MaxPathBytes): each scope kept its limits on input. Nor does it drop a pattern
 // for matching without a character, since a pattern protects. A value and a
 // source beside the entries are left out. It is false when no entry is left.
 // Every other key is taken unchanged when Check passes.
@@ -357,6 +361,9 @@ func checkEntry(name string, e Entry) error {
 	trimmed := strings.TrimSpace(e.Value)
 	if trimmed == "" {
 		return errors.New("blank; remove it or write what to match")
+	}
+	if name != "redactPatterns" && len(e.Value) > MaxPathBytes {
+		return fmt.Errorf("more than %d bytes; write a shorter one", MaxPathBytes)
 	}
 	switch name {
 	case "redactPatterns":

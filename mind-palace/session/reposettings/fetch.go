@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -72,14 +73,18 @@ func Fetch(ctx context.Context, c Sender, slug, revision string) Outcome {
 }
 
 // readAnswer is the answer in a 200 with the settings that Accept takes, and false for
-// a body that is no answer: a proxy's page, or one without settings or without a
-// revision that the client can send back.
+// a body that is no answer: a proxy's page, or one without settings, without a
+// revision that the client can send back, or with a workspace id that it cannot show.
 func readAnswer(resp *remote.Response) (Answer, bool) {
 	if !resp.OK || len(resp.Result) > MaxAnswerBytes {
 		return Answer{}, false
 	}
 	var answer Answer
 	if json.Unmarshal(resp.Result, &answer) != nil || !sendable(answer.Revision) || answer.Settings == nil {
+		return Answer{}, false
+	}
+	// It is shown and stored as it came (Authority), and no part of it would name the same one.
+	if len(answer.WorkspaceID) > MaxWorkspaceID || !visible(answer.WorkspaceID) {
 		return Answer{}, false
 	}
 	for name, setting := range answer.Settings {
@@ -95,12 +100,12 @@ func readAnswer(resp *remote.Response) (Answer, bool) {
 // sendable reports whether revision fits between the quotes of an If-None-Match header.
 // With another one each later request would fail, and the copy would never be renewed.
 func sendable(revision string) bool {
-	for i := range len(revision) {
-		if b := revision[i]; b < 0x21 || b > 0x7E || b == '"' {
-			return false
-		}
-	}
-	return revision != "" && len(revision) <= maxRevisionBytes
+	return revision != "" && len(revision) <= maxRevisionBytes && visible(revision) && !strings.Contains(revision, `"`)
+}
+
+// visible reports whether text has nothing but printable ASCII, and no space.
+func visible(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r < 0x21 || r > 0x7E })
 }
 
 // Renew fetches the settings of slug and writes the outcome to its copy. started is the
