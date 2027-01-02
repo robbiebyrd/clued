@@ -233,6 +233,9 @@ func (s *Service) Remember(ctx context.Context, project, kind, text string, priv
 		sum := sha256.Sum256([]byte(text))
 		id += "/" + at.UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(sum[:4])
 	}
+	if err := s.keepsText(ctx, id); err != nil {
+		return Note{}, err
+	}
 	ev := s.record(kind, id, project, text, at, session.Doc{"private": private, "edited": true, "engine": "user", "day": at.UTC().Format(time.DateOnly)})
 	if _, err := summary.Replace(ctx, s.Store, s.AccountID, ev); err != nil {
 		return Note{}, err

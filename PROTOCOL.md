@@ -2805,6 +2805,12 @@ the cleaned project path.
             "private": false, "edited": false}}
 ```
 
+A record that has text is never replaced by one without. Where content is left out (`captureContent: false`, from the machine's own
+configuration, also in local mode, or from a repository's settings) a new record is stored with an empty `text`, and one that is there with a text stays
+as it is: nothing is written for it, and no engine runs. A session's checkpoint with text stays too, and the session then gets no note. The
+answer names these records: `session memory run` in `skipped` (`<memory.id> has text and stays, …`, for a note after `<session_id>: `), `memory edit` and `memory import` in
+`kept`, a list of ids; `remember` of a pinned note fails with that text. What someone deletes, also by emptying its block in `memory edit`, goes as always.
+
 | Kind | `memory.id` | Extra fields |
 |---|---|---|
 | `session-summary` | `session-summary/<session_id>` | `session_id`, `last_seen` (the session's, so a resumed session gets a new note), `title` |
@@ -5939,7 +5945,7 @@ wait the command fails with that reason before an engine or an editor runs. Then
   repository or for the machine, it goes by the project that the text is of: the memory key (`memory.project`) of the note or the
   roll-up, and for a digest that of each session in it. What counts is the `captureContent` that applies in a folder of that
   project. The `cwd` of a record is where the session's last event was and can be in another
-  project; it then says nothing about this one. With `false` the text is stored empty, as that repository's own rule, and else as it is.
+  project; it then says nothing about this one. With `false` the text is stored empty, as that repository's own rule, but never in the place of one that is there (section 5), and else as it is.
 
 The command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is stored or replaced, when the strictest settings say
 `captureContent: false` and

@@ -557,3 +557,20 @@ func TestTheSettingsOfARunCountForWhatItsAgentWrites(t *testing.T) {
 		}
 	})
 }
+
+// The rule is memory's own (memory.Service); this is that a command's store reaches it.
+func TestThePinnedNoteKeepsItsTextWithoutContent(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	r := newClaudeRelay(t, nil)
+	if got := r.remember("--kind", "pinned", "--cwd", shop); got.code != 0 {
+		t.Fatalf("remember = %+v", got)
+	}
+	withConfig(t, r.configPath, map[string]any{"captureContent": false})
+	got := runSessionConfig(t, r.configPath, "memory", "remember", "--kind", "pinned", "--cwd", shop, "another text")
+	if got.code == 0 || !strings.Contains(got.stderr, "memory-pinned/"+shopKey+" has text and stays") {
+		t.Errorf("remember = %+v, want it to say that the record stays", got)
+	}
+	if notes := r.notes(); strings.Count(notes, `"memory-pinned"`) != 1 || !strings.Contains(notes, "called "+customer) {
+		t.Errorf("notes = %s, want the one with its text", notes)
+	}
+}

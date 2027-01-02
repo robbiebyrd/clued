@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/summary"
 )
 
@@ -21,6 +22,13 @@ type EditReport struct {
 	Changed   []string `json:"changed"`
 	Removed   []string `json:"removed"`
 	Unchanged int      `json:"unchanged"`
+	Kept      []string `json:"kept,omitempty"` // as they have text (keepsText)
+}
+
+// ImportReport says what Import stored.
+type ImportReport struct {
+	Imported int      `json:"imported"`
+	Kept     []string `json:"kept,omitempty"` // as they have text (keepsText)
 }
 
 // blockLine opens a record's block in the Markdown EditMarkdown renders.
@@ -144,6 +152,8 @@ func (s *Service) ApplyMarkdown(ctx context.Context, project, edited string) (Ed
 			rep.Removed = append(rep.Removed, n.ID)
 		case text == strings.TrimSpace(n.Text):
 			rep.Unchanged++
+		case n.Text != "" && redact.LeavesContentOut(s.Store):
+			rep.Kept = append(rep.Kept, n.ID)
 		default:
 			if !n.Private {
 				text = s.clean(text)
@@ -240,8 +250,9 @@ func (s *Service) Export(ctx context.Context, w io.Writer, project string) error
 // Import reads an export and stores its records under the service's
 // account, each once: a record the store already holds (same id and hash,
 // or the same hash for a record without id) is skipped, and private
-// records are refused. It reports how many records it stored.
-func (s *Service) Import(ctx context.Context, r io.Reader) (int, error) {
+// records are refused.
+func (s *Service) Import(ctx context.Context, r io.Reader) (ImportReport, error) {
+	var rep ImportReport
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	known := map[string]map[string]bool{} // kind → hashes held
@@ -259,7 +270,6 @@ func (s *Service) Import(ctx context.Context, r io.Reader) (int, error) {
 		}
 		return known[kind][hash], nil
 	}
-	n := 0
 	for lineNo := 1; sc.Scan(); lineNo++ {
 		raw := strings.TrimSpace(sc.Text())
 		if raw == "" {
@@ -273,20 +283,20 @@ func (s *Service) Import(ctx context.Context, r io.Reader) (int, error) {
 			Memory        map[string]any `json:"memory"`
 		}
 		if err := json.Unmarshal([]byte(raw), &in); err != nil {
-			return n, fmt.Errorf("line %d: %w", lineNo, err)
+			return rep, fmt.Errorf("line %d: %w", lineNo, err)
 		}
 		mem := session.Doc(in.Memory)
 		hash, _ := mem.String("hash")
 		kind, _ := mem.String("kind")
 		text, isText := mem.String("text")
 		if in.HookEventName != session.MemoryEventName || hash == "" || kind == "" || !isText {
-			return n, fmt.Errorf("line %d: not a memory record (MemorySaved with memory.kind, memory.text and memory.hash)", lineNo)
+			return rep, fmt.Errorf("line %d: not a memory record (MemorySaved with memory.kind, memory.text and memory.hash)", lineNo)
 		}
 		if private, _ := mem["private"].(bool); private {
 			continue
 		}
 		if dup, err := held(kind, hash); err != nil {
-			return n, err
+			return rep, err
 		} else if dup {
 			continue
 		}
@@ -309,18 +319,24 @@ func (s *Service) Import(ctx context.Context, r io.Reader) (int, error) {
 			ev["cwd"] = in.Cwd
 		}
 		if id, _ := mem.String("id"); id != "" {
+			if err := s.keepsText(ctx, id); errors.Is(err, summary.ErrSkipped) {
+				rep.Kept = append(rep.Kept, id)
+				continue
+			} else if err != nil {
+				return rep, err
+			}
 			wrote, err := summary.Replace(ctx, s.Store, s.AccountID, ev)
 			if err != nil {
-				return n, err
+				return rep, err
 			}
 			if !wrote {
 				continue
 			}
 		} else if err := s.Store.InsertHookEvent(ctx, ev); err != nil {
-			return n, err
+			return rep, err
 		}
 		known[kind][hash] = true
-		n++
+		rep.Imported++
 	}
-	return n, sc.Err()
+	return rep, sc.Err()
 }

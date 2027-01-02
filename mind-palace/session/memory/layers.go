@@ -124,6 +124,9 @@ func (s *Service) Checkpoint(ctx context.Context, sessionID string, engine diges
 	if err := s.summary().Eligible(ctx, sessionID); err != nil {
 		return err
 	}
+	if err := s.keepsText(ctx, summary.CheckpointID(sessionID)); err != nil {
+		return err
+	}
 	rep := RunReport{Engine: engine.Name()}
 	r := &runner{s: s, engine: engine, model: model, rep: &rep}
 	_, err := r.withEngine(ctx, func(ctx context.Context, e digest.Engine) (float64, error) {
@@ -243,6 +246,9 @@ func (r *runner) notes(ctx context.Context, project, sessionID string) error {
 			}
 		}
 		err := sum.Eligible(ctx, id)
+		if err == nil { // the note takes the place of the checkpoint too
+			err = r.s.keepsText(ctx, summary.ID(id), summary.CheckpointID(id))
+		}
 		if err == nil {
 			_, err = r.withEngine(ctx, func(ctx context.Context, e digest.Engine) (float64, error) {
 				n, err := sum.Summarize(ctx, id, e, r.modelFor(e))
@@ -357,6 +363,12 @@ func (r *runner) rollup(ctx context.Context, project, kind, id, tmpl, label stri
 		if v, _ := mem.String("sources"); v == version {
 			return 0, nil
 		}
+	}
+	if err := r.s.keepsText(ctx, id); errors.Is(err, summary.ErrSkipped) {
+		r.rep.Skipped = append(r.rep.Skipped, err.Error())
+		return 0, nil
+	} else if err != nil {
+		return 0, err
 	}
 	prompt, err := r.s.render(tmpl, project, label, sources)
 	if err != nil {

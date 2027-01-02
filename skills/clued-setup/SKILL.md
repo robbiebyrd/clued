@@ -482,7 +482,7 @@ Later, `session logout` revokes this machine's token on the cloud and takes the 
 
 clued keeps its own memory of the work (see `docs/memory.md`): a note of each session when it ends, rolled up into a day, the last seven days and a monthly archive, plus the notes, handoffs (the clued-remember skill) and pinned note you write; the prime report injects a bundle of it within `memory.budgetTokens` (1500 by default). Ask the user which engine writes the notes, with AskUserQuestion:
 
-- **extract** (default, free): a deterministic note built from what the session did (its first request, commits, the files it edited, unresolved errors, its last reply). No model runs and nothing leaves the machine.
+- **extract** (default, free): a deterministic note built from what the session did (its first request, commits, the files it edited, unresolved errors, its last reply). No model runs and nothing leaves the machine. On a machine linked to a server the note is stored on that server, and clued asks that server for the repository's settings; no text goes to a model there either.
 - **claude**: your own `claude -p` on your Claude Code subscription, model `haiku`, at most `memory.maxRunsPerDay` (20) runs a day; past the cap, or when a run fails, the free engine takes over. The run is never captured as a session (`CLUED_NO_CAPTURE=1`).
 - **hosted** (Clued Cloud Pro only): the cloud writes the notes within the plan's monthly AI allowance, then with your own Anthropic key, then falls back to extract.
 - **off**: no memory runs; earlier records stay searchable.

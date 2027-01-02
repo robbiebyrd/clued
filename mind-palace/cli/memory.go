@@ -620,11 +620,11 @@ func (a *App) memoryImportCmd() *cobra.Command {
 		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {
-			n, err := svc.Import(ctx, r)
+			rep, err := svc.Import(ctx, r)
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
 			}
-			a.ok(map[string]any{"imported": n})
+			a.ok(rep)
 			return nil
 		})
 	}
