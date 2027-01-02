@@ -342,7 +342,7 @@ the WAL) or a token whose `projects` list covers neither `*` nor the
 `project` of the same answer, the one the plan and story tools use in this
 folder (section 7.2), with the `server token grant` command to fix it. An
 answer without `project` (an older binary, a repository configuration that
-does not load, or a git that does not answer in time) gives no such warning. In local mode, when `settings.json` sends Claude Code's
+does not load, or a git that does not answer in time or fails) gives no such warning. In local mode, when `settings.json` sends Claude Code's
 telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
@@ -480,15 +480,16 @@ panic there is logged without its value, and the listeners run.
 
 Such a line is written once for a session, and again when its text changes, not for each hook: as long as the same line for the same
 session is in the last 256 KiB of `hook.log`, no hook writes it again. The log is the only place where this is kept. The same holds for what the
-capture has to say of data of another repository that waits (section 4.2.1; `a waiting event goes on waiting`, `a line of the transcript waits`). No
-line has a path of the config folder; a file there has its name below it.
+capture has to say of data of another repository that waits (section 4.2.1; `a waiting event goes on waiting`, `a line of the transcript waits`). None of these
+lines has a path of the config folder; a file there has its name below it. Two older kinds of line of the capture are not among them: `catch-up: <error>` and
+`WAL flush: <error>` of a file below the config folder that cannot be read or written can have its path, and each hook writes them.
 
 **A call that cannot tell its repository** is one in which these steps ended without the
 repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
 strictest settings cannot be told. So is a background run that was due to ask for the settings
-of a repository without an answer here, and could not ask now for a reason that can pass, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
+of a repository without an answer here, and could not ask now for a reason that can pass, one in which the copy is there and cannot be read, or the folder `repositories` cannot and no answer came, one in which the copy has an answer that counts only with a yes for
 the checkout while `repositories-allowed.json` cannot be read, and a call during which the login
 changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
@@ -504,7 +505,7 @@ does not answer are no such case. In such a call, and in one in which
 - `context-warm`, `old-markers` and `codex-long-try` do nothing, so that the run sends
   nothing to the server and leaves what is kept of excluded sessions as it is;
 - the one line of the problem ends, in the background run, in `; the capture waits until a hook can
-  tell the repository`, or, for a file that cannot be read, in `; the capture waits until then`, after what ends it
+  tell the repository`, or, for a file or a folder that cannot be read, in `; the capture waits until then`, after what ends it
   (section 8, "A file that cannot be read").
 
 The next call that can tell its repository sends its event and the new lines of its
@@ -1507,7 +1508,7 @@ append is an error and a replay does nothing.
   was none. For a repository that has no answer of the server the server is asked first
   (section 8), and the answer counts in this call also when it cannot be written. After a lasting reason (section 2.6), as git that fails in a repository, the strictest settings apply too. The event stays in the log as it is, and the replay goes on with
   the next one, when that time is over, git or the file system of the folder does not answer, the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
-  excluded folders cannot be read; for the strictest settings, when any copy cannot be read.
+  excluded folders cannot be read; for the strictest settings, when any copy, or the folder `repositories`, cannot be read.
   When another folder turns out to be excluded than this call knew of, or the login changed during the call,
   all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for
   the first such event of a replay, without the folder, and in a hook once for a session (section 2.6).
@@ -3690,7 +3691,8 @@ pages agree; the self-hosted server has none and leaves the field out.
 URL it asked, and `project`, the slug the plan and story tools use in the
 working directory (section 7.2), which `hooks/check-setup` compares with
 `projects`. When the repository's configuration does not load, or
-`remote.project` is not set and git does not answer within 2 s, `project` is
+`remote.project` is not set and git does not tell whether the repository has an origin (it does not answer within 2 s, or it
+fails, as where it refuses the owner of the folder: section 2.6, "When git fails"), `project` is
 left out and a line on stderr says why; the exit code stays 0. Binaries from
 before the field leave it out too.
 
@@ -5456,13 +5458,19 @@ it and say `remove the file to end this`, with what is lost:
 | `repositories-folders.json`, the excluded folders | the folders are kept again at the next hook in each checkout; those of a checkout without one, and the retired ones, are not excluded until then |
 | `repositories-allowed.json`, the decisions about checkouts | the decisions must be made again |
 
+**The folder `repositories` can be such a thing too**: it is there, and this user cannot list it or read what is in it, as after a run as root or in a container that
+mounts the config folder. Copies that mask or exclude can be in it, so the data of each repository without an answer in hand waits, unless it can be told that there is no copy for it, as does all that goes by the strictest settings, and a command
+refuses, without asking the server. The same three places name the folder, and no file in it: `the folder repositories cannot be read (<why>); make the folder this user's again, or remove it and the copies are fetched
+again`, and that either usually needs the rights of whoever made it. A hook that gets an answer of the server goes by it all the same (the table above). When the folder can be read again, the next
+call sends what waited.
+
 **The strictest settings.** For data of which nothing will ever tell the repository (section
 4.2.1 has the cases), or not before someone repairs something (section 2.6, "A lasting reason"), a hook takes the machine's own configuration with the excluded folders, and
 on top of it the most care that any copy on this machine asks for: `redactAtCapture` is on when one sets
 it, `captureContent` and `captureLinks` are off when one turns them off, and the `redactPatterns` of
 all are joined. So it is with `codeSync` and `codeSyncExclude`, and `codeSyncMaxFileBytes` is the smallest of all when that is below the machine's own. Environment variables still win. It counts each copy for the present server and login
 that has an answer, however old, and also without the yes of its checkout, and an answer that this call has and could not write. Without one the machine's
-own configuration is left. When a copy or the excluded folders cannot be read, the data waits. What a repository sets that this
+own configuration is left. When a copy, the folder `repositories` or the excluded folders cannot be read, the data waits. What a repository sets that this
 machine could never fetch does not apply to such data. The policy of the account still does: it is in the
 machine's own configuration (`session config-pull`), and the server applies it to what it takes.
 
@@ -5920,14 +5928,14 @@ waits"): without an answer of the server it asks first, for at most 1.8 s, but n
 apply, for want of a yes. Where the data of a hook would wait, it stores and sends nothing and
 fails with `StorageError`, exit 10, and a message `nothing was stored or sent: <reason>`. The reasons are
 those of section 2.6, "A call that cannot tell its repository", and `repositories-folders.json` that cannot be read, also in
-a folder in no repository. For a file that cannot be read the message names it and says what removing it does (section 8).
+a folder in no repository. For a file that cannot be read the message names it and says what removing it does, and for the folder `repositories` what ends that (section 8).
 
 | Goes by this rule | The folder |
 |---|---|
 | `session import`, `backfill`, `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
 | `session memory remember`; `memory edit` without `--project` | `--cwd`, else the working directory |
 | `session memory run`, `digest` (not with `--show` or `--engine none`, nor when a stored digest answers), `memory edit --project`, `memory import` | those that their data names (below) |
-| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason names its file |
+| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason names its file, or the folder `repositories` |
 | `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
 | the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
 | the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1), also when `remember` names a `project`: a key does not say whose settings apply, so it fails where that folder cannot be told. The reason is the tool's error; for the snapshot it is in the server's log |

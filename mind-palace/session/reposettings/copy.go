@@ -256,7 +256,7 @@ func (s Store) lastNumber() (uint64, error) {
 	}
 	files, err := os.ReadDir(filepath.Join(s.Dir, copiesName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, err
+		return 0, unreadableCopies(err)
 	}
 	var last uint64
 	for _, file := range files {
@@ -279,7 +279,8 @@ func (s Store) lastNumber() (uint64, error) {
 // only these give the copy the number n. Any other outcome writes what it changes and
 // leaves the number, so that it does not shut out the answer of an earlier fetch. In the
 // place of a copy that cannot be read it writes nothing, since one without settings would say
-// that nothing is set there, and keeps the time of the request (FailedLately).
+// that nothing is set there, and keeps the time of the request (FailedLately), but not where
+// the folder of the copies cannot be read either: Unreadable says that.
 func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
@@ -303,6 +304,9 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		return stored, false, unlocked
 	}
 	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+		if _, hidden := s.There(slug); hidden != nil {
+			return stored, false, nil
+		}
 		return stored, false, s.writeFailure(slug, Failure{Identity: started, At: s.now()})
 	}
 	if next.Fetch = n; !answered {

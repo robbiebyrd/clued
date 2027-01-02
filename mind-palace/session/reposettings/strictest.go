@@ -20,14 +20,15 @@ import (
 // The largest file for that is the smallest of all. A copy counts whether or not its checkout
 // has a yes, and after its Lifetime, as its values that tighten do; so does one of Unkept. The
 // excluded folders are the machine's own and those of Folders. The error, an Unreadable, is
-// for a copy, or the folders, that cannot be read: there could be more to ask for.
+// for a copy, the folder of them, or the folders, that cannot be read: there could be more to
+// ask for.
 func (s Store) Strictest(configPath string, id Identity) (session.Config, error) {
 	if err := s.checkDir(); err != nil {
 		return session.Config{}, err
 	}
 	files, err := os.ReadDir(filepath.Join(s.Dir, copiesName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return session.Config{}, errors.New("the copies of the repository settings cannot be listed")
+		return session.Config{}, unreadableCopies(err)
 	}
 	folders, err := s.Folders(id)
 	if err != nil {
@@ -45,11 +46,11 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 	var fileBytes int64 // the smallest, 0 for none
 	for _, slug := range slices.Compact(slugs) {
 		c, err := s.read(slug)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // it went away
-		}
 		if err != nil {
-			return session.Config{}, unreadableCopy(slug)
+			if err := s.Unreadable(slug); err != nil {
+				return session.Config{}, err
+			}
+			continue // it went away
 		}
 		if c.Identity != id || c.LastAnswered.IsZero() {
 			continue

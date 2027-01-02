@@ -823,8 +823,8 @@ func (a *App) askForRepo(ctx context.Context, place repoPlace, id reposettings.I
 
 // copyThere reports whether there is a file of a copy for slug, or that cannot be told.
 func (a *App) copyThere(slug string) bool {
-	_, err := os.Lstat(a.repoStore().Path(slug))
-	return !errors.Is(err, fs.ErrNotExist)
+	there, err := a.repoStore().There(slug)
+	return there || err != nil
 }
 
 // unread is why the state of a repository cannot be taken for what is set there:
