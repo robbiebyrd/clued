@@ -1944,17 +1944,27 @@ every event (`session/catchup`). For Codex, section 4.4.2 takes the place of thi
 one. State lives under
 `~/.claude/plugins/data/clued/catchup/`: `<session_id>.lock` (created
 exclusively, with the process id and the time of its run as its content; stale
-after a minute; a held lock skips the run) and `<session_id>.json`:
+after a minute; a held lock skips the run, but for the session's last one, "Whose settings" below) and `<session_id>.json`:
 
 ```json
 {"offset": 0, "seq": 0, "artifacts": {"<key>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}, "refused": {"<key>": true},
  "moved": true,
+ "names": {"read": {"<transcript>": {"to": 0, "mark": "<hash>"}},
+           "found": {"<name>": {"lines": [{"in": "<transcript>", "at": 0, "result": true}], "last": 1, "part": true}}, "lost": true},
  "looked": {"rules": "<hash of excludePaths>", "reading": 1, "files": {"<path below projectsDir>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}}}
 ```
 
 `moved` is there once lines of the session, its subagents' too, were of folders with more than one set of
 settings ("Whose settings" below), or when it could not be told whether they were. It stays. An older version ignores it and leaves it out of what it writes;
 without it a run goes by what it sees itself.
+
+`names` is for finding the line that refers to a file ("Whose settings" below). `read` is up to which byte each transcript was
+looked through (`""` is the session's own, a subagent's has its key in `artifacts`), with a hash of the first and the last KiB before
+it. `found` is the names that lines have, also of files that are not there yet, and where: the first line of a transcript with
+the name, and the first with the `result` of the call. It holds no text of a line. So a run reads only what is new. A transcript that shrank or was replaced is
+read from the start once, and so are all when `names` cannot be read or is missing, as an older version leaves it out. Of the names
+without a file about the newest 1,000 stay, half of them calls without a result. A file whose name was let go is one that no line
+names. `lost` says that an open call was let go; a call whose result comes after that is `part`, and its file goes under the strictest settings.
 
 `looked`, only with `excludePaths`, is how far each file of the session was looked through
 ("Excluded folders" below). It has `"unresolved": "<places>"` when patterns did not resolve then (section
@@ -1998,7 +2008,7 @@ stays that of the file: for a transcript also the files of the session wait, for
 of that file. It is one note, without the folder. The session's record and its links go by the repository of the hook's own event.
 
 A blob names no folder, and goes with the line that refers to it, which the run looks for in the
-transcripts of the session and of its subagents:
+transcripts of the session and of its subagents, from where the last look ended (`names` above):
 
 | Blob | The line |
 |---|---|

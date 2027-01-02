@@ -31,6 +31,11 @@ type Folders struct {
 	// Last says that no later pass comes for the session, so that no line is waited for any
 	// more. A line that is there and not stored still holds its file back.
 	Last bool
+	// Names is what the passes before found of the names of files, and this one adds to; nil
+	// for none. Kept is called, when it is set, each time there is more to keep of it: a
+	// long transcript can take more than one pass.
+	Names *Names
+	Kept  func()
 }
 
 // errLineFirst is why a blob waits for a line that is not stored. It is no failure: a
@@ -47,14 +52,15 @@ var errLineFirst = errors.New("the line that names it is not stored")
 //     folder of the line before it,
 //   - the meta file of a subagent with the first line of its transcript.
 //
-// They are looked for in the transcripts (lookForNames), and not only in what this pass
-// stores: a blob can have waited, or failed, since its line was.
+// They are looked for in the whole transcripts (lookForNames), and not only in what this
+// pass stores: a blob can have waited, or failed, since its line was.
 type blobLines struct {
 	lines []lineAt
 	// due says that the line with the result of the call can still come, and name another
 	// folder than the others.
 	due bool
-	// unread says that there is none in the transcripts that could be read in time.
+	// unread says that there can be one more: not all transcripts could be read in time, or
+	// it was found and let go (Names).
 	unread bool
 }
 
@@ -64,6 +70,7 @@ type lineAt struct {
 	offset int64
 	line   any
 	stored bool
+	result bool // it has the result of the call; only told of a line that is not complete
 }
 
 // blobStore is the store for the blob in the file at path, which was written at mtime. The
@@ -96,7 +103,7 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 		}
 		store = to
 	}
-	if store != nil && !of.due {
+	if store != nil && !of.due && !of.unread {
 		return store, nil
 	}
 	// The line that is missing can be the one with which the session moves, so that it
@@ -138,7 +145,18 @@ func (m *mirror) linesOf(key, path string) (blobLines, error) {
 		m.looked = true
 		m.named, m.namedErr = m.lookForNames()
 	}
-	return m.named[key], m.namedErr
+	if m.namedErr != nil {
+		return blobLines{}, m.namedErr
+	}
+	of, err := m.named.of(m, key)
+	if errors.Is(err, errNoSuchLine) && m.folders.Names != nil && !m.again {
+		*m.folders.Names, m.again = Names{}, true
+		if m.named, m.namedErr = m.lookForNames(); m.namedErr != nil {
+			return blobLines{}, m.namedErr
+		}
+		of, err = m.named.of(m, key)
+	}
+	return of, err
 }
 
 // atWork is how long before a file was written the last line of the subagent that wrote
@@ -220,109 +238,118 @@ const clockSlack = int64(2 * time.Second)
 // olderLook is the time for the transcripts that were not written since.
 var olderLook = time.Second * timescale.Factor
 
-// lookForNames finds the lines for the blobs of this pass, by their keys. It reads the
-// session's transcript, and those of the subagents that were written since the oldest of
-// the files: a session can have a thousand more. Those it reads only for a file that no
-// line named, for as long as olderLook, since a copied file has another time. One that is
-// not found in that time is unread.
-func (m *mirror) lookForNames() (map[string]blobLines, error) {
+// lookForNames finds the lines for the blobs of this pass, by what a line says of them. It
+// reads what is new in the session's transcript, and in those of the subagents that were
+// written since the oldest of the files: a session can have a thousand more. Those it reads
+// only for a file that no line named, for as long as olderLook, since a copied file has
+// another time. One that is not found in that time is unread.
+func (m *mirror) lookForNames() (*nameLook, error) {
 	for _, dir := range m.keep {
 		if strings.HasPrefix(dir, subagentsDir+"/") {
 			return nil, errors.New("a folder of subagents cannot be listed")
 		}
 	}
-	l := nameLook{keys: map[string][]string{}, lines: map[string][]lineAt{}, results: map[string]bool{}}
-	oldest := int64(math.MaxInt64)
+	l := &nameLook{names: m.folders.Names, main: m.folders.Main.path, rest: map[string][]lineAt{}}
+	if l.names == nil {
+		l.names = &Names{}
+	}
+	wanted, oldest := map[string]bool{}, int64(math.MaxInt64)
 	for _, f := range m.changed {
-		if name := filepath.Base(f.path); strings.HasPrefix(f.key, toolResultsDir+"/") || strings.HasPrefix(f.key, fileHistoryKey+"/") {
-			if id, is := callID(name); is {
-				name = id
-			}
-			l.keys[name] = append(l.keys[name], f.key)
+		if strings.HasPrefix(f.key, toolResultsDir+"/") || strings.HasPrefix(f.key, fileHistoryKey+"/") {
+			wanted[nameOf(f.key)] = true
 			oldest = min(oldest, f.st.MTime)
 		}
 	}
-	if err := l.in(m.ctx, transcript{path: m.folders.Main.path, sent: m.folders.Sent}); err != nil {
+	for key := range l.names.Read {
+		if _, there := m.transcripts()[key]; !there && key != "" {
+			l.names.forget(key)
+		}
+	}
+	in := func(ctx context.Context, key string, t transcript) error {
+		kept := m.folders.Kept
+		if kept == nil {
+			kept = func() {}
+		}
+		return l.names.readOn(ctx, key, t, func(name string) bool { return wanted[name] },
+			func(name string, line lineAt) { l.rest[name] = append(l.rest[name], line) }, kept)
+	}
+	if err := in(m.ctx, "", transcript{path: l.main}); err != nil {
 		return nil, err
 	}
-	var older []transcript
-	for _, t := range m.transcripts() {
+	older := map[string]transcript{}
+	for key, t := range m.transcripts() {
 		if t.mtime < oldest-clockSlack {
-			older = append(older, t)
-		} else if err := l.in(m.ctx, t); err != nil {
+			older[key] = t
+		} else if err := in(m.ctx, key, t); err != nil {
 			return nil, err
 		}
 	}
-	unread := false
-	if len(l.lines) < len(l.keys) {
+	found := func(name string) bool { return l.names.Found[name] != nil || l.rest[name] != nil }
+	for name := range wanted {
+		if found(name) {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(m.ctx, olderLook)
 		defer cancel()
-		for _, t := range older {
-			if err := l.in(ctx, t); err != nil {
-				unread = true
+		for key, t := range older {
+			if err := in(ctx, key, t); err != nil {
+				l.unread = true
 				break
 			}
 		}
+		break
 	}
-	if err := m.ctx.Err(); err != nil {
-		return nil, err
-	}
-	named := map[string]blobLines{}
-	for name, keys := range l.keys {
-		_, call := callID(name)
-		of := l.lines[name]
-		for _, key := range keys {
-			named[key] = blobLines{lines: of, due: call && !l.results[name], unread: unread && len(of) == 0}
-		}
-	}
-	return named, nil
+	return l, m.ctx.Err()
 }
 
-// nameLook is a look for lines that name blobs.
+// nameOf is what a line says of the blob with the key.
+func nameOf(key string) string {
+	name := key[strings.LastIndexByte(key, '/')+1:]
+	if id, is := callID(name); is {
+		return id
+	}
+	return name
+}
+
+// nameLook is what a pass found of the names of its blobs.
 type nameLook struct {
-	keys    map[string][]string // of the blobs, by what a line says of them
-	lines   map[string][]lineAt
-	results map[string]bool // the calls with a line that has the result
+	names *Names
+	main  string              // the session's transcript
+	rest  map[string][]lineAt // in lines that are not complete
+	// unread says that not all transcripts were read, for a name that none has.
+	unread bool
 }
 
-// in looks in one transcript.
-func (l *nameLook) in(ctx context.Context, t transcript) error {
-	first, result := map[string]bool{}, map[string]bool{}
-	return eachBlock(ctx, t.path, func(block []byte, offset int64) {
-		type hit struct {
-			at   int // where the line begins
-			name string
+// of is the lines for the blob with the key. The error is errNoSuchLine when Names is not
+// of these transcripts.
+func (l *nameLook) of(m *mirror, key string) (blobLines, error) {
+	name := nameOf(key)
+	found, rest := l.names.Found[name], l.rest[name]
+	if found == nil {
+		found = &foundName{}
+	}
+	of := blobLines{unread: found.Part || l.unread && len(found.Lines)+len(rest) == 0}
+	_, call := callID(name)
+	of.due = call && !found.hasResult() && !slices.ContainsFunc(rest, func(l lineAt) bool { return l.result })
+	for _, at := range found.Lines {
+		t := transcript{path: l.main, sent: m.folders.Sent}
+		if at.In != "" {
+			t = m.transcripts()[at.In]
 		}
-		var hits []hit
-		namesIn(block, func(at int, name []byte) {
-			if len(l.keys[string(name)]) > 0 {
-				hits = append(hits, hit{bytes.LastIndexByte(block[:at], '\n') + 1, string(name)})
-			}
-		})
-		slices.SortStableFunc(hits, func(a, b hit) int { return cmp.Compare(a.at, b.at) })
-		for _, h := range hits {
-			text := block[h.at : h.at+bytes.IndexByte(block[h.at:], '\n')]
-			hasResult := false
-			if _, call := callID(h.name); call && !result[h.name] && bytes.Contains(text, []byte(`"tool_use_id":"`+h.name+`"`)) {
-				fields, _ := DecodeLine(string(text)).(map[string]any)
-				hasResult = fields["type"] == "user"
-			}
-			if first[h.name] && !hasResult {
-				continue
-			}
-			first[h.name] = true
-			if hasResult {
-				result[h.name], l.results[h.name] = true, true
-			}
-			begin := offset + int64(h.at)
-			l.lines[h.name] = append(l.lines[h.name], lineAt{path: t.path, offset: begin, line: DecodeLine(string(text)), stored: begin+int64(len(text)) < t.sent})
+		text, err := lineWith(t.path, at.At, name)
+		if err != nil {
+			return blobLines{}, err
 		}
-	})
+		of.lines = append(of.lines, lineAt{path: t.path, offset: at.At, line: DecodeLine(text), stored: at.At+int64(len(text)) < t.sent})
+	}
+	of.lines = append(of.lines, rest...)
+	return of, m.ctx.Err()
 }
 
-// eachBlock reads the file at path in blocks of whole lines; the last one is ended when it
-// is not complete. A file that is not there has none.
-func eachBlock(ctx context.Context, path string, visit func(block []byte, offset int64)) error {
+// eachBlock reads the file at path from the offset from on in blocks of whole lines. The
+// last line comes alone, as not whole and with an end, when it is not complete. A file that is
+// not there has none.
+func eachBlock(ctx context.Context, path string, from int64, visit func(block []byte, offset int64, whole bool)) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -331,7 +358,10 @@ func eachBlock(ctx context.Context, path string, visit func(block []byte, offset
 		return err
 	}
 	defer f.Close()
-	buf, have, offset := make([]byte, 1<<20), 0, int64(0)
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return err
+	}
+	buf, have, offset := make([]byte, 1<<20), 0, from
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -344,7 +374,7 @@ func eachBlock(ctx context.Context, path string, visit func(block []byte, offset
 		if err == io.EOF {
 			if have > 0 {
 				buf[have] = '\n'
-				visit(buf[:have+1], offset)
+				visit(buf[:have+1], offset, false)
 			}
 			return nil
 		}
@@ -353,7 +383,7 @@ func eachBlock(ctx context.Context, path string, visit func(block []byte, offset
 		}
 		if end := bytes.LastIndexByte(buf[have-n:have], '\n') + 1; end > 0 {
 			end += have - n
-			visit(buf[:end], offset)
+			visit(buf[:end], offset, true)
 			offset += int64(end)
 			have = copy(buf, buf[end:have])
 		}

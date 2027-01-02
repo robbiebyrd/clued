@@ -2,6 +2,7 @@ package catchup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -644,4 +645,37 @@ func TestAtTheEndOfASessionItsFilesWaitNoMore(t *testing.T) {
 		time.AfterFunc(200*time.Millisecond, lock.Release)
 		b.want("the end waits for it", "own image-1.png")
 	})
+}
+
+// The next hook goes on where this one stopped, and what it cannot use of that is no harm.
+func TestTheLookForLinesIsKeptInTheState(t *testing.T) {
+	b := newBlobRun(t)
+	path := filepath.Join(b.stateDir, b.sid+".json")
+	write(t, b.transcript, ends("toolu_a", "/own", "/b")+says("/b", resultIn("b.txt")))
+	b.result("none.txt")
+	b.want("the first run", " none.txt")
+	info, err := os.Stat(b.transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := loadState(path); err != nil || st.Names == nil || st.Names.Read[""].To != info.Size() || st.Names.Found["b.txt"] == nil {
+		t.Errorf("state = %+v, %v; want the transcript read to %d and the name of a file to come", st.Names, err, info.Size())
+	}
+	b.result("b.txt")
+	b.want("a file that came after its line", "/b b.txt")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	state["names"] = json.RawMessage(`"of another version"`)
+	if raw, err = json.Marshal(state); err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, string(raw))
+	b.resultOf("toolu_a.txt", 0)
+	b.want("names that cannot be read", " toolu_a.txt")
 }

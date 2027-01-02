@@ -1,6 +1,7 @@
 package tail
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -87,7 +88,10 @@ func TestEachBlockHasWholeLines(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := ""
-		err := eachBlock(t.Context(), path, func(block []byte, offset int64) {
+		err := eachBlock(t.Context(), path, 0, func(block []byte, offset int64, whole bool) {
+			if last := strings.HasPrefix(string(block), "29z"); whole == (last && end == "") || !whole && bytes.Count(block, []byte("\n")) != 1 {
+				t.Errorf("the block at %d is whole: %v", offset, whole)
+			}
 			if int(offset) != len(got) || block[len(block)-1] != '\n' {
 				t.Errorf("a block of %d bytes at %d after %d", len(block), offset, len(got))
 			}

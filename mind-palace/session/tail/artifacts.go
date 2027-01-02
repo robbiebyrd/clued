@@ -258,7 +258,8 @@ type mirror struct {
 	routers  map[string]*Router // those that the subagents' lines went by, by the keys of their files
 	cutOff   bool               // a subagent's transcript was not read to its end
 	looked   bool
-	named    map[string]blobLines // what lookForNames found
+	again    bool      // it looked from the start, as what was kept did not fit
+	named    *nameLook // what lookForNames found
 	namedErr error
 	// subagents is what transcripts found.
 	subagents map[string]transcript

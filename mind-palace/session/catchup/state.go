@@ -30,6 +30,10 @@ type state struct {
 	// leaves it out of what it writes: a session without it has stayed when what a run sees
 	// of it says so (tail.Folders).
 	Moved bool `json:"moved,omitempty"`
+	// Names is what the transcripts say of the files of the session, and how far they were
+	// read for it (tail.Folders.Names). Without it, as an older clued leaves it, they are
+	// read from the start once.
+	Names *tail.Names `json:"names,omitempty"`
 }
 
 func loadState(path string) (state, error) {

@@ -265,7 +265,10 @@ func pushArtifacts(ctx context.Context, store session.Store, p Paths, route *tai
 	st, before := s.st, s.st.Artifacts
 	var folders *tail.Folders
 	if p.StoreFor != nil {
-		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved, Last: p.Last}
+		if st.Names == nil {
+			st.Names = &tail.Names{}
+		}
+		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved, Last: p.Last, Names: st.Names, Kept: s.saveDue}
 	}
 	st.Artifacts = maps.Clone(before)
 	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, folders, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
