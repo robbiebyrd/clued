@@ -5309,7 +5309,7 @@ run:
 - in the background run of any event, when there is no copy, or the copy is of
   another server or login, or the last request ended more than 10 minutes ago. While the
   copy has no answer since the server gave none (a 5xx, no answer in time), each such run asks
-  again. After a 401 or 403 the client waits the 10 minutes, and after a 404 that left the copy
+  again once a minute has passed (below). After a 401 or 403 the client waits the 10 minutes, and after a 404 that left the copy
   without an answer an hour.
 
 The background run also asks for another repository before it sends something of it (a waiting
@@ -5326,6 +5326,12 @@ repository has had an answer (below). One with an answer, however old, is used a
 Commands and MCP servers ask for the repository of their working directory (section 9, "The settings of the repository"):
 in a detached process of its own when the copy is missing or the last request ended more than 10
 minutes ago, and, before they store or send what sessions hold, in the process itself, by the rule of the paragraph above.
+
+After a request that brought no answer (a 5xx, no answer in time, a broken connection) nothing on this machine asks for the
+settings of that repository again for one minute: no hook, not the one of a session start either, no command and no tool.
+Within the minute each goes on as if it had asked and got no answer in time (the table below). The time is in the copy
+(`checked` with `failed`), and for a copy that cannot be read in `<config dir>/repositories/<slug>.failed`; another
+login does not count it, and neither does a machine on which the copy was removed since.
 
 So on a linked machine these contact the server for a repository's settings, and tell it the name of the project (its slug):
 
@@ -5366,7 +5372,7 @@ answer would apply, and nothing waits for one. When the decisions about checkout
 
 A copy that is there and cannot be read may have had settings that protect. Only the server's own word (an answer, or a 401,
 403 or 404 with the envelope) replaces it; after a request that brought none the file stays as it is, and the data of the repository
-waits, its own hooks' too. Each of their background runs asks again. Removing the file ends the wait too, and then the machine's own configuration applies until the server answers. The
+waits, its own hooks' too. Their background runs ask again, at most once a minute. Removing the file ends the wait too, and then the machine's own configuration applies until the server answers. The
 data waits as well when the copy has an answer that counts only with a yes for the checkout, and the decisions cannot be read.
 
 When the login changes during a call, all of the call waits, whatever copy is there: it was prepared for a login that the
@@ -5911,7 +5917,7 @@ directory by default):
 server or login), `undecided` (only a yes for the checkout would make it count), `fresh` or `expired` (older than 24
 hours). `last_answered` is when the server last gave or confirmed the answer, `null` for never. `refresh` is there only with `--refresh`, which asks the
 server first, for at most 10 seconds, and says what came of it, or why nothing was asked: local mode, a
-machine that is not linked, a folder in no repository or in the machine's own `excludePaths`. In a checkout
+machine that is not linked, a request less than a minute ago that brought no answer, a folder in no repository or in the machine's own `excludePaths`. In a checkout
 that needs a yes and has none it asks and keeps the answer, and `refresh` adds that nothing of it applies there.
 `problem`, else left out, is what could not be read or told; with `--refresh` it is in `hook.log` too. The
 exit code is 0 in all these cases. Neither holds the token, a text of the answer or the path of a folder.

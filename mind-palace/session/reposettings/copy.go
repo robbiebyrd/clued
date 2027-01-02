@@ -26,6 +26,10 @@ import (
 // without an answer.
 const NotFoundWait = time.Hour
 
+// RetryAfter is how long this machine does not ask for the settings of a repository again
+// after a request that brought no answer: its hooks would each wait for a server that is away.
+const RetryAfter = time.Minute
+
 // defaultLockWait is the LockWait of a Store that names none.
 const defaultLockWait = 500 * time.Millisecond
 
@@ -98,6 +102,7 @@ type Copy struct {
 	Fetch         uint64    `json:"fetch"`                    // the number of the last fetch whose outcome was the server's own word on this copy
 	LastAnswered  time.Time `json:"last_answered,omitzero"`   // when the server last gave or confirmed Answer
 	Checked       time.Time `json:"checked,omitzero"`         // when a fetch last ended, also one that failed
+	Failed        bool      `json:"failed,omitempty"`         // the fetch at Checked brought no answer
 	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404 that left no answer: when to ask again
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
@@ -241,8 +246,8 @@ func (s Store) lastNumber() (uint64, error) {
 // The server's own word is Fresh, Gone, NotFound and a Same that confirmed the answer:
 // only these give the copy the number n. Any other outcome writes what it changes and
 // leaves the number, so that it does not shut out the answer of an earlier fetch. In the
-// place of a copy that cannot be read it writes nothing: one without settings would say
-// that nothing is set there.
+// place of a copy that cannot be read it writes nothing, since one without settings would say
+// that nothing is set there, and keeps the time of the request (FailedLately).
 func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identity, current func() (Identity, bool), o Outcome) (Copy, bool, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
@@ -262,7 +267,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	}
 	next, answered := stored.after(o, started, s.client(), s.now())
 	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
-		return stored, false, nil
+		return stored, false, s.writeFailure(slug, Failure{Identity: started, At: s.now()})
 	}
 	next.Fetch = stored.Fetch
 	if answered {
@@ -322,8 +327,47 @@ func (c Copy) after(o Outcome, id Identity, client string, now time.Time) (next 
 			c.LastAnswered, answered = now, true
 		}
 	}
-	c.Checked = now
+	c.Checked, c.Failed = now, o.Kind == Failed
 	return c, answered
+}
+
+// Failure is a request that brought no answer, in a file of its own beside a copy that
+// cannot be read and must stay.
+type Failure struct {
+	Identity Identity  `json:"identity"`
+	At       time.Time `json:"at"`
+}
+
+func (s Store) failurePath(slug string) string {
+	return filepath.Join(s.Dir, copiesName, slug+".failed")
+}
+
+// writeFailure writes f for slug; the caller holds the lock.
+func (s Store) writeFailure(slug string, f Failure) error {
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	return statefile.WriteFile(s.failurePath(slug), data)
+}
+
+// FailedLately reports whether a request of the login id for the settings of slug brought
+// no answer less than RetryAfter ago. Whoever would ask takes that for the outcome of its
+// own request. Where the copy was removed, the next one asks at once.
+func (s Store) FailedLately(slug string, id Identity) bool {
+	var f Failure
+	if c, err := s.read(slug); err == nil {
+		if !c.Failed {
+			return false
+		}
+		f = Failure{c.Identity, c.Checked}
+	} else if !session.SafeID(slug) || s.checkDir() != nil || errors.Is(err, fs.ErrNotExist) {
+		return false
+	} else if data, err := os.ReadFile(s.failurePath(slug)); err != nil || json.Unmarshal(data, &f) != nil {
+		return false
+	}
+	now := s.now()
+	return f.Identity == id && !f.At.After(now) && now.Sub(f.At) < RetryAfter
 }
 
 // holds reports whether a still sets m's key to its value from its source.
@@ -421,7 +465,11 @@ func (s Store) write(slug string, c Copy) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return statefile.WriteFile(path, data)
+	if err := statefile.WriteFile(path, data); err != nil {
+		return err
+	}
+	_ = os.Remove(s.failurePath(slug)) // the copy has it
+	return nil
 }
 
 func (s Store) client() string {

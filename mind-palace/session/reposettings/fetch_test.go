@@ -236,6 +236,7 @@ func TestAPageThatIsNotTheServersClearsNothing(t *testing.T) {
 			want := read(t, s)
 			*now = now.Add(time.Hour)
 			want.Checked = *now // and not Fetch: nothing of the server came
+			want.Failed = name == "a 403 page"
 			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
 				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
@@ -428,7 +429,7 @@ func TestRenewGivesNothingOfAnotherLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, now := clock(t)
 			commit(t, s, 1, erin, fresh(answer("true", "project")))
-			want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now}
+			want := reposettings.Copy{Identity: dana, Fetch: 1, Checked: *now, Failed: name == "a failed fetch"}
 			if got := renew(t, s, serve(t, handler), dana); !reflect.DeepEqual(got, want) {
 				t.Errorf("Renew = %+v\nwant %+v", got, want)
 			}
@@ -461,7 +462,7 @@ func TestRenewRecordsAFetchThatRanOutOfTime(t *testing.T) {
 	s, now := clock(t)
 	want := commit(t, s, 1, dana, fresh(answer("true", "project")))
 	*now = now.Add(time.Hour)
-	want.Checked = *now // and not Fetch: an earlier fetch can still bring an answer
+	want.Checked, want.Failed = *now, true // and not Fetch: an earlier fetch can still bring an answer
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	got, written, err := s.Renew(ctx, serve(t, hang), slug, dana, linkedTo(&dana))

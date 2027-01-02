@@ -180,6 +180,35 @@ func keep(t *testing.T, app *App, slug string, answer reposettings.Answer, at ti
 	}
 }
 
+// aMinuteLater moves the last request for slug that brought no answer back in time, so that
+// the next one may ask.
+func aMinuteLater(t *testing.T, app *App, slug string) {
+	t.Helper()
+	store := app.repoStore()
+	path := store.Path(slug)
+	var was any
+	if c, ok := store.Read(slug); ok {
+		c.Checked = c.Checked.Add(-reposettings.RetryAfter)
+		was = c
+	} else {
+		path = strings.TrimSuffix(path, ".json") + ".failed"
+		raw, err := os.ReadFile(path)
+		var f reposettings.Failure
+		if err != nil || json.Unmarshal(raw, &f) != nil {
+			t.Fatalf("no request for %s failed: %v", slug, err)
+		}
+		f.At = f.At.Add(-reposettings.RetryAfter)
+		was = f
+	}
+	raw, err := json.Marshal(was)
+	if err == nil {
+		err = statefile.WriteFile(path, raw)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // repoLog is the lines of app's hook.log.
 func repoLog(t *testing.T, app *App) []string {
 	t.Helper()
@@ -2151,6 +2180,7 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 		hookIn(t, r.configPath, blog)
 		runRelay(t, r.configPath, `{"hook_event_name":"PostToolUse","session_id":"sid-z","cwd":"`+blog+`"}`)
 		asked := r.answers(blogSlug, strict, 0)
+		aMinuteLater(t, appFor(r.configPath), blogSlug)
 		waits(r)
 		r.event("PostToolUse", shop, "ls")
 		strictly(t, r)
@@ -2765,6 +2795,45 @@ func TestFoldersThatCannotBeKeptHoldNothingBack(t *testing.T) {
 	}
 }
 
+// Each hook would else wait for it, and ask it again.
+func TestAServerThatIsAwayIsAskedOnceAMinute(t *testing.T) {
+	blog, strict := checkout(t, blogOrigin), repoAnswer(blogSlug, nil)
+	t.Run("the hook's own repository", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		asked := r.answers(blogSlug, strict, http.StatusInternalServerError)
+		four := func() {
+			for range 4 {
+				hookIn(t, r.configPath, blog) // the agent waits for this one, and not for the next
+				r.event("PostToolUse", blog, "ls")
+			}
+			r.waiting(0)
+			if out := runSessionConfig(t, r.configPath, "repo-settings", "--refresh", "--cwd", blog).stdout; !strings.Contains(out, "less than a minute ago") {
+				t.Errorf("repo-settings --refresh = %s", out)
+			}
+		}
+		for n := 1; n <= 2; n++ {
+			four()
+			if asked() != n {
+				t.Errorf("%d requests, want %d", asked(), n)
+			}
+			aMinuteLater(t, appFor(r.configPath), blogSlug)
+		}
+	})
+	t.Run("another repository", func(t *testing.T) {
+		r := newClaudeRelay(t, nil)
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		asked, shop := r.answers(blogSlug, strict, http.StatusInternalServerError), checkout(t, shopOrigin)
+		for i := range 4 {
+			r.wait(fmt.Sprint("sid-", i), blog, map[string]any{"prompt": "ls"})
+			r.event("PostToolUse", shop, "ls")
+			r.waiting(0)
+		}
+		if asked() != 1 {
+			t.Errorf("%d requests, want one", asked())
+		}
+	})
+}
+
 // The next call asks again, and does not wait until the last request is ten minutes old.
 func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 	const customer = "CUSTOMER-123"
@@ -2775,6 +2844,7 @@ func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 		r.answers(blogSlug, strict, http.StatusServiceUnavailable)
 		r.event("SessionStart", blog, "")
 		asked := r.answers(blogSlug, strict, 0)
+		aMinuteLater(t, appFor(r.configPath), blogSlug)
 		for range 2 {
 			r.event("PostToolUse", blog, customer)
 		}
@@ -2805,8 +2875,8 @@ func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 				r.requests()
 				r.event("PostToolUse", blog, "words "+customer)
 				r.waiting(i + 1)
-				if got := r.requests(); len(got) != 1 || asked() != i+1 {
-					t.Errorf("requests = %q, want that for the settings alone", got)
+				if got := r.requests(); len(got) != 1-i || asked() != 1 {
+					t.Errorf("requests = %q, want that for the settings alone, once in a minute", got)
 				}
 				if raw, _ := os.ReadFile(file); string(raw) != "{" {
 					t.Errorf("the copy = %s, want it as it was", raw)
@@ -2816,6 +2886,7 @@ func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 				}
 			}
 			r.answers(blogSlug, strict, 0)
+			aMinuteLater(t, appFor(r.configPath), blogSlug)
 			r.event("PostToolUse", blog, "ls")
 			r.waiting(0)
 			r.sentMasked("once there is an answer", claudeSession, 3, customer)

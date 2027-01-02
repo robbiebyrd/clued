@@ -172,8 +172,8 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 	starts := !background && ev.Kind == agenthook.KindSessionStart
 	renew := starts
 	if background {
-		// Without an answer each call asks again: until there is one the data goes out by the
-		// machine's own configuration.
+		// Without an answer each call asks again, a minute after the last request: until there
+		// is one the data goes out by the machine's own configuration.
 		c, has := a.repoStore().Read(place.project.Slug)
 		now := time.Now()
 		renew = c.Unanswered(has, now, id) || c.Stale(now, id)
@@ -321,10 +321,11 @@ const (
 	askLater                    // the request could not be sent now, and a later call can send it
 	askedNotKept                // the server answered, and that could not be written
 	asked                       // what the server said is in the copy, or it gave no answer
+	failedLately                // it gave no answer a moment ago (reposettings.RetryAfter), which counts as now
 )
 
-// sent reports whether there was a request.
-func (r renewal) sent() bool { return r == askedNotKept || r == asked }
+// sent reports whether there was a request, now or a moment ago.
+func (r renewal) sent() bool { return r == askedNotKept || r == asked || r == failedLately }
 
 // waitsFor reports whether the data of the repository at place waits after such a renewal:
 // there are settings for it that this machine does not have, or can be, and a later call
@@ -347,7 +348,7 @@ func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) b
 // for a folder that the machine's own excludePaths cover, and not now when that cannot be
 // told: not even the name of such a repository leaves the machine. Nor does it in an
 // engine's own run, which cannot ask now. A server that gave no answer is no error; the copy has
-// the time.
+// the time, and no call asks it again for reposettings.RetryAfter.
 func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.Identity) (how renewal, written bool, err error) {
 	own := a.ownSessionConfig()
 	current := func() (reposettings.Identity, bool) { return reposettings.IdentityOf(a.ownSessionConfig()) }
@@ -372,6 +373,9 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.I
 	}
 	if ctx.Err() != nil {
 		return askLater, false, fmt.Errorf("%w: the time was used up", reposettings.ErrAskLater)
+	}
+	if a.repoStore().FailedLately(place.project.Slug, id) {
+		return failedLately, false, nil
 	}
 	// The listeners' requests have shorter deadlines than an exchange may take, and
 	// share its token. When it fails, Renew finds out why and keeps or clears the copy.

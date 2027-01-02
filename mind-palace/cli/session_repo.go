@@ -464,9 +464,10 @@ expired (older than 24 hours: only what protects still applies).
 
 With --refresh it asks the server first, for at most 10 seconds, and refresh
 says what came of it, or why nothing was asked: in local mode, on a machine that
-is not linked, for a folder that the machine's own excludePaths cover, and for one
-in no git repository where nobody has allowed a project. In a checkout without an origin that nobody has allowed it
-asks, and says that nothing of the answer applies there. Commands and MCP servers start it in the background when the copy is
+is not linked, less than a minute after a request that brought no answer, for a
+folder that the machine's own excludePaths cover, and for one in no git
+repository where nobody has allowed a project. In a checkout without an origin
+that nobody has allowed it asks, and says that nothing of the answer applies there. Commands and MCP servers start it in the background when the copy is
 missing or older than 10 minutes. problem is there when something could not be
 read. The exit code is 0 in all these cases.`,
 		Args: cobra.NoArgs,
@@ -574,6 +575,8 @@ func refreshed(how renewal, c reposettings.Copy, id reposettings.Identity, began
 	switch {
 	case how == askLater || how == askNothing:
 		return "nothing was asked"
+	case how == failedLately:
+		return "nothing was asked, because the server gave no answer less than a minute ago"
 	case how == askedNotKept:
 		return "the server answered, and its answer could not be kept"
 	case !c.LastAnswered.Before(began):
