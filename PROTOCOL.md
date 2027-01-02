@@ -487,8 +487,9 @@ lines has a path of the config folder; a file there has its name below it. Two o
 
 One such line is about no problem on this machine. When the server gave no answer about a repository, and this machine has none from before for this server and
 login, the data goes out under the machine's own configuration (section 8, "When the data waits"), and the background run writes
-`the server gave no answer about the settings of <slug>, and this machine has none from before; what a session captures there goes out under the machine's own settings until the server answers`.
+`the server gave no answer about the settings of <slug>, and this machine has none from before; what a session captures there goes out under the machine's own settings`.
 It does so as long as the last request brought no answer, also in the minute in which nobody asks again, and for each such repository whose data the hook sends, one line for a session.
+Once the server answered no hook writes it, and the prime report has no such line any more. In a checkout that needs a yes and has none the data goes out under the machine's own configuration after the answer too, until there is a yes.
 A refusal (401, 403 or 404 of the server) is an answer, and so is the 404 of a server without the route, also when a later request brings none: there is no line then. There is
 none either in a folder that the configuration excludes, and with `CLUED_NO_CAPTURE=1`. A command writes no such line.
 
@@ -1061,10 +1062,10 @@ it away, and `cloudContext` only the guidance (and the notes of the prime report
   was recorded. The event that tells of a value, or that names a folder, goes by neither: not in the run that the agent waits for, not in its background run, whichever of the two
   comes first, and not for a waiting event or a file of another checkout that it sends. The same holds for every later hook call of the turn of that event (`turn_id` of Codex, `prompt_id` of Claude Code), whatever it sends.
   So Claude Code's session start and Codex's prompt that tell are
-  captured by the machine's own value, the prompt as an event and as a line of the transcript, which Codex can write after the hook has answered, and nothing of a folder that they name is sent in that turn.
+  captured by the machine's own value, the prompt as an event and as a line of the transcript, which Codex can write after the hook has answered, and nothing of a folder that they name is sent in that turn, but for the three cases of the next point.
   An event outside a turn, as a session start of Claude Code, holds its own two runs alone. A call that was running meanwhile goes without it too.
-- What is left: a line of that turn that no hook call of it sent goes out by the new value. That is so when the agent ends the turn without another hook call, and the line goes
-  with the next turn; when the next hook call of the turn comes more than 10 minutes after the telling; and when a hook of another Codex session, which sends the new lines of every rollout, comes first.
+- What is left: a line of that turn that no hook call of it sent goes out by the new value, also one from a folder that was named. That is so when the agent ends the turn without another hook call, and the line goes
+  with the next hook call of that session that is not of the turn, which is the first one of the next turn or the end of the session (Codex names no turn in `SessionEnd`); when the next hook call of the turn comes more than 10 minutes after the telling; and when a hook of another Codex session, which sends the new lines of every rollout, comes first.
   `session backfill`, which `hooks/session-start` starts beside the event, is a command of its own: it goes by what was told when it begins after the record.
 - For that the record names the event, by a hash of the agent, the kind, the session, the turn and the source of a start, its turn, by a hash of the agent, the session and the turn (left out without one), and the time. Both runs
   of an event have the same hash, and all events of a turn the same one of the turn. A record without the turn, as an older version writes it, holds the runs of its event alone. It holds a call back only within 10 minutes of the telling: a session that is resumed or compacted twice in that time has two

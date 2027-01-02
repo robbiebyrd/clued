@@ -479,8 +479,9 @@ clued cloud changed what leaves this machine in this repository: codeSync on (pr
   the prompt that told you is still captured with your own value, the prompt as an event and as a line of the
   transcript, because every hook of that turn goes by your own value. So does what clued sends with them,
   such as an event that was waiting.
-- A line of that turn can still go out with the new value: when the agent ends the turn without another hook, when the
-  next hook of the turn comes more than ten minutes later, or when a hook of another Codex session sends the line first.
+- A line of that turn can still go out with the new value in three cases: when the agent ends the turn without another
+  hook, so that the first hook of the next turn or the end of the session sends the line; when the next hook of the turn
+  comes more than ten minutes later; or when a hook of another Codex session sends the line first.
 - You see it again when a value in it is new or changes, or comes from another source. Your agent
   gets the line at each session start. Nothing that Clued Cloud sets turns it off.
 - To keep your own value, set the variable that the line names. It wins over the config file and
@@ -497,7 +498,7 @@ clued cloud changed what leaves this machine in this repository: codeSync on (pr
 **A folder that is captured again.** When Clued Cloud no longer excludes a folder, it stays
 excluded until a line of the same message has named it: `clued cloud no longer excludes
 "/src/shop/fixtures" on this machine; …`. The session start that showed you the line, or the whole turn of the prompt that did,
-sends nothing of the folder. From then on sessions in it are captured, also
+sends nothing of the folder, but for the same three cases as for a value (above). From then on sessions in it are captured, also
 those that were in it before; the import of older sessions that a start of Claude Code also begins
 can send them too when it begins after the line was shown. A line names ten folders at most, the next one the others.
 To keep a folder out, add it to your own `excludePaths` when you read the line: from the next hook on nothing more of it is captured,
@@ -549,9 +550,9 @@ report at a session start says it in its section `CLUED`, as `capture: waiting, 
 `capture: under the strictest settings this machine has, …`, with the reason.
 
 When the server cannot be asked about a repository that this machine never got settings
-for, your sessions there are captured under your own settings, until the server answers.
+for, your sessions there are captured under your own settings.
 clued says so in the report, as `capture: under the machine's own settings, …`, and in
-`hook.log`.
+`hook.log`, and no longer once the server answered.
 
 The reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or

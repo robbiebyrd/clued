@@ -17,7 +17,7 @@ import (
 // notKnown is what clued says of a project that the server gives no answer about.
 func notKnown(slug string) string {
 	return "the server gave no answer about the settings of " + slug + ", and this machine has none from before; " +
-		"what a session captures there goes out under the machine's own settings until the server answers"
+		"what a session captures there goes out under the machine's own settings"
 }
 
 const captureOwn = "capture: under the machine's own settings, "
