@@ -5884,6 +5884,9 @@ error on stderr, and the exit code is 10. Run the command again.
 | `digest` | the `cwd` in the record of each session of the period |
 | `memory import` | none |
 
+To them come, in every run, the folders of the text's projects that any of their sessions of this machine names, those whose own key, made as
+that of `--cwd`, is the project's. When `--cwd`, or the working directory where that is the folder, is of the project, it stands for it.
+
 Each is looked at by the rule above, so a repository without an answer is asked for, once in the run, and where the data of one would
 wait the command fails with that reason before an engine or an editor runs. Then:
 
@@ -5893,10 +5896,8 @@ wait the command fails with that reason before an engine or an editor runs. Then
 - **Content.** Where the strictest settings keep content, the text is stored. Where they say `captureContent: false`, for one
   repository or for the machine, it goes by the project that the text is of: the memory key (`memory.project`) of the note or the
   roll-up, and for a digest that of each session in it. What counts is the `captureContent` that applies in a folder of that
-  project, one whose own key, made as that of `--cwd`, is the project's. The `cwd` of a record is where the session's last event was and can be in another
-  project; it then says nothing about this one. When the folder that the command itself is for (`--cwd`, or the working
-  directory where that is the folder) is not of the project, the folders of the project that any of its sessions of this machine
-  names are looked at too. With `false` the text is stored empty, as that repository's own rule, and else as it is.
+  project. The `cwd` of a record is where the session's last event was and can be in another
+  project; it then says nothing about this one. With `false` the text is stored empty, as that repository's own rule, and else as it is.
 
 The command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is stored or replaced, when the strictest settings say
 `captureContent: false` and
@@ -5904,6 +5905,7 @@ The command fails with `StorageError`, exit 10, before an engine or an editor ru
 | What | The way out that the message names |
 |---|---|
 | no folder is of the project: its sessions are of other machines, or ended elsewhere or in a folder that is gone or on the network | for `memory run` and `edit`, `--cwd` with a checkout of it; none for `digest` |
+| git does not tell of a folder that was looked at which project it is of | none: run it again |
 | two such folders differ | for `memory run`, `--session` with `--cwd`; for `memory edit`, `--cwd`; none for `digest` |
 | two projects of one run come out differently, as a process stores by one value | for `memory run`, one project at a time with `--cwd`; for `digest`, `--project-path` or `--git-origin` |
 | the data names no project that could be told: `memory import`, a digest of a range that a stored digest of a day goes into | none |

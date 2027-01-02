@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -241,6 +242,147 @@ func TestACopyOfTheLastLookMasksToo(t *testing.T) {
 	}
 	if ofShop() != 1 || ofThird() != 0 {
 		t.Errorf("asked %d times for the project and %d for the other one", ofShop(), ofThird())
+	}
+}
+
+// A project's repository is asked for when a session of this machine names a checkout, also
+// one that needs no note, and nothing leaves content out.
+func TestARunLooksAtTheFoldersOfItsProject(t *testing.T) {
+	shop, plain := checkout(t, shopOrigin), t.TempDir()
+	for name, args := range map[string][]string{
+		"run --project": {"memory", "run", "--project", shopKey}, "run --all": {"memory", "run", "--all"},
+		"run --session, its hook": {"memory", "run", "--session", "s-2", "--cwd", plain}, "edit --project": {"memory", "edit", "--project", shopKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startIn(t, t.TempDir())
+			editing(t)
+			r, claude := engineRelay(t)
+			r.noted(shopKey, "note-1")
+			r.workedOn(shopOrigin, "s-1", shop, "")
+			r.workedOn(shopOrigin, "s-2", plain, "")
+			if err := r.backing.InsertHookEvent(t.Context(), session.Doc{"hook_event_name": session.MemoryEventName, "account_id": testAccount, "created_at": time.Now().UTC(), "session_id": "s-1",
+				"memory": session.Doc{"kind": "session-summary", "id": "session-summary/s-1", "project": shopKey, "text": "done", "hash": "h1", "day": time.Now().UTC().Format(time.DateOnly)}}); err != nil {
+				t.Fatal(err)
+			}
+			asked := r.answers(shopSlug, patterns(shopSlug), 0)
+			if got := runSessionConfig(t, r.configPath, args...); got.code != 0 || asked() != 1 {
+				t.Errorf("got %+v after %d requests, want one", got, asked())
+			}
+			if prompt := called(t, claude); strings.Contains(prompt, customer) || strings.Contains(r.notes(), customer) {
+				t.Errorf("the engine was sent %s, stored = %s; want both masked", prompt, r.notes())
+			}
+		})
+	}
+}
+
+// The folder whose settings say no text can be one of which git does not tell the origin at
+// that moment. It is not taken for a folder of another project.
+func TestAFolderWhoseProjectCannotBeToldIsNotPassedOver(t *testing.T) {
+	blog, clone := checkout(t, blogOrigin), checkout(t, blogOrigin)
+	writeIn(t, filepath.Join(clone, "mind-palace.config.yaml"), "remote:\n  project: other\n")
+	for git, does := range map[string]string{"hangs": "exec sleep 15", "fails": "exit 128"} {
+		for name, args := range map[string][]string{
+			"run --project": {"memory", "run", "--project", blogKey}, "edit --project": {"memory", "edit", "--project", blogKey}, "run --session": {"memory", "run", "--session", "s-1"},
+		} {
+			t.Run(name+", git "+git, func(t *testing.T) {
+				startIn(t, t.TempDir())
+				ran := editing(t)
+				r, claude := engineRelay(t)
+				app := appFor(r.configPath)
+				keep(t, app, blogSlug, repoAnswer(blogSlug, nil), time.Now())
+				keep(t, app, "other", withoutContent("other"), time.Now())
+				decide(t, app, clone, "other", withoutContent("other"), true)
+				r.workedOn(blogOrigin, "s-2", clone, "")
+				r.workedOn(blogOrigin, "s-1", blog, "")
+				r.noted(blogKey, "note-1")
+				gitThat(t, fmt.Sprintf(`case "$2 $3" in '%s remote') %s;; esac; exec %%s "$@"`, clone, does))
+				was := r.notes()
+				got := runSessionConfig(t, r.configPath, args...)
+				if got.code != 10 || called(t, claude) != "" || ran() || r.notes() != was || strings.Contains(got.stderr, clone) {
+					t.Errorf("got %+v and %s, want a refusal before anything ran", got, r.notes())
+				}
+			})
+		}
+	}
+}
+
+// A copy that cannot be read may ask for more than the others do, whichever repository it is of.
+func TestACopyThatCannotBeReadStopsEachText(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	day := time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)
+	for name, args := range map[string][]string{
+		"run": {"memory", "run", "--cwd", shop}, "run --all": {"memory", "run", "--all"}, "run --session": {"memory", "run", "--session", "s-1", "--cwd", shop},
+		"edit": {"memory", "edit", "--cwd", shop}, "digest": {"digest", "--day", day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startIn(t, shop)
+			ran := editing(t)
+			r, claude := engineRelay(t)
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			r.workedOn(shopOrigin, "s-1", shop, "")
+			r.noted(shopKey, "note-1")
+			damage(t, r.configPath, filepath.Join("repositories", blogSlug+".json"))
+			was := r.notes()
+			if got := runSessionConfig(t, r.configPath, args...); got.code != 10 || !strings.Contains(got.stderr, "cannot be read") || called(t, claude) != "" || ran() || r.notes() != was {
+				t.Errorf("got %+v and %s, want a refusal before anything ran", got, r.notes())
+			}
+		})
+	}
+}
+
+// The machine's own captureContent: false holds in each of its folders, and for a project
+// without one there is nothing to go by.
+func TestAMachineWithoutContentStoresItsTextsWithoutText(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	for name, tc := range map[string]struct {
+		args   []string
+		folder string // of the project's session, "" for none of this machine
+	}{
+		"run":                            {[]string{"memory", "run", "--cwd", shop}, shop},
+		"run --project":                  {[]string{"memory", "run", "--project", shopKey}, shop},
+		"run --project without a folder": {[]string{"memory", "run", "--project", shopKey}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startIn(t, t.TempDir())
+			claude := fakeClaude(t)
+			r := newClaudeRelay(t, map[string]any{"memory": map[string]any{"engine": "claude"}, "captureContent": false})
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			r.workedOn(shopOrigin, "s-1", tc.folder, "")
+			got := runSessionConfig(t, r.configPath, tc.args...)
+			text, stored := r.texts()["session-summary/s-1"]
+			if tc.folder == "" {
+				if got.code != 10 || stored || called(t, claude) != "" || !strings.Contains(got.stderr, shopKey) {
+					t.Errorf("got %+v and %q, want a refusal", got, r.texts())
+				}
+			} else if got.code != 0 || !stored || text != "" {
+				t.Errorf("got %+v and %q, want the note without text", got, r.texts())
+			}
+		})
+	}
+}
+
+// What an engine's agent remembers goes by what its run settled on, and not by the strictest
+// settings, which leave content out.
+func TestTheRunSettingsHaveTheContentThatTheRunKeeps(t *testing.T) {
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	for name, tc := range map[string]struct {
+		origin, folder string
+		keeps          bool
+	}{"the shop beside it": {shopOrigin, shop, true}, "the one without content": {blogOrigin, blog, false}} {
+		t.Run(name, func(t *testing.T) {
+			startIn(t, t.TempDir())
+			r, claude := engineRelay(t)
+			keep(t, appFor(r.configPath), blogSlug, withoutContent(blogSlug), time.Now())
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			r.workedOn(tc.origin, "s-1", tc.folder, "")
+			if got := runSessionConfig(t, r.configPath, "memory", "run", "--session", "s-1", "--cwd", tc.folder); got.code != 0 {
+				t.Fatalf("got %+v", got)
+			}
+			var s runSettings
+			if err := json.Unmarshal([]byte(envOf(t, claude, session.RunSettingsEnv)), &s); err != nil || s.CaptureContent == nil || *s.CaptureContent != tc.keeps {
+				t.Errorf("%s = %s, %v; want captureContent %v", session.RunSettingsEnv, envOf(t, claude, session.RunSettingsEnv), err, tc.keeps)
+			}
+		})
 	}
 }
 
