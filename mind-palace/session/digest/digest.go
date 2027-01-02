@@ -46,6 +46,8 @@ type Digest struct {
 	ReportTokens int       `json:"report_tokens"`
 	Cached       bool      `json:"cached"`
 	CreatedAt    time.Time `json:"created_at"`
+	// Skipped names the digests that stay as they are, and why (keepsText). It is not stored.
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // An Engine turns a prompt into a digest.
@@ -302,6 +304,8 @@ func (s *Service) Sources(ctx context.Context, p Period, opts Options, force boo
 // it replaces every stored one of the period. A range
 // digest is built from its days' digests, generating the missing ones
 // first; days with no sessions yield no daily digest and are skipped.
+// Where the store takes no content a stored digest that has text is returned
+// in place of a new one, and named in Skipped, as is each such day of a range.
 func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine Engine, model string, force bool) (Digest, error) {
 	over := !p.To.After(s.now().UTC())
 	if !force && over {
@@ -312,15 +316,21 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 			return Digest{}, err
 		}
 	}
+	if kept, err := s.keepsText(ctx, p); err != nil || kept.Cached {
+		return kept, err
+	}
+	var skipped []string
 	if !p.IsDay() {
 		for _, day := range p.Days() {
 			dp, _ := Day(day)
 			if dp.From.After(s.now().UTC()) {
 				continue
 			}
-			if _, err := s.Generate(ctx, dp, opts, engine, model, false); err != nil && !errors.Is(err, ErrNoSessions) {
+			d, err := s.Generate(ctx, dp, opts, engine, model, false)
+			if err != nil && !errors.Is(err, ErrNoSessions) {
 				return Digest{}, fmt.Errorf("day %s: %w", day, err)
 			}
+			skipped = append(skipped, d.Skipped...)
 		}
 	}
 	prompt, rep, err := s.Prompt(ctx, p, opts)
@@ -340,7 +350,7 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 	if text = strings.TrimSpace(s.clean(text)); text == "" {
 		return Digest{}, fmt.Errorf("%s returned an empty digest", engine.Name())
 	}
-	d := Digest{Scope: ScopeDay, From: p.FirstDay(), To: p.LastDay(), Text: text, Engine: engine.Name(), Model: model, CostUSD: cost, ReportTokens: rep.Tokens, CreatedAt: s.now()}
+	d := Digest{Scope: ScopeDay, From: p.FirstDay(), To: p.LastDay(), Text: text, Engine: engine.Name(), Model: model, CostUSD: cost, ReportTokens: rep.Tokens, CreatedAt: s.now(), Skipped: skipped}
 	if !p.IsDay() {
 		d.Scope = ScopeRange
 	}
@@ -348,6 +358,25 @@ func (s *Service) Generate(ctx context.Context, p Period, opts Options, engine E
 		return d, s.replace(ctx, d)
 	}
 	return d, s.store(ctx, d)
+}
+
+// keepsText is the newest stored digest of the period that has text, when the store takes no
+// content, and else the zero Digest: a digest that has text is never replaced by one without,
+// nor hidden behind it.
+func (s *Service) keepsText(ctx context.Context, p Period) (Digest, error) {
+	if !redact.LeavesContentOut(s.Store) {
+		return Digest{}, nil
+	}
+	events, err := s.Store.MemoryEvents(ctx, session.MemoryQuery{AccountID: s.AccountID, Kinds: []string{Kind}})
+	for _, ev := range events {
+		if d := digestOf(ev); d.From == p.FirstDay() && d.To == p.LastDay() && d.Text != "" {
+			d.Cached = true
+			file, _ := ev.Map("memory").String("file")
+			d.Skipped = []string{strings.TrimSuffix(file, ".md") + " has text and stays, since content is left out here (captureContent is false)"}
+			return d, nil
+		}
+	}
+	return Digest{}, err
 }
 
 // ErrNoSessions is returned when the period holds nothing to digest.

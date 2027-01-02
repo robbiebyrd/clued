@@ -117,6 +117,8 @@ get_digest, the prime report's MEMORY section), once per finished period:
 a past day is answered from the store unless --force, which replaces the
 stored digest of the period; today is always regenerated. A range digest
 is built from its days' digests, generating the missing ones first.
+Where content is left out (captureContent is false) a stored digest that has
+text stays, also with --force, and "skipped" in the answer names it.
 --show prints the stored digest and generates nothing.`,
 		Args: cobra.NoArgs,
 	}

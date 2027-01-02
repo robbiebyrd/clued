@@ -2814,11 +2814,12 @@ the cleaned project path.
             "private": false, "edited": false}}
 ```
 
-A record with a `memory.id` that has text is never replaced by one without (a digest has none: `session digest --force` replaces that of its period, section 5.2). Where content is left out (`captureContent: false`, from the machine's own
+A record that has text is never replaced by one without, a digest included (section 5.2). Where content is left out (`captureContent: false`, from the machine's own
 configuration, also in local mode, or from a repository's settings) a new record is stored with an empty `text`, and one that is there with a text stays
 as it is: nothing is written for it, and no engine runs. A session's checkpoint with text stays too, and the session then gets no note. The
 answer names these records: `session memory run` in `skipped` (`<memory.id> has text and stays, …`, for a note after `<session_id>: `), `memory edit` and `memory import` in
 `kept`, a list of ids; `remember` of a pinned note fails with that text. What someone deletes, also by emptying its block in `memory edit`, goes as always.
+A block there that had no text and still has none changes nothing: to forget such a record, delete the block.
 
 | Kind | `memory.id` | Extra fields |
 |---|---|---|
@@ -2968,6 +2969,10 @@ was stored before it is deleted by hash; when that delete fails the command
 fails, with the new digest stored. A forced range takes the stored digests of its
 days as they are. Without `--force` nothing is deleted, so each run for today adds
 a digest beside the earlier ones; the newest is the one shown.
+
+Where content is left out (section 5) a period that has a stored digest with text gets no new one, with `--force` or without, for today too, and no
+engine runs for it. The command answers with the stored digest (`cached: true`) and names it in `skipped`, a list of texts: `digest/<day> has text and stays, …`. The
+answer for a range names there each of its days for which that is so. A period without one gets a digest with an empty `text`.
 
 A digest is stored without a `memory.id`. `search_memory` and `forget_memory`
 name it by its `file` without `.md` (`digest/2026-10-13`,
@@ -6565,7 +6570,7 @@ structure in the envelope: `period`, `from`, `to`, `sessions` with their
 `rows`, `tokens`, `warning`); `digest` prints the stored or generated
 digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, `--force` replaces the stored
-digest of the period, and `--show` prints the stored digest or fails with
+digest of the period (not one that has text, where content is left out), and `--show` prints the stored digest or fails with
 `NotFound` (section 5.2).
 
 The agent guide block (what the `clued-setup` and `clued-uninstall` skills

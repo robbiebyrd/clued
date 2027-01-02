@@ -145,6 +145,38 @@ func TestAnEditWithoutContentLeavesTheText(t *testing.T) {
 	}
 }
 
+// A note that never had text is not forgotten for being empty in an edit of another one.
+func TestAnEditKeepsTheRecordsWithoutText(t *testing.T) {
+	st := memsession.New()
+	c := &clock{t: day1}
+	on, off := newService(st, c), contentOff(st, c)
+	changed, err := on.Remember(ctx, project, "note", "the first words", false)
+	must(t, err)
+	emptied, err := on.Remember(ctx, project, "note", "to be forgotten", false)
+	must(t, err)
+	bare, err := off.Remember(ctx, project, "note", "never stored", false)
+	must(t, err)
+	md, err := on.EditMarkdown(ctx, project)
+	must(t, err)
+	rep, err := on.ApplyMarkdown(ctx, project, strings.NewReplacer("the first words", "other words", "to be forgotten", "").Replace(md))
+	must(t, err)
+	if textOf(t, st, changed.ID) != "other words" || textOf(t, st, emptied.ID) != "none" || textOf(t, st, bare.ID) != "" {
+		t.Errorf("the notes = %q, %q, %q; want the edit, none, and the one without text", textOf(t, st, changed.ID), textOf(t, st, emptied.ID), textOf(t, st, bare.ID))
+	}
+	if !slices.Equal(rep.Removed, []string{emptied.ID}) || !slices.Equal(rep.Changed, []string{changed.ID}) || rep.Unchanged != 1 {
+		t.Errorf("the report = %+v", rep)
+	}
+	// Without its block it goes, as any other.
+	md, err = on.EditMarkdown(ctx, project)
+	must(t, err)
+	before, _, _ := strings.Cut(md, "\n<!-- memory id=")
+	rep, err = on.ApplyMarkdown(ctx, project, before)
+	must(t, err)
+	if textOf(t, st, bare.ID) != "none" || len(rep.Removed) != 2 {
+		t.Errorf("without the blocks %+v, want both gone", rep)
+	}
+}
+
 func TestThePinnedNoteAndAnImportKeepTheText(t *testing.T) {
 	st := memsession.New()
 	c := &clock{t: day1}

@@ -119,8 +119,9 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   machine `memory import` always refuses, and so does a digest of several days
   when one of them has a stored digest.
 - Where no content is stored (`captureContent: false`, also your own setting, and
-  in local mode), a new note is stored without text, and a note or roll-up that has
-  text is never replaced by one without: it stays as it is, and the command names it.
+  in local mode), a new note or digest is stored without text, and a note, roll-up or
+  digest that has text is never replaced by one without, also not by
+  `session digest --force`: it stays as it is, and the command names it.
   Older text stays on the server, or in your database, until someone deletes it
   (`session memory forget`).
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
@@ -169,7 +170,8 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 - `mind-palace session memory edit` opens the project's records as Markdown
   in `$VISUAL` or `$EDITOR`: one block per record, keyed by an id line.
   Change a block's text to rewrite the record (it is then `edited`), delete a
-  block (or empty it) to forget the record. A block whose id is not one of
+  block (or empty it) to forget the record. A record that has no text stays
+  until you delete its block. A block whose id is not one of
   the project's records refuses the whole edit.
 - `mind-palace session memory run [--project p | --all]` brings memory up to
   date by hand; `session memory show` lists the records.

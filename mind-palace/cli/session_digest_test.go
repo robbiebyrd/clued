@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,6 +177,27 @@ func TestSessionDigestMasksWithTheConfiguredPatterns(t *testing.T) {
 	r = exec(t, t.TempDir(), "session", "--config", cfg, "digest", "--day", "2026-10-13", "--show")
 	if r.code != 0 || result(t, r)["text"] != "Used [REDACTED:api-key] in [REDACTED:pattern-1]." {
 		t.Errorf("the stored digest: %+v", r)
+	}
+}
+
+func TestForcedDigestWithoutContentNamesTheDayItKeeps(t *testing.T) {
+	sessionEnv(t, seedDigestSessions(t))
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"result\",\"result\":\"The telling.\",\"total_cost_usd\":0}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if r := exec(t, t.TempDir(), "session", "digest", "--day", "2026-10-13"); r.code != 0 || result(t, r)["skipped"] != nil {
+		t.Fatalf("digest: %+v", r)
+	}
+	t.Setenv("CLUED_CAPTURE_CONTENT", "false")
+	r := exec(t, t.TempDir(), "session", "digest", "--day", "2026-10-13", "--force")
+	if r.code != 0 {
+		t.Fatalf("forced digest: %+v", r)
+	}
+	if d := result(t, r); d["text"] != "The telling." || d["cached"] != true || !strings.Contains(fmt.Sprint(d["skipped"]), "digest/2026-10-13 has text and stays") {
+		t.Errorf("forced digest without content = %v, want the stored one and its name", d)
 	}
 }
 

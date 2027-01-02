@@ -119,7 +119,8 @@ func parseBlocks(md string) (ids []string, texts map[string]string, err error) {
 // ApplyMarkdown applies Markdown EditMarkdown rendered and a person edited:
 // a block whose text changed replaces its record (edited: true), a block
 // removed or emptied forgets its record, and a block whose id is not one
-// of the project's records refuses the whole edit.
+// of the project's records refuses the whole edit. A record without text has
+// an empty block, which changes nothing.
 func (s *Service) ApplyMarkdown(ctx context.Context, project, edited string) (EditReport, error) {
 	rep := EditReport{Changed: []string{}, Removed: []string{}}
 	if project == "" {
@@ -147,11 +148,11 @@ func (s *Service) ApplyMarkdown(ctx context.Context, project, edited string) (Ed
 		n := noteOf(ev)
 		text, kept := texts[n.ID]
 		switch {
+		case kept && text == strings.TrimSpace(n.Text):
+			rep.Unchanged++
 		case !kept || text == "":
 			remove = append(remove, n.Hash)
 			rep.Removed = append(rep.Removed, n.ID)
-		case text == strings.TrimSpace(n.Text):
-			rep.Unchanged++
 		case n.Text != "" && redact.LeavesContentOut(s.Store):
 			rep.Kept = append(rep.Kept, n.ID)
 		default:
