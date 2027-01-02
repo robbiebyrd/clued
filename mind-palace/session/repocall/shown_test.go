@@ -25,7 +25,7 @@ func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 		outside string // and outside one
 	}{
 		"nothing":                    {func(_ *testing.T, _ *machine, shop string) string { return shop }, "", ""},
-		"the server gives no answer": {func(_ *testing.T, m *machine, shop string) string { m.down = true; return shop }, "", ""},
+		"the server gives no answer": {func(_ *testing.T, m *machine, shop string) string { m.down = true; return shop }, CaptureOwn, ""}, // no failure is on record yet
 		"git is not there": {func(t *testing.T, _ *machine, shop string) string {
 			t.Setenv("PATH", t.TempDir())
 			return shop
@@ -87,6 +87,8 @@ func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 				does = CaptureWaits
 			} else if behind.Repo.strictest {
 				does = CaptureStrictest
+			} else if behind.Repo.notKnown != nil {
+				does = CaptureOwn
 			}
 			if does != got.Capture {
 				t.Errorf("the capture is %q, and the report says %q", does, got.Capture)

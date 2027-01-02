@@ -152,6 +152,9 @@ func (s Store) Renew(ctx context.Context, c Sender, slug string, started Identit
 	if id, linked := current(); gone && linked && id == started && s.holdInHand(slug, confirms.Answer, started, outcome) {
 		return Copy{}, false, fmt.Errorf("%w: %w", ErrNotKept, errNumberGone)
 	}
+	if outcome.Kind == Failed && !written {
+		s.Unkept.gaveNone(slug, started)
+	}
 	if err != nil && outcome.Kind != NoRoute && outcome.Kind != Failed {
 		err = fmt.Errorf("%w: %w", ErrNotKept, err)
 	}

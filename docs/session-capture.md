@@ -546,8 +546,14 @@ The order matters: with the folder first, a hook in between can send data under 
 strictest settings known instead of waiting. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
 report at a session start says it in its section `CLUED`, as `capture: waiting, …` or
-`capture: under the strictest settings this machine has, …`, with the reason. The
-reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
+`capture: under the strictest settings this machine has, …`, with the reason.
+
+When the server cannot be asked about a repository that this machine never got settings
+for, your sessions there are captured under your own settings, until the server answers.
+clued says so in the report, as `capture: under the machine's own settings, …`, and in
+`hook.log`.
+
+The reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or
 `WAL flush: …`, comes with each hook). `session repo-settings` says the same for one repository, in `capture` and `problem`.
 It asks no server, so it can say that the capture `depends on the server (…)`; with `--refresh` it asks, and says what that settled, or

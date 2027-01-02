@@ -3,6 +3,7 @@ package repocall
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
@@ -19,6 +20,9 @@ type State struct {
 	Applied   reposettings.Applied
 	// foldersErr is Process.FoldersErr, for the configuration of Applied.
 	foldersErr error
+	// notKnown is why Applied has nothing of the repository when the server was asked and gave no
+	// answer (reposettings.Store.NotKnown), and nil otherwise.
+	notKnown error
 	// strictest is set when nothing tells the repository: Applied has only the
 	// configuration of reposettings.Strictest then, and the rest is empty.
 	strictest bool
@@ -72,6 +76,10 @@ func (p *Process) at(ctx context.Context, place Place, id reposettings.Identity,
 	r := &State{Dir: place.Dir, Root: place.Root, Project: place.Project, ID: id}
 	store := p.Copies()
 	r.Copy, r.Has = store.Read(r.Project.Slug)
+	if store.NotKnown(r.Project.Slug, r.Copy, r.Has, id) {
+		r.notKnown = fmt.Errorf("the server gave no answer about the settings of %s, and this machine has none from before; "+
+			"what a session captures there goes out under the machine's own settings until the server answers", r.Project.Slug)
+	}
 	use.Root, use.Call = r.Root, p.call
 	use.Allowed = r.Project.Source == clientcfg.ProjectFromOrigin
 	var err error

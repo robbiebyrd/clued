@@ -485,6 +485,13 @@ capture has to say of data of another repository that waits (section 4.2.1; `a w
 lines has a path of the config folder; a file there has its name below it. Two older kinds of line of the capture are not among them: `catch-up: <error>` and
 `WAL flush: <error>` of a file below the config folder that cannot be read or written can have its path, and each hook writes them.
 
+One such line is about no problem on this machine. When the server gave no answer about a repository, and this machine has none from before for this server and
+login, the data goes out under the machine's own configuration (section 8, "When the data waits"), and the background run writes
+`the server gave no answer about the settings of <slug>, and this machine has none from before; what a session captures there goes out under the machine's own settings until the server answers`.
+It does so as long as the last request brought no answer, also in the minute in which nobody asks again, and for each such repository whose data the hook sends, one line for a session.
+A refusal (401, 403 or 404 of the server) is an answer, and so is the 404 of a server without the route, also when a later request brings none: there is no line then. There is
+none either in a folder that the configuration excludes, and with `CLUED_NO_CAPTURE=1`. A command writes no such line.
+
 **A call that cannot tell its repository** is one in which these steps ended without the
 repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
@@ -987,7 +994,8 @@ On a linked machine the built-in report also has what Clued Cloud gives the repo
   machine's own. The report goes by what this very call goes by, so a value that the same event tells of is `held back` in it and not at
   the next session start. `, as of <RFC 3339 time>, server not reached` follows when the last request brought no answer.
 - In CLUED, after it, in a hook, one line when what this event captures does not go out under the settings of its repository:
-  `capture: waiting, <reason>` or `capture: under the strictest settings this machine has, <reason>`. The reason is what the background run
+  `capture: waiting, <reason>`, `capture: under the strictest settings this machine has, <reason>`, or, when the server gave no answer about the repository and this
+  machine has none from before, `capture: under the machine's own settings, <reason>`. The reason is what the background run
   of the event writes to `hook.log` (above), without the time and the session. The run that the agent waits for finds it from what
   is on the machine and from git. When it only could not ask the server at that moment, as another process had the lock of the copies or the time was
   used up, there is no line, since the background run can have asked. A folder that is gone has no reason.
@@ -1007,6 +1015,7 @@ They make no request of their own, and git has 0.8 s. So the line about the capt
 | The copy or the folder `repositories` cannot be read: a hook goes by what the server answers | `capture: depends on the server (a hook here goes by an answer that settles this, and waits without one), <reason>` |
 | `repositories-allowed.json` cannot be read, and a decision in it counts: a hook sends when the server says that it knows no such project or refuses the login, and waits when it answers with settings, since a yes to them cannot be read | the same |
 | git did not answer in 0.8 s, or anything else that can be over for the next hook | `capture: depends on the next hook (it looks again, git has more time there, and it waits when it finds the same), <reason>` |
+| The last request about the repository brought no answer, as the copy has it, and there is none from before | as in a hook, `under the machine's own settings`. None before the first request |
 | A lock or a number of the fetch that cannot be written | none, since only a request shows it |
 | Nothing is captured, as above | none |
 
@@ -5507,7 +5516,7 @@ ends. Without one, the end of the request decides, for the repository of the eve
 |---|---|
 | Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
 | It cannot be asked now: another process holds the lock of the copies for 500 ms, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
-| The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
+| The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration; `hook.log` and the prime report say so (section 2.6), unless the server refused the login, knew no such project or had no such route when it was asked before |
 | The server answered, also with a 401, 403 or 404, and that could not be written, for whatever reason (another process held the lock of the copies, the folder `repositories` cannot be written), or may not be, since the number of the request was removed while the answer was on its way (`repositories.seq` by hand, or a `session logout --keep-config`) | goes out by that answer, as if it had been written: the same settings, folders and yes. It counts for this call alone, and `hook.log` says that it could not be kept. Of an answer that may not be written nothing else is written either: not its folders, and not what was told of it, which is told again |
 | The request took longer than the call waits for it, for another repository than the event's | waits for a later call |
 | The lock or the number of the fetch cannot be written beside the config file, so that no request is sent, for a lasting reason (section 2.6) | goes out under the strictest settings (below), until it can |
@@ -6120,7 +6129,7 @@ directory by default), and what of it applies there:
 | `cloud_context` | The config key `cloudContext`. When it is off, `notes` and `guidance` are empty |
 | `notes`, `guidance` | The texts, of the workspace and then of the project, in the states `fresh` and, as long as there is no no, `undecided` |
 | `folders` | Each folder that the copy excludes in this checkout, and each retired one of any checkout of this login (section 8, "Excluded folders"), with `still_excluded`: whether something else excludes it |
-| `capture`, `capture_reason` | There when what is captured here may not go out under these settings, in the words of the `capture:` line of a context report (section 2.6, `prime`). Without a request they say what is true outside a hook. When the command has asked the server, they say what that settled, as for the background run of a hook. Left out where nothing is captured: in a folder that `excludePaths` cover and with `CLUED_NO_CAPTURE=1` |
+| `capture`, `capture_reason` | There when what is captured here may not go out under these settings, or goes out under the machine's own since the server gave no answer about them, in the words of the `capture:` line of a context report (section 2.6, `prime`). Without a request they say what is true outside a hook. When the command has asked the server, they say what that settled, as for the background run of a hook. Left out where nothing is captured: in a folder that `excludePaths` cover and with `CLUED_NO_CAPTURE=1` |
 | `accepted` | With `--accept` (below) |
 | `refresh` | What came of a request, or with `--refresh` why there was none |
 | `problem` | What could not be read, written or told; with `--refresh` it is in `hook.log` too |

@@ -36,6 +36,9 @@ type Outcome struct {
 	// fate is what the background run of the event will make of the repository's data when it
 	// is not what the state says, found by the run that the agent waits for (becomes).
 	fate fate
+	// canWait says that this run could not ask, and that the data waits if the background run
+	// cannot either.
+	canWait bool
 }
 
 // BeforeListeners builds the configuration for the repository of the event, in place
@@ -61,6 +64,7 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 	}
 	limit := time.NewTimer(RenewTimeout)
 	defer limit.Stop()
+	call := ctx
 	ctx, cancel := context.WithTimeout(ctx, RenewTimeout-applyReserve)
 	defer cancel()
 	done := make(chan Outcome, 1)
@@ -99,6 +103,9 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 			problem = waiting(problem)
 		}
 		p.Problem(problem)
+	}
+	if captures && p.capture.capture == CaptureOwn && !leavesOut(call, p.Config(), p.folder) {
+		p.Problem(p.capture.why)
 	}
 }
 
@@ -186,7 +193,7 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 			if background {
 				return p.untoldFor(o, err, dir, id)
 			}
-			if !passes(err) {
+			if o.canWait = passes(err); !o.canWait {
 				o.fate = p.untoldFor(Outcome{}, err, dir, id).becomes()
 			}
 		}

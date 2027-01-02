@@ -12,12 +12,14 @@ import (
 )
 
 // What becomes of what a session captures when it does not go out under the settings of its
-// repository (Shown.Capture). The last two are for a report outside a hook (ShownFor), where
-// this process cannot know what a hook will do: one asks the server, which this one does not,
-// and looks at another moment and for longer.
+// repository (Shown.Capture). With CaptureOwn the server gave no answer about these
+// (State.notKnown). The last two are for a report outside a hook (ShownFor), where this process
+// cannot know what a hook will do: one asks the server, which this one does not, and looks at
+// another moment and for longer.
 const (
 	CaptureWaits       = "waiting"
 	CaptureStrictest   = "under the strictest settings this machine has"
+	CaptureOwn         = "under the machine's own settings"
 	CaptureByTheServer = "depends on the server (a hook here goes by an answer that settles this, and waits without one)"
 	CaptureByTheHook   = "depends on the next hook (it looks again, git has more time there, and it waits when it finds the same)"
 )
@@ -195,8 +197,18 @@ func (o Outcome) becomes() fate {
 		return o.fate
 	case o.State.foldersErr != nil:
 		return waits(o.State.foldersErr)
+	case !o.canWait:
+		return o.State.without()
 	}
 	return fate{}
+}
+
+// without is the fate at r when the capture does not wait and its settings are not known.
+func (r *State) without() fate {
+	if r.notKnown == nil {
+		return fate{}
+	}
+	return fate{CaptureOwn, r.notKnown}
 }
 
 // passes reports whether err can be over for the background run of the same event, which begins

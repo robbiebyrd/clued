@@ -165,7 +165,31 @@ type Store struct {
 // that asked. There each counts as the one on disk, until a later fetch is there.
 type Unkept struct {
 	mu     sync.Mutex
-	copies map[string]Copy // by slug
+	copies map[string]Copy     // by slug
+	failed map[string]Identity // who had no answer, in a request that could not be written down either; by slug
+}
+
+// gaveNone records that the server gave id no answer about slug, which no copy has.
+func (u *Unkept) gaveNone(slug string, id Identity) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.failed == nil {
+		u.failed = map[string]Identity{}
+	}
+	u.failed[slug] = id
+}
+
+func (u *Unkept) hadNone(slug string, id Identity) bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	of, ok := u.failed[slug]
+	return ok && of == id
 }
 
 func (u *Unkept) put(slug string, c Copy) {
@@ -473,6 +497,17 @@ func (s Store) FailedLately(slug string, id Identity) bool {
 	}
 	now := s.now()
 	return f.Identity == id && !f.At.After(now) && now.Sub(f.At) < RetryAfter
+}
+
+// NotKnown reports whether nothing tells the login id what is set for slug, of which the copy is
+// c, has for whether there is one: the last request brought no answer, and none before it did. A
+// refusal is an answer, and so is the 404 of a server without the route, also an earlier one: it
+// has no settings to miss. A copy that is there and cannot be read is for Unreadable.
+func (s Store) NotKnown(slug string, c Copy, has bool, id Identity) bool {
+	if has && c.Identity == id {
+		return c.Failed && c.LastAnswered.IsZero() && c.NotFoundUntil.IsZero() && !c.Told(id)
+	}
+	return s.Unkept.hadNone(slug, id)
 }
 
 // holds reports whether a still sets m's key to its value from its source.

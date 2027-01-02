@@ -342,7 +342,7 @@ func (p *Process) settled(asked *renewed, state *State, problem error) fate {
 	case untold != nil:
 		return waits(untold)
 	}
-	return fate{}
+	return state.without()
 }
 
 // show fills res with what state has.

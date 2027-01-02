@@ -286,6 +286,9 @@ func (p *Process) findStored(ctx context.Context, cwd string) (*stored, error) {
 	}
 	r := &stored{state: o.state, cfg: o.state.Applied.Config}
 	known.repos = append(known.repos, r)
+	if why := o.state.notKnown; why != nil && p.HookSession != "" && !leavesOut(ctx, r.cfg, f.dir) {
+		p.Problem(why)
+	}
 	return r, nil
 }
 
