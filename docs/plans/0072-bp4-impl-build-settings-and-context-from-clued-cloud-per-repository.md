@@ -6,7 +6,7 @@ status: in_progress
 priority: "3"
 effort: XL
 created: "2027-01-01T03:51:52.893Z"
-updated: "2027-01-01T19:31:30.131Z"
+updated: "2027-01-02T06:45:24.393Z"
 tags:
   - config
   - cloud
@@ -35,17 +35,23 @@ progress:
   "2.3":
     status: complete
   "3":
-    status: in_progress
+    status: complete
   "3.1":
     status: complete
   "3.2":
-    status: in_progress
+    status: complete
   "3.3":
-    status: pending
+    status: complete
+  "3.4":
+    status: complete
+  "3.5":
+    status: complete
   "4":
-    status: pending
+    status: in_progress
+  "4.0":
+    status: in_progress
   "4.1":
-    status: pending
+    status: complete
   "4.2":
     status: pending
   "4.3":
@@ -53,19 +59,19 @@ progress:
   "4.4":
     status: pending
   "5":
-    status: in_progress
+    status: complete
   "5.1":
-    status: in_progress
+    status: complete
   "5.2":
-    status: pending
+    status: complete
   "5.3":
-    status: pending
+    status: complete
   "6":
-    status: pending
+    status: in_progress
   "6.1":
-    status: pending
+    status: complete
   "6.2":
-    status: pending
+    status: complete
   "6.3":
     status: pending
 ---
@@ -107,7 +113,7 @@ progress:
 - Clued Cloud, from its root, before every push: the three commands of its `CLAUDE.md`, the last with `CLUED_CLOUD_TEST_MONGODB_URI` and `MIND_PALACE_TEST_MONGODB_URI` set.
 - Every commit is signed off (`git commit -s`). Never bump a version or push a tag. After a merge to clued's main, confirm that the release run made a new version and rerun a failed job.
 - PROTOCOL.md changes in the same commit as each entrypoint: the config key (1.2), the route (2.3), the step before the listeners (3.2), the command's first form (3.3), the listener (4.2), the command and the files (4.4).
-- New hook logic is a listener in `cli/hook_listeners.go`. `hooks/hooks.json` must not change: both events the listener selects are registered already, and the test of the generated file says so.
+- New hook logic is a listener in `cli/hook_listeners.go`. `hooks/hooks.json` gets no new registration: both events the listener selects are registered already. Its time limits are generated from the sum of an event's synchronous work, so the session start's limit moves from 29 to 30 when the `cloud-settings` listener adds its 0.5 s (4.2 writes the file again with `mind-palace hook generate --agent claude-code`).
 - The synchronous work of one Codex event stays within 10 s. A session start becomes: renewal 2 s, `status-review` 3 s, `cloud-settings` 0.5 s, `prime` 4 s, 9.5 s in all.
 - No MCP tool is added: `TestCodexPluginToolBudget` must pass unchanged.
 - Nothing logs or prints the server token. A copy holds a SHA-256 fingerprint of the credential and never the credential.
@@ -327,15 +333,114 @@ progress:
 - Consumes: `repoFor`, `ownSessionConfig` (3.2); `detachSelf`.
 - Produces: `func (a *App) sessionConfig() session.Config` is the configuration of the repository: the one `beforeListeners` set in a hook, and that of `workingDir()` in every other process. `var startRepoRefresh = func(args []string) error`. `a.sess.noRefresh bool`. `sessionmcp.Tools.Current func() session.Config` (nil means the configuration `New` got). `func (a *App) sessionRepoSettingsCmd() *cobra.Command`, here with `--cwd` and `--refresh` only; 4.4 completes it.
 
-- [ ] **Step 1: Write the failing tests** — `TestACommandAppliesTheCopyOfItsWorkingDirectory`. `TestAStaleCopyStartsOneRefresh`: with `startRepoRefresh` replaced by a recorder, two calls of `sessionConfig` record one start whose arguments are `session repo-settings --refresh --cwd <dir> --config <path>`. `TestTheRefreshChildAndAHookStartNone`. `TestLocalModeStartsNone`. `TestAChangedCopyIsReadAgain`: after the copy's file changed, the next `sessionConfig` holds the new value. In `sessionmcp`: `TestTheToolsReadTheCurrentConfiguration` for the redaction patterns and the memory budget.
+- [ ] **Step 1: Write the failing tests** — `TestACommandAppliesTheCopyOfItsWorkingDirectory`. `TestAStaleCopyStartsOneRefresh`: with `startRepoRefresh` replaced by a recorder, two calls of `sessionConfig` record one start whose arguments are `session repo-settings --refresh --cwd <dir> --config <path>`. `TestTheRefreshChildAndAHookStartNone`. `TestLocalModeStartsNone`. `TestAChangedCopyIsReadAgain`: after the copy's file changed, the next `sessionConfig` holds the new value. In `sessionmcp`: `TestTheToolsReadTheCurrentConfiguration` for the redaction patterns and the memory budget. `TestARelativeConfigStillReadsTheFolders`. `TestACommandThatStoresRefusesWhenTheFoldersAreNotKnown` (a damaged `repositories-folders.json` on a linked machine: `session backfill` stores nothing and names the file; `session repo-settings` still answers).
 - [ ] **Step 2: See them fail** — `cd mind-palace && go test ./cli/ ./session/sessionmcp/ -run 'CommandAppliesTheCopy|StartsOneRefresh|StartNone|StartsNone|ChangedCopyIsReadAgain|CurrentConfiguration'`
-- [ ] **Step 3: Implement** — Outside a hook the first `sessionConfig` resolves `workingDir()` with `repoFor`, giving git one second; later calls compare the copy file's modification time and size and build again when either changed. When the copy is missing or `Stale` it calls `startRepoRefresh` at most once in `RenewEvery` for a process, never in `hook run`, never with `a.sess.noRefresh`, never in local mode and never for a folder that the machine's own `excludePaths` covers (`session repo-settings --refresh` there asks nothing and says why). `TestMain` in `cli/main_test.go` replaces `startRepoRefresh` with a function that starts nothing, so that no test starts the test binary; a test that looks at the starts installs a recorder, as `hook_run_test.go` does for `startMemoryRun`. `sessionTools` sets `Tools.Current` to `a.sessionConfig`; the two reads of `RedactPatterns` and the one of `Memory.BudgetTokens` in `sessionmcp` go through it. Add the command `session repo-settings` with `--cwd` and `--refresh`: it sets `a.sess.noRefresh`, renews with 10 s and prints `project`, `state` and `last_answered`. The detached child runs it and this phase is released alone, so it can not wait for 4.4; PROTOCOL.md section 9 gets this form in the same commit.
+- [ ] **Step 3: Implement** — Outside a hook the first `sessionConfig` resolves `workingDir()` with `repoFor`, giving git one second; later calls compare the copy file's modification time and size and build again when either changed. When the copy is missing or `Stale` it calls `startRepoRefresh` at most once in `RenewEvery` for a process, never in `hook run`, never with `a.sess.noRefresh`, never in local mode and never for a folder that the machine's own `excludePaths` covers (`session repo-settings --refresh` there asks nothing and says why). `TestMain` in `cli/main_test.go` replaces `startRepoRefresh` with a function that starts nothing, so that no test starts the test binary; a test that looks at the starts installs a recorder, as `hook_run_test.go` does for `startMemoryRun`. `sessionTools` sets `Tools.Current` to `a.sessionConfig`; the two reads of `RedactPatterns` and the one of `Memory.BudgetTokens` in `sessionmcp` go through it. Add the command `session repo-settings` with `--cwd` and `--refresh`: it sets `a.sess.noRefresh`, renews with 10 s and prints `project`, `state` and `last_answered`. The detached child runs it and this phase is released alone, so it can not wait for 4.4; PROTOCOL.md section 9 gets this form in the same commit. A command makes a relative `--config` absolute against its working directory once, at its start, so that it reads the copies and the folders of 3.4 (a hook keeps refusing a relative folder). `sessionConfig` outside a hook joins the folders of 3.4 in every path; as in a hook, only the machine's own list stops a request, so a folder that only Clued Cloud excludes is still asked for. With `ErrFoldersUnknown` on a linked machine, a command or MCP server that would store or send session data (an import, a backfill, a catch-up, the code sync, a snapshot) refuses and names the file; those that only read go on.
 - [ ] **Step 4: See them pass** — `cd mind-palace && go test -race ./cli/ ./session/sessionmcp/`
 - [ ] **Step 5: Commit** — `git add mind-palace PROTOCOL.md && git commit -s -m 'Commands and MCP servers apply the settings of their repository and renew a stale copy (0071)'`
 
 **Validation:** `cd mind-palace && go test -race ./...`
 
+**As built:** The steps above hold (`commandConfig` in `cli/session_repo.go`; the configuration is also read again when the excluded folders or the decisions about checkouts change on disk, and rebuilt after ten minutes). The task grew by the rule of 3.5, that data goes out only under the settings of its own repository. A command or a tool that stores or sends what sessions hold settles for its folder first, through the hook's own functions (`settle`): a repository without an answer is asked for in the foreground, 1.8 s at most, and where a hook would make the data wait the command stores and sends nothing and says why (exit 10); a command that only reads never waits for the network. `session import` and both backfills route each session by its folder (`storesByFolder`), and data that nothing tells the repository of goes through a store that takes the strictest settings again at each write (`strictestStore`). A checkout without its yes fetches and applies nothing. `session daemon` refuses on a linked machine, where nothing starts it. A relative `--config` is made absolute at the command's start. A command that the documents say contacts nobody starts no refresh (`a.sess.noRefresh`: `plan reviewers`, `plan review --dry-run` and `--results`, `session code-sync status` and `--dry-run`, `session status`, `session otlp-trust`), and with `CLUED_NO_CAPTURE=1` nothing is asked. Commands that make a text from sessions or store one (`memory run` with its roll-ups, `digest`, `memory edit`, `memory import`) have a rule of their own (`settleTexts` in `cli/session_texts.go`): they look at the folders their data names, mask by the patterns of every repository the machine has settings for, and decide whether a text keeps its text for the project the text is of, by a folder of this machine whose memory key is that project's. Where that can not be told, or two projects of one run differ, the command refuses before an engine or an editor runs. A memory run passes its engine's agent the settings it settled for (`CLUED_RUN_SETTINGS`): they count only for what that agent remembers, and add patterns without taking one away. The hook's memory run names the folder of its event. `sessionmcp.Tools` got `Storing` beside `Current`: a call that stores settles for its own folder with an `App` of its own. The task had one review and three fix rounds; two rules of the controller were replaced on the way (that a run over several repositories goes by the strictest settings, which emptied the memory text of other repositories beside one without content; and that one folder of a session's record speaks for a text, though it is the folder of the session's last event). Left for the phase's review: every note and digest is masked by all repositories' patterns; on a machine with a repository or an own setting without content, `memory import`, a digest over stored days and a command for a project without a checkout there refuse; a hook's memory run that refuses leaves no line in hook.log and its note is not made up later; and one unreadable copy of any repository stops the memory commands until it is repaired.
+
+### 3.4: Folders that Clued Cloud excludes hold for the whole machine
+
+**Files:**
+- Create: `mind-palace/session/reposettings/folders.go`
+- Modify: `mind-palace/session/reposettings/copy.go`
+- Modify: `mind-palace/session/reposettings/apply.go`
+- Modify: `mind-palace/session/reposettings/allowed.go`
+- Modify: `mind-palace/cli/hook_repo.go`
+- Modify: `mind-palace/cli/hook_run.go`
+- Modify: `mind-palace/cli/session.go`
+- Modify: `PROTOCOL.md`
+- Test: `mind-palace/session/reposettings/folders_test.go`
+- Test: `mind-palace/cli/hook_repo_test.go`
+
+**Depends on:** 3.2
+
+**Why:** The capture keeps what it knows of an excluded session by the hash of `excludePaths` (`catchup.Exclusion`, Codex's state, the markers), and a session that was in an excluded folder stores nothing. With a list that differs from one repository to the next, that state is judged anew whenever the hooks of two repositories alternate, and a session that was in a folder Clued Cloud excludes in one repository and then changes into another is judged by the other's list alone: its whole transcript is sent. So a folder that Clued Cloud excludes is excluded in every process of the machine, as an entry of the machine's own `excludePaths` is.
+
+**Rule:** A folder that Clued Cloud excluded on this machine becomes free only by something the user does or is told: a logout, another login, or the notice at a session start (4.2). It never becomes free because a checkout is gone, a file could not be read, another project of the same checkout answered, or an answer dropped it. A session that was in the folder would otherwise be sent with the lines written there, and nobody would have been told.
+
+**Interfaces:**
+- Consumes: `Store`, `Identity`, the lock, `ErrNotLinked`, `Logout` (2.1, 2.2); `Applied`, `Change` (3.1); `repoFor`, `beforeListeners`, `ownSessionConfig`, `ownExcludes` (3.2).
+- Produces: `func (a Applied) Excluded() []string`: every folder that the copy excludes in this checkout, as `Effective` resolved them (absolute), also one that the machine's own list holds; nil when it excludes none. `func JoinFolders(own, folders []string) []string`: the one list of every process: the machine's own entries in their order, then the folders, sorted, each once. The file `repositories-folders.json` beside the copies, mode 0600, holds one entry for each login, checkout and project: the folders that are excluded there, and those that were (retired, each with the time). `func (s Store) Folders(id Identity) ([]string, error)`: every folder of this login, active and retired, sorted, each once; nil without the file and for a file of another login; an error that `errors.Is` finds as `ErrFoldersUnknown` for a file that is there and can not be read or is damaged. `func (s Store) KeepFolders(ctx context.Context, id Identity, root, slug string, folders []string, current func() (Identity, bool)) error`: sets the folders of one checkout and project under the lock; a folder that the entry held and the list lacks is retired, not removed, and one that comes back is active again; it writes nothing when nothing changes, drops the entries of another login, never writes over a file it could not read, and returns `ErrNotLinked` when `current` differs from `id`. `type RetiredFolder struct { Root, Slug, Folder string; Since time.Time }`, `func (s Store) Retired(id Identity) ([]RetiredFolder, error)` and `func (s Store) FreeFolders(ctx context.Context, id Identity, shown []RetiredFolder, current func() (Identity, bool)) error`, which removes exactly the retired folders it is given (one that became active again, or was retired again since it was shown, stays): nothing calls these two before 4.2. `func (c Copy) Told(id Identity) bool`: the server has said something about this copy for this login. `func (s Store) Allowed(id Identity, root, slug, authority string) (bool, error)`: `Decided`, with an error for a decision that can not be read. `Logout` removes the file.
+
+- [ ] **Step 1: Write the failing tests** — In `reposettings`: `TestFoldersOfEveryCheckout` (two checkouts, one folder in both lists: sorted, once). `TestKeepFoldersWritesOnlyAChange` (the file's modification time stays for the same list). `TestFoldersOfAnotherLoginCountForNothing`, `TestAnotherLoginKeepsAndFreesNothing`. `TestACheckoutThatIsGoneKeepsItsFolders`. `TestEachProjectOfACheckoutHasItsOwnFolders`. `TestAFolderThatLeavesTheAnswerIsRetiredUntilItIsFreed` (it still is in `Folders` and in `Retired`; it comes back and is retired no more; `FreeFolders` removes it and only it). `TestAFileOfFoldersThatCannotBeReadIsAnError`, `TestADamagedFileOfFoldersIsAnError` (nothing writes over either). `TestKeepFoldersRefusesAnotherLogin`. `TestLogoutRemovesTheFolders`. `TestExcludedIsWhatTheCopyExcludes` (a copy with two entries, one of which the machine's list already holds: `Excluded` has both; a copy that is not allowed in this checkout: none). In `cli`: `TestAFolderExcludedInOneRepositoryIsExcludedInAHookOfAnother`: the copy of repository B adds `secrets`, a hook ran in B, then a hook in A has `<B>/secrets` in `sessionConfig().ExcludePaths`, and `exclusion.RulesHash` of that list is the same in both hooks. `TestASessionThatLeftAFolderCluedCloudExcludesStaysExcluded`: a session of Claude Code whose transcript shows it in `<B>/secrets`, with its present event in A, sends nothing of itself to the stub server. `TestTheFoldersHoldWhenTheRepositoryCannotBeTold` (git does not answer, and the step is abandoned: the listeners' configuration is the machine's own with the folders). `TestAnAnswerWithoutTheFolderKeepsItUntilItIsFreed` (after B's copy lost the entry, or was cleared, and a hook ran in B, a hook in A still holds it; after `FreeFolders` it does not). `TestACheckoutThatIsNotAllowedRetiresItsFolders`. `TestAnotherProjectOfACheckoutFreesNoFolder` (a checkout without an origin with a hook in a subfolder; a nested `mind-palace.config.yaml` with another `remote.project`). `TestAFolderOfBothListsOutlivesTheMachinesEntry`. `TestOnlyTheServersWordTellsTheFoldersOfACopy` (a copy that could not be read, and one that an older process holds, retire nothing). `TestFoldersThatCannotBeReadAreToldOnce` (one line in hook.log for a process, with the file's base name and no path). `TestLocalModeReadsNoFolders`. `TestACloudExcludedFolderIsStillAskedFor`: a session start in `<B>/secrets` still sends the request for B's settings (only the machine's own list stops a request).
+- [ ] **Step 2: See them fail** — `cd mind-palace && go test ./session/reposettings/ ./cli/ -run 'Folders|Excluded|CheckoutThatIsGone|StaysExcluded|IsFreed|Retire|StillAskedFor'`
+- [ ] **Step 3: Implement** — `repoFor` keeps `r.applied.Excluded()` for its checkout and project with `KeepFolders`, but only for a copy about which the server has said something for this login (`Told`) and that is not older than the one on disk (the fetch number, compared under the lock): a copy that could not be read, and one that an older process holds, retire nothing. A cleared copy and a checkout that is no longer allowed keep an empty list, which retires what the entry held. `KeepFolders` reads first and takes the lock only for a change; a lock that is not free in time is a line in hook.log and leaves the file. The configuration of every process of a linked machine is `JoinFolders` of the machine's own entries with the folders of `Folders(id)` and of this checkout: in `repoFor`'s result, in the hook's own configuration before the step and after an abandoned one, and in the configuration that `sessionConfig` falls back to when no repository was told (a problem, a command outside a repository). When `Folders` returns `ErrFoldersUnknown` the process goes on with the machine's own list and its own checkout's folders, writes one line to hook.log that names the file by its base name, and keeps the error in `a.sess.foldersErr` for 3.5. `Applied.Changes` and the notice keep the repository's own view. `ownExcludes`, the rule by which nothing is asked for a folder, keeps reading the machine's own list only. Local mode and a machine that is not linked read, write and log nothing of this.
+- [ ] **Step 4: Describe it** — PROTOCOL.md, where the client's copies are described: the file, what an entry is keyed by and holds (folders of this machine, no text of an answer), retired folders and that no command or notice frees one in this release, what a file that can not be read means, when the file is written and that every process joins it.
+- [ ] **Step 5: See them pass** — `cd mind-palace && go test -race ./session/reposettings/ ./cli/ ./plugin/`
+- [ ] **Step 6: Commit** — `git add mind-palace PROTOCOL.md && git commit -s -m 'A folder that Clued Cloud excludes in a repository is excluded in every process of the machine (0071)'`
+
+**Validation:** `cd mind-palace && go test -race ./...`
+
+### 3.5: Data goes out only under the settings of its own repository
+
+**Files:**
+- Modify: `mind-palace/session/ingest/ingest.go`
+- Modify: `mind-palace/session/ingest/replay.go`
+- Modify: `mind-palace/session/catchup/codex.go`
+- Modify: `mind-palace/cli/hook_relay.go`
+- Modify: `mind-palace/cli/hook_repo.go`
+- Modify: `mind-palace/cli/hook_listeners.go`
+- Modify: `mind-palace/cli/session.go`
+- Modify: `PROTOCOL.md`
+- Test: `mind-palace/session/ingest/replay_test.go`
+- Test: `mind-palace/session/catchup/codex_test.go`
+- Test: `mind-palace/cli/hook_repo_test.go`
+
+**Depends on:** 3.4
+
+**Why:** A hook sends more than its own event: it replays every event that waits in the write-ahead log and sends what is new in Codex's other rollout files. Redaction, its patterns and metadata-only capture are applied by the store that the hook built from the configuration of its own repository, and the log holds the event as it came. So data of repository B that a hook in A sends would miss B's `redactAtCapture`, `redactPatterns` and `captureContent`, and would get A's values once a value that loosens applies (phase 4). And a call that can not tell its repository at all (git did not answer, the step was abandoned, the repository's configuration does not load) would send its own event under the machine's configuration alone. Both are closed the same way: data goes out under the settings of its own repository, or it waits.
+
+**Interfaces:**
+- Consumes: `repoFor`, `ownSessionConfig`, the outcome of the step (3.2); `Folders` (3.4); `capturing`, `openSessionStore`; `ingest.Service.AppendWAL`.
+- Produces: `ingest.Service.StoreFor func(ctx context.Context, cwd string) (session.Store, error)` (nil means `Store`): `FlushWAL` stores a waiting event, and what it writes of that event's session, through the store of the event's folder; an event that names no folder goes by the folder of its session's record, and by `""` when there is none; an event for which `StoreFor` returns an error is kept as it is, and the replay goes on with the next. `catchup.Codex.StoreFor` of the same type, for a rollout file's lines and what is written of its session, by the folder the file names; a file for which it returns an error is left for the next run. `var errRepoUntold` and `func (a *App) storeFor(ctx context.Context, cwd string) (session.Store, error)` in `cli`: the hook's own store for a folder inside the top folder of the event's repository; for another folder the capturing store over the configuration that `repoFor` gives it, built once for a repository in a process, over the one store that is open; the machine's own configuration with the folders of 3.4 for `""`; `errRepoUntold` for a repository that can not be told and once the time for asking git is used up. `a.sess.untold bool`: the step could not tell the repository of this call's event on a linked machine.
+
+- [ ] **Step 1: Write the failing tests** — In `ingest`: `TestAReplayedEventGoesThroughTheStoreOfItsFolder` (with a recorder as `StoreFor`: an event of `/b` and its session's record reach the store of `/b`, an event without a folder goes by its session's record, and without `StoreFor` everything reaches `Store`). `TestAnEventWhoseStoreIsNotToldIsKept` (it stays in the log as it was, the events after it are stored, and the next flush that can tell stores it). In `catchup`: `TestARolloutFileGoesThroughTheStoreOfItsFolder`, `TestARolloutFileWhoseStoreIsNotToldWaits`. In `cli`: `TestAWaitingEventOfAnotherRepositoryKeepsItsSettings`: B's copy sets `captureContent` to false and a pattern; an event of B that holds the pattern and a prompt waits in the log; a hook in A, which has no copy, flushes it: the stub server gets B's event masked and without content, and A's own event as it is. `TestAWaitingEventOfAnExcludedSessionIsNotSent`: one waiting event of a session names a folder that B's copy excludes, another of the same session names A: nothing of the session is stored. `TestACallThatCannotTellItsRepositoryHoldsItsCaptureBack`: on a linked machine with a `git` that does not answer, the background run sends nothing to the stub server, the event is in the write-ahead log, hook.log has one line, and the next call, with git answering, sends the event under its repository's settings and the transcript's lines after it. `TestTheSynchronousListenersStillRun` (the same call: the write guard answers, with the machine's own configuration and the folders). `TestLocalModeHoldsNothingBack` (no server and a `git` that does not answer: the capture is as before). `TestTheStoreOfARepositoryIsBuiltOnce`. `TestFoldersThatAreNotKnownHoldTheCaptureBack` (a damaged `repositories-folders.json`: the event is in the write-ahead log, the stub server saw no session data, the guards ran, and a later call with a readable file sends what waited).
+- [ ] **Step 2: See them fail** — `cd mind-palace && go test ./session/ingest/ ./session/catchup/ ./cli/ -run 'StoreOfItsFolder|NotTold|KeepsItsSettings|ExcludedSessionIsNotSent|HoldsItsCaptureBack|SynchronousListenersStillRun|HoldsNothingBack|BuiltOnce'`
+- [ ] **Step 3: Implement the stores** — The replay and the catch-up ask `StoreFor` for each event and each file. In a call git gets 500 ms for one folder and one second in all for the folders of other repositories; past that `storeFor` returns `errRepoUntold` and the data waits. A folder that is gone, or that is in no repository, is told: it has no copy, and the machine's own configuration with the folders applies.
+- [ ] **Step 4: Hold the capture back** — When the step could not tell the repository of the call's event on a linked machine (`a.sess.untold`), the listeners that send or store what the session holds treat the call as one in which the server is away: the capture appends the event to the write-ahead log and sends nothing else (no catch-up of the transcript or of Codex's files, no replay, no trace), and the code sync and the start of a memory run are left out. The synchronous listeners (the guards, the status review, the prime report) run as before with the machine's own configuration and the folders. One line in hook.log says that the capture waits and why, without content. The next call that can tell its repository sends what waited. Nothing of this applies in local mode. The same holds for a call in which the excluded folders of other repositories are not known (`a.sess.foldersErr`, 3.4): a session of that call may have been in one of them, so its capture waits until the file is repaired or removed, and the replay and Codex's other rollout files wait whole. While the list is not whole, nothing moves the state that the capture keeps of excluded sessions.
+- [ ] **Step 5: Describe it** — PROTOCOL.md section 2.6 and the section on the write-ahead log: whose settings a replayed event and a rollout file get, and what a call does that can not tell its repository. The sentence of 3.2 that a problem leaves the machine's own configuration now names the synchronous listeners.
+- [ ] **Step 6: See them pass** — `cd mind-palace && go test -race ./session/ingest/ ./session/catchup/ ./cli/ ./plugin/`
+- [ ] **Step 7: Commit** — `git add mind-palace PROTOCOL.md && git commit -s -m 'Data goes out under the settings of its own repository, or waits until they can be told (0071)'`
+
+**Validation:** `cd mind-palace && go test -race ./...`
+
+**As built:** The rule covers more than the replay and Codex's files, since a hook also sends the lines and files of a session that may have been in another repository. A transcript line goes by the folder it was written in (`value.LineFolder`: its `cwd`, or the `relocatedCwd` of a `relocated` line; `tail.Router`), the first lines by the first line that names a folder. A file of a session goes by the line that refers to it and waits for that line (`session/tail/blobfolder.go`): ten minutes at most for the result of a call, 30 seconds for a file that no line names. A waiting event keeps the folder of its call in its line of `events.wal` (`clued_folder`, never stored with the event). Data whose folder can never be told goes out under the strictest of what the machine's copies ask (`reposettings.Store.Strictest`). A session that left its repository once counts as moved (`moved` in the catch-up's state), also when the move could not be told. Before a hook sends something of another repository without an answered copy it asks the server once, 1.8 s at most (`askForRepo`); the hook's own repository is asked again while its copy has no answer. A request ends in one of four outcomes (`askNothing`, `askLater`, `askedNotKept`, `asked`), and `waitsFor` alone decides from it whether data waits: it waits when the server could not be asked now or its own word could not be kept, and it goes out under the machine's own configuration when the server gave no answer in time. Data also waits when git does not answer or fails beside a `.git`, when the decisions about checkouts or a damaged copy without an answer can not be read, and when it can not be told whether the machine excludes the folder. With a git that fails, a checkout is known only when the repository's own configuration names the project and a decision for it is recorded at that folder. A login that changes during a call ends the call (`App.nothingMore`): no waiting event, line, file, trace or code sync goes out after it. Local mode, a machine that is not linked and a folder with no `.git` from it up are untouched. The task was reviewed in two parts, with one fix round of nine items. Left for the phase's review: a machine whose hooks can not run git stops capturing with a word only in hook.log; a file written just before a session's last hook is sent only when the session is resumed; and a failure of the question for the origin other than a timeout still counts as no origin.
+
+**The review of the whole phase, as built:** One review of phase 3 as a release of its own, against the released version on a server without the route, found that a linked machine whose hooks can not run git, or whose config folder can not be written, stopped capturing or lost events, with nothing set anywhere. The owner decided the rule (the design's edge cases on a call that can never tell its repository, and on memory that has text), and one fix wave built it with the rest of the review's list. What changed against the sections above: only git's own word that there is no such remote is "no origin" (`gitinfo.LookupOrigin`, `LookupRoot`; every other failure waits or lasts); a reason that no later call ends is a `reposettings.Lasting` (`lasting.go`: git not found or not allowed to run, git's own exit code, and for a file of the store no permission, a read-only file system, a name that is no folder or too long), and its data goes out under `Store.Strictest`, which now also has `codeSync`, `codeSyncExclude` and the smallest `codeSyncMaxFileBytes` of all copies; an answer that `Commit` can not write is used by the call that fetched it (`Store.Unkept`, in the memory of one process); an event with no place to wait goes out under the strictest settings; a file that can not be read is named with what ends the wait (`reposettings.Unreadable`); a lasting problem is one line of `hook.log` for a session (`hookLog.writeOnce`), and no line holds a path of the config folder; after a request without an answer nobody asks for that repository for a minute (`RetryAfter`, `Store.FailedLately`, a record beside a copy that can not be read); at a session's end the files that waited for a line go out (`catchup.Paths.Last`, `tail.Folders.Last`); the look for the line of a file goes on where the last one ended (`session/tail/names.go`: offsets and a hash in the session's state, never text; with a transcript of 1.5 GB a run with one new file takes 10 to 23 ms where it took over 500 ms); a text goes by the folders of its project in every run, by one look at each (`cli/session_texts.go`); a memory record or a digest that has text is not replaced by one without (`session/memory/keep.go`, `session/digest`), and `memory edit` does not forget a record for having none; a hook's memory run that refuses writes one line to `hook.log`, and nothing makes the note up in this phase; a login that had no answer of its own learns nothing from another login's copy (`Copy.OthersFetch`), a folder that is no valid text comes back as it is, and `Change.Brings` names what a loosening `captureContent` starts. A repository's own `mind-palace.config.yaml` that does not load still makes the data wait. The rules of this phase stay in `cli/` for this release (`hook_repo.go`, `session_repo.go`, `session_strictest.go`, `session_texts.go`) and move in task 4.0. The review of the wave found every point addressed but in one state, a `repositories` folder that this user can not list: against v1.2.121 the capture stopped there, and the line named a copy's file that nobody had seen. It was fixed before the merge as one finding (`Store.There`, and an `Unreadable` for the folder): the data waits, as for a copy that can not be read, and `hook.log`, a refusing command and `session repo-settings` name the folder and the two files beside it (`repositories.lock`, `repositories.seq`) with a remedy that is true for them. The review of that fix found that `Strictest` then left out a copy whose first read failed and whose second did not; a second round put the waiting back. Whether data in this state should go out under what is known instead is left to the owner.
+
 ## Phase 4: What the user and the agent see (clued)
+
+### 4.0: The rules for a repository's settings move out of `cli/`
+
+**Files:**
+- Create: `mind-palace/session/repocall/` (one file for each responsibility: the repository of a folder, what a call may send and when it waits, a command's settling, the stores by folder, the rule for commands that make a text)
+- Modify: `mind-palace/cli/hook_repo.go`
+- Modify: `mind-palace/cli/session_repo.go`
+- Modify: `mind-palace/cli/session_strictest.go`
+- Modify: `mind-palace/cli/session_texts.go`
+- Modify: `mind-palace/README.md`
+- Modify: `docs/agents/working-on-clued.md`
+- Test: `mind-palace/session/repocall/` (new), `mind-palace/cli/` (as it is)
+
+**Depends on:** 3.5
+
+**Interfaces:**
+- Consumes: `reposettings.Store`, `Effective`, `Strictest`, `Lasts`, `Unreadable` (2.1, 3.1, 3.5); `gitinfo.LookupOrigin`, `gitinfo.LookupRoot`; `clientcfg.ResolveProject`.
+- Produces: a package that `cli/` and `sessionmcp` call and that imports neither of them nor cobra. It holds: the repository of a folder (project, top folder, where the slug comes from); the state of a call for a folder (the configuration that applies, or why the data waits, or the strictest settings for a reason that lasts); what a command does before it stores or sends; the store for the data of a folder and the one that takes the strictest settings at each write; the rule for commands that make a text from sessions. The names are this task's to choose and are listed in its report. What 4.2 and 4.4 add to these rules goes into this package.
+
+- [ ] **Step 1: Pin the behaviour** — Before the first move, run `cd mind-palace && go test -race -count=1 ./cli/ ./session/... ./plugin/` and keep the output. Build the binary and record, against a local stub server with a temporary config folder, the requests and the `hook.log` lines of a session in each of these states: no settings anywhere, a copy that masks, git missing, a config folder that can not be written, local mode.
+- [ ] **Step 2: Move the rules** — Function by function, each with its comment. `cli/` keeps the flags, the wiring (the config path, the clock, the sender, the log) and the output. No rule changes in this task: where one looks wrong, it stays and the report names it.
+- [ ] **Step 3: Tests** — No assertion of a test in `cli/` changes; a test may move with the function it tests. Add tests in the package for the decisions that only a whole hook run covers today: what waits, what lasts, what a command refuses.
+- [ ] **Step 4: See the same behaviour** — The commands of step 1 pass, and the recorded requests and lines are the same.
+- [ ] **Step 5: The documents** — `docs/agents/working-on-clued.md` loses the sentence that names these rules as being in `cli/` for now, and the package is in the map of `mind-palace/README.md`. PROTOCOL.md does not change, since no entrypoint does.
+- [ ] **Step 6: Commit** — `git add mind-palace docs && git commit -s -m 'The rules for a repository's settings live in session/repocall, and cli only translates (0071)'`
+
+**Validation:** `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./... && go test -race ./...`
 
 ### 4.1: The notice, the question, the guidance block and set-in notes
 
@@ -356,6 +461,8 @@ progress:
 - [ ] **Step 5: Commit** — `git add mind-palace/session/reposettings && git commit -s -m 'The notice of a loosened setting, the question for a checkout, the guidance block and set-in notes (0071)'`
 
 **Validation:** `cd mind-palace && go test -race ./session/reposettings/`
+
+**As built:** The steps above hold, with `clean.go` beside `text.go`. Every string of an answer is data in these texts: `CleanText` and `CleanName` are the design's cleaning rule as two exported functions, and each text function cleans what it sets in, whatever server sent it. A workspace's and an author's name stand in double quotes, with every quotation mark in them turned into an apostrophe; a project is shown only when it is a slug (`projects.ValidSlug`), then whole, and else as `this project`. Each part of the guidance is set in with the mark of a note, which the design had shown raw: a guidance text could pose as the other part, as a section of the report or as the notice. The notice names what a loosening value starts besides itself (`Change.Brings`), and it and the settings line go by the key's name; a held value reads `codeSync on (project, held back)`. `Effective` fills `Applied.Notes` and `Applied.Guidance` with at most one text for each of the workspace and the project, cleaned, and cut at `MaxNotes` or `MaxGuidance` with a last line that says so; the stored answer and its revision stay as the server gave them. `GuidanceRevision` is of the scope and the text only, so that a changed label of the author alone is no changed guidance. `FreedNotice(retired, excludes) (text, free)` is the line for folders that Clued Cloud no longer excludes. It names a folder only when nothing excludes it any more (`Store.StillExcludes(ctx, id, own)`: the machine's own list and the folders of the copies that are not retired, by the rule that capture uses, and for a link also where it leads), returns one that is still excluded without naming it, names ten at most, and shows each with `strconv.Quote`. The listener of 4.2 passes `free` to `FreeFolders`, also when the text is empty, and gives `StillExcludes` a time limit of its own, since a file system that hangs costs up to 500 ms for each folder. `Question` is never empty: its caller asks only for a checkout that is undecided.
 
 ### 4.2: The listener
 
@@ -466,6 +573,8 @@ progress:
 
 **Validation:** `cd ../clued-cloud && go test -race ./account/...`
 
+**As built:** The account export holds the records of the account's own projects (`repository_settings` in `account.json`), so that it stays everything the cloud holds for an account. A record also keeps the author's name with its guidance (`GuidanceByName`, see 5.3). `PutRepoSettings` replaces a whole record and is for tests and imports; changes by people go through `PutRepoSettingsPart`. A store also clears the stored name of an author whose account is deleted.
+
 ### 5.2: Rights, validation, masking, audit and mail
 
 **Files:**
@@ -487,6 +596,8 @@ progress:
 
 **Validation:** `cd ../clued-cloud && go test -race ./account/...`
 
+**As built:** Notes and guidance are cleaned before they are counted and masked (`account/agenttext.go`): line breaks become LF, and control characters, format characters, variation selectors and other default-ignorable code points are dropped, except a single U+200C or U+200D between two visible characters and a single U+FE0E or U+FE0F after one. `RepoSettingsError` is the error of a form: a page shows the field's name, a colon and the problem, and nothing logs it. After a write the service reads the scope's owner again and removes the records of an owner that is gone, and a deletion removes the records after the owner's own record, so no change leaves a record behind. The mail for changed guidance says that the agents of every member's client read the text, and holds none of it. A workspace policy's paths and patterns get the limits of `reposettings` at save.
+
 ### 5.3: The resolution
 
 **Files:**
@@ -506,6 +617,8 @@ progress:
 - [ ] **Step 5: Commit** — `cd ../clued-cloud && git add -A && git commit -s -m 'The settings, notes and guidance one account gets for one project, with the enforced policy on top'`
 
 **Validation:** `cd ../clued-cloud && go test -race ./account/...`
+
+**As built:** No answer carries an e-mail address. `updated_by` of a guidance is the author's name as it was stored at the save, cleaned to one line of at most 80 characters, and shown only while that person is an owner or admin of the workspace today (for an account's own project: the stored name); otherwise `an admin`, `a member`, `a former member` or `deleted user`. A name that holds an `@` counts as none. Notes carry no author. A project's name in the answer is the repository as people write it (`github.com/acme/shop`), and a workspace's name is cleaned like a person's. A slug for which the account has no project and no route is answered like a project with nothing set, with the policy on top; `ErrNotFound` is only an account that is gone, and a routed workspace whose record is missing is another error. Each source's settings go through `reposettings.Accept` before the levels are laid over each other. The method takes any text as a slug; its form is the route's to check (6.1).
 
 ## Phase 6: The route and the pages (Clued Cloud)
 
@@ -532,6 +645,8 @@ progress:
 
 **Validation:** `cd ../clued-cloud && go test -race ./api/ ./cloud/`
 
+**As built:** A client clears its copy on a 401, 403 or 404 in the error envelope and keeps it on anything else, so the route gives those three only where clearing is right. 401: the store was read and the token is not usable (`account.Service.UsableToken`, which `Lookup` wraps; the route has its own refusal, `api.ClientSettingsDenied`, because the shared middleware answers 401 also when the store does not answer). 403: the token may not have the project, asked as the store route asks. 404: a text that is no slug (`projects.ValidSlug`; the transport does not normalize a slug, and neither does the route), and an account that is gone. A slug that no project has is answered 200 like a project with nothing set, with the policy on top. Every other failure is a 5xx: a store that does not answer, a routed workspace whose record is missing, and an answer larger than `reposettings.MaxAnswerBytes`. Every answer has `Cache-Control: no-store`; `If-None-Match` is compared as RFC 9110 has it (weak, a list, `*`); another method gets 405. A log line holds the account's id, the status and the cause of a 5xx, and no part of an answer. A test runs the released client's `reposettings.Fetch` against the route. Before the route, three changes in `account` closed what phase 5's last review left: after an ASCII character a variation selector stays only before U+20E3, and no joiner stays beside an ASCII character, so that a credential split on purpose is masked; the mail for a removed guidance says that it was removed; and a workspace's records are deleted also when a later step of the store's deletion failed.
+
 ### 6.2: The pages
 
 **Files:**
@@ -557,6 +672,8 @@ progress:
 - [ ] **Step 5: Commit** — `cd ../clued-cloud && git add -A && git commit -s -m 'Pages to set what a workspace and a project give their repositories'`
 
 **Validation:** `cd ../clued-cloud && go test -race ./web/`
+
+**As built:** Every right is the service's: the pages read through `RepoSettingsOf` and save through the three setters, and `account` exports the rule that names an author (`RepoSettingsAuthor`), the check whether a user may change a part (`MayChangeRepoSettings`) and a project's name as people write it, so that `web` holds no rule. A member sees the workspace's page read-only, and a `POST` there gets 404: the service lets every member read the workspace's record, which reaches their machines in the client's answer anyway. `TestAMemberSeesTheWorkspacesPageReadOnly` replaces `TestAMemberCanNotOpenTheWorkspacesPage`. Who changed a part is shown by the rule of the client's answer, never with an e-mail address. A refused input is shown as the field's name, a colon and the problem, and is not logged. The page of an account's own project says when the project belongs to a workspace, whose records its clients then get in place of what is entered there. An empty list means "not set" on the page, also for `ticketProjects`.
 
 ### 6.3: End to end and the manual checks
 
@@ -589,7 +706,7 @@ progress:
 - [ ] An outcome of an earlier fetch, a fetch that ends after a logout and a fetch of another login write nothing; logout removes the copies and the decisions.
 - [ ] The enforced policy of a member's workspaces is in the answer with the source `policy` and can not be loosened by a repository's settings.
 - [ ] Owners and admins change settings and guidance, a member changes only a project's notes, an outsider sees nothing, in both stores; settings and guidance changes are audited and mailed, notes changes audited only.
-- [ ] A Codex session start's synchronous work is 9.5 s at most (`TestCodexSyncDeadlinesFitTheEntryTimeout`), `hooks/hooks.json` is unchanged and `TestCodexPluginToolBudget` passes unchanged.
+- [ ] A Codex session start's synchronous work is 9.5 s at most (`TestCodexSyncDeadlinesFitTheEntryTimeout`), `hooks/hooks.json` has no new registration (only the generated time limit of a session start moves) and `TestCodexPluginToolBudget` passes unchanged.
 - [ ] PROTOCOL.md describes the route, the step before the listeners, the listener, the command, the four files and `cloudContext`; `docs/session-capture.md`, `docs/context-templates.md`, `docs/server.md` and `docs/other-agents.md` are updated.
 - [ ] The three manual checks are criteria of story 0285-bbw.
 
