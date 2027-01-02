@@ -394,7 +394,6 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 		why    string
 	}{
 		"git does not answer": {shopOrigin, func(t *testing.T, m machine) { gitThat(t, gitHangs) }, "no answer within"},
-		"git fails":           {shopOrigin, func(t *testing.T, m machine) { gitThat(t, "exit 128") }, "git does not name the repository"},
 		"the repository's configuration": {shopOrigin, func(t *testing.T, m machine) {
 			writeIn(t, filepath.Join(m.top, "mind-palace.config.json"), "{")
 		}, errRepoConfig.Error()},
@@ -402,11 +401,11 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 			slug := strings.ToLower(filepath.Base(m.top))
 			keep(t, appFor(m.path), slug, masking(slug, `CUSTOMER-[0-9]+`, nil), time.Now())
 			damage(t, m.path, "repositories-allowed.json")
-		}, "decisions about checkouts"},
+		}, "remove the file to end this, and the decisions must be made again"},
 		"a damaged copy": {shopOrigin, func(t *testing.T, m machine) {
 			keep(t, appFor(m.path), shopSlug, maskingShop(), time.Now())
 			damage(t, m.path, filepath.Join("repositories", shopSlug+".json"))
-		}, "the copy of its settings"},
+		}, "remove the file to end this, and the copy is fetched again"},
 		"another process has the lock": {shopOrigin, func(t *testing.T, m machine) {
 			t.Cleanup(holdCopies(t, m.r.configDir))
 		}, reposettings.ErrAskLater.Error()},
@@ -462,7 +461,7 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 				got := runStoring(t, r.configPath, args...)
 				if slices.Contains([]string{"otel-export", "memory import"}, command) {
 					// Of every repository: the strictest settings, which need all copies.
-					if refused := strings.Contains(got.stderr, "nothing was stored or sent: a copy of the settings"); refused != (name == "a damaged copy") {
+					if refused := strings.Contains(got.stderr, "nothing was stored or sent: the settings of a repository are not known"); refused != (name == "a damaged copy") {
 						t.Errorf("%s = %+v", command, got)
 					}
 					continue

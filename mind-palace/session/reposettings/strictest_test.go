@@ -78,12 +78,39 @@ func cmpLinks(cfg session.Config) *bool {
 	return &on
 }
 
+// Code leaves the machine as the lines of a session do.
+func TestTheStrictestCodeSync(t *testing.T) {
+	id := Identity{Server: "https://a.example", Credential: "one"}
+	s := Store{Dir: t.TempDir()}
+	path := filepath.Join(s.Dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"serverUrl":"https://a.example","codeSync":true,"codeSyncExclude":["own"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		settings map[string]Setting
+		syncs    bool
+		exclude  []string
+	}{
+		{nil, true, []string{"own"}},
+		{map[string]Setting{"codeSyncExclude": {Entries: []Entry{{Value: "own", From: FromProject}, {Value: "*.key", From: FromProject}}}}, true, []string{"own", "*.key"}},
+		{map[string]Setting{"codeSync": {Value: json.RawMessage("false"), From: FromProject}}, false, []string{"own"}},
+	} {
+		if err := s.write("a", Copy{Answer: Answer{Settings: tc.settings}, Identity: id, Fetch: 1, LastAnswered: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := s.Strictest(path, id)
+		if err != nil || cfg.CodeSyncEnabled() != tc.syncs || !slices.Equal(cfg.CodeSyncExclude, tc.exclude) {
+			t.Errorf("%d: %v, syncs %v, excludes %q; want %v, %q", i, err, cfg.CodeSyncEnabled(), cfg.CodeSyncExclude, tc.syncs, tc.exclude)
+		}
+	}
+}
+
 func TestTheStrictestWaitsForACopyThatCannotBeRead(t *testing.T) {
 	id := Identity{Server: "https://a.example", Credential: "one"}
 	for name, spoil := range map[string]func(s Store) error{
 		"damaged":                   func(s Store) error { return os.WriteFile(s.Path("b"), []byte("{"), 0o600) },
 		"without an identity":       func(s Store) error { return os.WriteFile(s.Path("b"), []byte("{}"), 0o600) },
-		"the excluded folders":      func(s Store) error { return os.WriteFile(filepath.Join(s.Dir, foldersName), []byte("{"), 0o600) },
+		"the excluded folders":      func(s Store) error { return os.WriteFile(filepath.Join(s.Dir, FoldersFile), []byte("{"), 0o600) },
 		"no file":                   func(s Store) error { return os.Mkdir(s.Path("b"), 0o700) },
 		"the folder cannot be read": func(s Store) error { return os.WriteFile(filepath.Dir(s.Path("b")), nil, 0o600) },
 	} {

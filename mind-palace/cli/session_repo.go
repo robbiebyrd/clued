@@ -109,7 +109,7 @@ func (a *App) buildCommandConfig(now time.Time) {
 	}
 	store, dir := a.repoStore(), workingDir()
 	marks := map[string]fileMark{}
-	for _, path := range []string{a.repoFile(foldersFileName), a.repoFile(decisionsFileName)} {
+	for _, path := range []string{a.repoFile(reposettings.FoldersFile), a.repoFile(reposettings.DecisionsFile)} {
 		marks[path] = markOf(path)
 	}
 	type found struct {
@@ -159,12 +159,6 @@ func (a *App) buildCommandConfig(now time.Time) {
 		c.until = now // it was written between the two looks
 	}
 }
-
-// The files beside the copies, whose names the package reposettings keeps to itself.
-const (
-	foldersFileName   = "repositories-folders.json"
-	decisionsFileName = "repositories-allowed.json"
-)
 
 func (a *App) repoFile(name string) string {
 	return filepath.Join(filepath.Dir(a.sess.configPath), name)
@@ -294,8 +288,11 @@ func (a *App) refused(err error) error {
 }
 
 // plainly is err in one sentence for the user or an agent: without a path of the config
-// folder, and for what is damaged with how to repair it.
+// folder. What is damaged says itself how to repair it (reposettings.Unreadable).
 func (a *App) plainly(err error) string {
+	if why := reposettings.Lasts(err); why != nil {
+		return why.Error() // the same, whatever it stopped
+	}
 	text := err.Error()
 	var file *fs.PathError
 	if errors.As(err, &file) {
@@ -306,9 +303,6 @@ func (a *App) plainly(err error) string {
 		text = strings.NewReplacer(link.Old, filepath.Base(link.Old), link.New, filepath.Base(link.New)).Replace(text)
 	}
 	text = strings.ReplaceAll(text, filepath.Dir(a.sess.configPath)+string(filepath.Separator), "")
-	if errors.Is(err, reposettings.ErrFoldersUnknown) {
-		text += "; remove " + foldersFileName + " beside the clued config file to go on without them"
-	}
 	return text
 }
 

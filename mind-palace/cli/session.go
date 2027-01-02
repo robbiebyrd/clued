@@ -108,6 +108,8 @@ type sessionState struct {
 	// untold says that the step before the listeners could not tell the repository of a
 	// hook's event, on a linked machine (beforeListeners).
 	untold bool
+	// hookSession is the session of the hook that this process is, "" for none (repoProblem).
+	hookSession string
 	// repos is the stores for data of other repositories than the event's (storeFor).
 	repos repoStores
 	// command is the configuration of a process that is no hook, until settle sets cfg.

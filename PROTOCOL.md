@@ -474,17 +474,21 @@ listeners run with the configuration of step 1, and what the steps still find
 is not used. git and the server have the first 1.8 s of it, so that the copy on
 disk is still used when the server does not answer. In local mode the steps do
 nothing. Any other problem (the 2 s were over, git did not answer in time, the repository's `mind-palace.config.yaml` does not load, the
-copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings: <problem>`. A
+copy or the excluded folders cannot be read or written) is one `hook.log` line `repository settings session=<id>: <problem>`. A
 panic there is logged without its value, and the listeners run.
 
+Such a line is written once for a session, and again when its text changes, not for each hook: as long as the same line for the same
+session is in the last 256 KiB of `hook.log`, no hook writes it again. The log is the only place where this is kept. The same holds for what the
+capture has to say of data of another repository that waits (section 4.2.1; `a waiting event goes on waiting`, `a line of the transcript waits`). No
+line has a path of the config folder; a file there has its name below it.
+
 **A call that cannot tell its repository** is one in which these steps ended without the
-repository of the event: git did not answer in time, git fails in a repository (see
-below), the repository's
+repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
 strictest settings cannot be told. So is a background run that was due to ask for the settings
 of a repository without an answer here, and could not ask now or could not write
-the answer, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
+the answer, though the folder of the config file can be written, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
 the checkout while `repositories-allowed.json` cannot be read, and a call during which the login
 changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
@@ -500,13 +504,33 @@ does not answer are no such case. In such a call, and in one in which
 - `context-warm`, `old-markers` and `codex-long-try` do nothing, so that the run sends
   nothing to the server and leaves what is kept of excluded sessions as it is;
 - the one line of the problem ends, in the background run, in `; the capture waits until a hook can
-  tell the repository`, or `; the capture waits until the file is repaired or removed`.
+  tell the repository`, or, for a file that cannot be read, in `; the capture waits until then`, after what ends it
+  (section 8, "A file that cannot be read").
 
 The next call that can tell its repository sends its event and the new lines of its
-session, and then what waits (section 4.2.1). In local mode nothing is held back.
+session, and then what waits (section 4.2.1). In local mode nothing is held back. A reason that can pass and does not, as a git
+that never answers in time, has the data wait for as long; only `hook.log` says so in this release.
+
+**A lasting reason** is one that no later call ends by itself: git fails in a repository (below), or the folder of the config file
+cannot be written (the copies, their lock, the number of the fetch, the excluded folders or the write-ahead log). The data does not wait for
+that. The event, the lines and files of its session and a waiting event from such a folder go out under the strictest settings (section 8), and a
+command that stores or sends does not refuse. Where the strictest settings cannot be told, as a file cannot be read, the data waits
+all the same, and the line names that file. The one line of the session says why, what ends it, and that until then the strictest settings apply:
+
+| Reason | What ends it |
+|---|---|
+| `git cannot be started` | git on the `PATH` of the agent |
+| `git refuses the owner of the folder <its last element>` | `git config --global --add safe.directory <folder>` |
+| `git does not say whether the repository has an origin`, `git does not name the repository of the folder` | a git that does |
+| `the folder of the clued config file cannot be written`, or the name of one file there | a folder, or a file, that can be written |
+
+With a folder that cannot be written the copies that can be read still count, and one with an answer for the repository applies as
+always; nothing is fetched or kept. An event that would have to wait for another reason, and cannot be put into the write-ahead log,
+goes out under the strictest settings too, and is lost only when these cannot be told or the login changed during the call. When `hook.log`
+cannot be written either, there is no line.
 
 **When git fails.** Only git's own word that there is no remote `origin` makes a repository one without an origin.
-After any other failure in a repository it cannot be told whether there is one, and the data waits, as when git does not answer in time:
+After any other failure in a repository it cannot be told whether there is one. That is a lasting reason (above), but for a git that does not answer in time:
 
 - there is no git on the hook's `PATH`, or git refuses the owner of the folder;
 - git does not accept the `.git`: an empty folder, or the broken link of a worktree or of a submodule;
@@ -969,6 +993,9 @@ buffers nothing in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`);
 after the post, for `session.end` it starts `scripts/clued session memory run
 --session <id> --cwd <cwd> --quiet --delay 10s` and for `compact.pre` the same with
 `--checkpoint` in place of the delay (the event's `cwd`, by whose settings the run goes; left out when it has none), detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
+Its output goes nowhere. When it refuses, as the settings that its text goes by cannot be told (section 9), it writes one line to `hook.log`: `memory run
+session=<id>: no note is written: <reason>`. In this release nothing makes the note up later: no hook, daemon or server starts the run again. A
+`session memory run` by hand writes it within seven days.
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
 unless the call cannot tell its repository (above: then the event only goes into the
@@ -1469,13 +1496,12 @@ append is an error and a replay does nothing.
   a repository or a `remote.project` of its own. For the others git has 500 ms for
   a folder and a second in all in one call, and an answer is kept for the call, also that there
   was none. For a repository that has no answer of the server the server is asked first
-  (section 8). The event stays in the log as it is, and the replay goes on with
-  the next one, when that time is over, git or the file system of the folder does not answer, git fails
-  in a repository (section 2.6, "When git fails"), the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
+  (section 8). After a lasting reason (section 2.6), as git that fails in a repository, the strictest settings apply too. The event stays in the log as it is, and the replay goes on with
+  the next one, when that time is over, git or the file system of the folder does not answer, the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
   excluded folders cannot be read; for the strictest settings, when any copy cannot be read.
   When another folder turns out to be excluded than this call knew of, or the login changed during the call,
-  all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for each
-  replay, without the folder.
+  all that was not stored by then waits for the next call, also an event that names no folder. This is one error line for
+  the first such event of a replay, without the folder, and in a hook once for a session (section 2.6).
 - **`clued_folder`**: a hook that puts the event of its call into the log adds this field when the
   event names no `cwd`: the folder in which the agent ran the hook. What judges the event, whose
   settings it gets and whether its session was in an excluded folder (below), takes it as the event's `cwd`, and so
@@ -5373,9 +5399,11 @@ ends. Without one, the end of the request decides, for the repository of the eve
 | What happened | The data |
 |---|---|
 | Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
-| It cannot be asked now: another process holds the lock of the copies for 500 ms, or the lock or the fetch's number cannot be written, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
+| It cannot be asked now: another process holds the lock of the copies for 500 ms, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
 | The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
-| The server answered, also with a 401, 403 or 404, and that could not be written | waits for a later call |
+| The server answered, also with a 401, 403 or 404, and another process held the lock of the copies, so that it could not be written in time | waits for a later call |
+| The lock, the number of the fetch or the answer cannot be written beside the config file | goes out under the strictest settings (below), until it can |
+| git fails in the repository, so that nobody can be asked about it (section 2.6, "When git fails") | goes out under the strictest settings, until git works there |
 
 In a checkout that needs a yes and has none (section 2.6, step 4), and so in a folder that is in no repository, nothing of an
 answer would apply, and nothing waits for one. When the decisions about checkouts cannot be read it can have one.
@@ -5393,13 +5421,25 @@ out: no waiting event, also none that names no folder, no line and no blob, no t
 next call. The code sync runs again at the next event that starts one, and the trace only at another end of
 the session (`session otel-export` sends it by hand).
 
+**A file that cannot be read.** Three files beside the config file make data wait, and a command refuse, while they are there and cannot be read,
+or are damaged. Nothing ends that but the file: the line in `hook.log`, the message of the command and the `problem` of `session repo-settings` name
+it and say `remove the file to end this`, with what is lost:
+
+| File | Removing it |
+|---|---|
+| `repositories/<slug>.json`, the copy of a repository's settings | the copy is fetched again |
+| `repositories-folders.json`, the excluded folders | the folders are kept again at the next hook in each checkout; those of a checkout without one, and the retired ones, are not excluded until then |
+| `repositories-allowed.json`, the decisions about checkouts | the decisions must be made again |
+
 **The strictest settings.** For data of which nothing will ever tell the repository (section
-4.2.1 has the cases) a hook takes the machine's own configuration with the excluded folders, and
+4.2.1 has the cases), or not before someone repairs something (section 2.6, "A lasting reason"), a hook takes the machine's own configuration with the excluded folders, and
 on top of it the most care that any copy on this machine asks for: `redactAtCapture` is on when one sets
 it, `captureContent` and `captureLinks` are off when one turns them off, and the `redactPatterns` of
-all are joined. Environment variables still win. It counts each copy for the present server and login
+all are joined. So it is with `codeSync` and `codeSyncExclude`. Environment variables still win. It counts each copy for the present server and login
 that has an answer, however old, and also without the yes of its checkout. Without one the machine's
-own configuration is left. When a copy or the excluded folders cannot be read, the data waits.
+own configuration is left. When a copy or the excluded folders cannot be read, the data waits. What a repository sets that this
+machine could never fetch does not apply to such data. The policy of the account still does: it is in the
+machine's own configuration (`session config-pull`), and the server applies it to what it takes.
 
 The copy is `<config dir>/repositories/<slug>.json`, mode 0600. It holds the
 answer, when it was given and the server's address with a hash of the credential,
@@ -5853,14 +5893,14 @@ waits"): without an answer of the server it asks first, for at most 1.8 s, but n
 apply, for want of a yes. Where the data of a hook would wait, it stores and sends nothing and
 fails with `StorageError`, exit 10, and a message `nothing was stored or sent: <reason>`. The reasons are
 those of section 2.6, "A call that cannot tell its repository", and `repositories-folders.json` that cannot be read, also in
-a folder in no repository. The message then names the file, and removing it is the repair.
+a folder in no repository. For a file that cannot be read the message names it and says what removing it does (section 8).
 
 | Goes by this rule | The folder |
 |---|---|
 | `session import`, `backfill`, `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
 | `session memory remember`; `memory edit` without `--project` | `--cwd`, else the working directory |
 | `session memory run`, `digest` (not with `--show` or `--engine none`, nor when a stored digest answers), `memory edit --project`, `memory import` | those that their data names (below) |
-| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason is `a copy of the settings of a repository cannot be read` |
+| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason names its file |
 | `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
 | the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
 | the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1). The reason is the tool's error; for the snapshot it is in the server's log |

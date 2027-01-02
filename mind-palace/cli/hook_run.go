@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 //go:generate go run ../cmd/mind-palace hook generate --agent claude-code --out ../../hooks/hooks.json
@@ -49,7 +52,7 @@ Before the listeners run, in remote mode, the configuration is built for the
 repository of the event's working directory: with what Clued Cloud sets for
 it, from the copy beside the config file. A session start renews that copy
 first, within 2 seconds, and so does the background run when it is missing or
-older than 10 minutes.
+older than 10 minutes, or has no answer of the server yet.
 
 --background runs the background listeners instead and prints nothing: the
 capture of the event (to the local daemon, or to the clued server in remote
@@ -138,6 +141,31 @@ type hookLog struct {
 	path string
 }
 
+// saidIn is how much of the end of hook.log writeOnce reads.
+const saidIn = 256 << 10
+
+// writeOnce is write for a problem that lasts. Each hook is a process of its own, so what
+// was said is read from the end of the log itself: msg is not written again while it is
+// there. It has to name the session, for the next one to say it again.
+func (l hookLog) writeOnce(msg string) {
+	_ = os.MkdirAll(filepath.Dir(l.path), 0o700)
+	if f, err := os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+		defer f.Close()
+		// An agent starts the hooks of one event at the same time.
+		statefile.Alone(f, time.Now().Add(100*time.Millisecond))
+		if size, err := f.Seek(0, io.SeekEnd); err == nil {
+			_, _ = f.Seek(max(0, size-saidIn), io.SeekStart)
+		}
+		end, _ := io.ReadAll(io.LimitReader(f, saidIn))
+		if bytes.Contains(end, []byte("Z "+oneLine(msg)+"\n")) {
+			return
+		}
+	}
+	l.write(msg)
+}
+
+func oneLine(msg string) string { return strings.ReplaceAll(strings.TrimSpace(msg), "\n", " ") }
+
 func (l hookLog) write(msg string) {
 	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
 		return
@@ -147,6 +175,6 @@ func (l hookLog) write(msg string) {
 		return
 	}
 	defer f.Close()
-	line := time.Now().UTC().Format(time.RFC3339) + " " + strings.ReplaceAll(strings.TrimSpace(msg), "\n", " ") + "\n"
+	line := time.Now().UTC().Format(time.RFC3339) + " " + oneLine(msg) + "\n"
 	_, _ = f.WriteString(line)
 }

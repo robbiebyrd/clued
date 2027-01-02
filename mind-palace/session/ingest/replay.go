@@ -219,7 +219,8 @@ func (r *replay) storeOf(ctx context.Context, account string, seen sessionSeen, 
 	}
 	if cwd == "" && trackable(seen.id) {
 		ref := session.SessionRef{AccountID: account, SessionID: seen.id}
-		if cwd = r.folders[ref]; cwd == "" {
+		var known bool
+		if cwd, known = r.folders[ref]; !known { // "" is an answer too
 			sctx, cancel := context.WithTimeout(ctx, s.timeout())
 			doc, err := s.Store.GetSession(sctx, account, seen.id)
 			cancel()

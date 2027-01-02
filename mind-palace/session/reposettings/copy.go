@@ -35,11 +35,9 @@ const defaultLockWait = 500 * time.Millisecond
 
 // The files of a Store, below its Dir.
 const (
-	copiesName  = "repositories" // a folder with one file for each slug
-	lockName    = "repositories.lock"
-	numberName  = "repositories.seq" // the number of the last fetch, as text
-	allowedName = "repositories-allowed.json"
-	foldersName = "repositories-folders.json"
+	copiesName = "repositories" // a folder with one file for each slug
+	lockName   = "repositories.lock"
+	numberName = "repositories.seq" // the number of the last fetch, as text
 )
 
 var (
@@ -152,7 +150,7 @@ type Store struct {
 // the repository, which could hold a copy, and a yes to its settings, of its own.
 func (s Store) checkDir() error {
 	if !filepath.IsAbs(s.Dir) {
-		return fmt.Errorf("the folder of the repository settings, %q, is not an absolute path", s.Dir)
+		return errors.New("the folder of the repository settings is not an absolute path")
 	}
 	return nil
 }
@@ -202,7 +200,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 	defer release()
 	last, err := s.lastNumber()
 	if err != nil {
-		return 0, err
+		return 0, CannotWrite(numberName, err)
 	}
 	n := last + 1
 	return n, s.writeNumber(n)
@@ -210,7 +208,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 
 // writeNumber makes n the number of the last fetch; the caller holds the lock.
 func (s Store) writeNumber(n uint64) error {
-	return statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10)))
+	return CannotWrite(numberName, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10))))
 }
 
 // lastNumber is the number of the last fetch. When its file is missing or holds no
@@ -286,7 +284,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 func (s Store) raiseNumber(n uint64) error {
 	last, err := s.lastNumber()
 	if err != nil || last >= n {
-		return err
+		return CannotWrite(numberName, err)
 	}
 	return s.writeNumber(n)
 }
@@ -349,7 +347,7 @@ func (s Store) writeFailure(slug string, f Failure) error {
 	if err != nil {
 		return err
 	}
-	return statefile.WriteFile(s.failurePath(slug), data)
+	return CannotWrite(copiesName+"/"+slug+".failed", statefile.WriteFile(s.failurePath(slug), data))
 }
 
 // FailedLately reports whether a request of the login id for the settings of slug brought
@@ -426,7 +424,7 @@ func (s Store) Logout(ctx context.Context) error {
 	}
 	defer release()
 	errs := []error{os.RemoveAll(filepath.Join(s.Dir, copiesName))}
-	for _, name := range []string{allowedName, foldersName} {
+	for _, name := range []string{DecisionsFile, FoldersFile} {
 		if err := os.Remove(filepath.Join(s.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -440,7 +438,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return nil, err
+		return nil, CannotWrite(lockName, err)
 	}
 	wait := s.LockWait
 	if wait == 0 {
@@ -448,7 +446,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 	}
 	release, held, err := statefile.WaitLock(ctx, filepath.Join(s.Dir, lockName), time.Now().Add(wait), nil)
 	if err != nil {
-		return nil, fmt.Errorf("locking the repository settings: %w", err)
+		return nil, CannotWrite(lockName, fmt.Errorf("locking the repository settings: %w", err))
 	}
 	if held {
 		return nil, ErrLocked
@@ -463,11 +461,12 @@ func (s Store) write(slug string, c Copy) error {
 		return err
 	}
 	path := s.Path(slug)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	err = os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = statefile.WriteFile(path, data)
 	}
-	if err := statefile.WriteFile(path, data); err != nil {
-		return err
+	if err != nil {
+		return CannotWrite(copiesName+"/"+slug+".json", err)
 	}
 	_ = os.Remove(s.failurePath(slug)) // the copy has it
 	return nil

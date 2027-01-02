@@ -593,7 +593,7 @@ func TestAStepThatHangsIsAbandoned(t *testing.T) {
 		if !ran {
 			t.Errorf("background %v: the listener did not run", background)
 		}
-		if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings: no answer within") {
+		if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings") || !strings.Contains(lines[0], ": no answer within") {
 			t.Errorf("background %v: hook.log = %q, want one line", background, lines)
 		}
 	}
@@ -644,7 +644,7 @@ func TestAHookAnswersWhileGitHangs(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
 		t.Errorf("got %+v, want the write guard's denial", r)
 	}
-	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings: no answer within") {
+	if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings") || !strings.Contains(lines[0], ": no answer within") {
 		t.Errorf("hook.log = %q, want one line", lines)
 	}
 }
@@ -704,7 +704,7 @@ func TestAProblemOfTheStepIsOneLine(t *testing.T) {
 			}
 		}
 		app.beforeListeners(t.Context(), repoEvent(agenthook.KindSessionStart, dir), false)
-		if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings: ") {
+		if lines := repoLog(t, app); len(lines) != 1 || !strings.Contains(lines[0], "repository settings session=sid-1: ") {
 			t.Errorf("%s: hook.log = %q, want one line of the step", name, lines)
 		}
 	}
@@ -1485,7 +1485,8 @@ func countMemoryRuns(t *testing.T) *int {
 }
 
 // heldBack checks that the hook run of an event sent nothing and changed nothing of what
-// the hooks keep, that n events wait and that one line says why.
+// the hooks keep, that n events wait and that one line says why: of this run, or of one
+// before it when nothing has changed since.
 func (r *claudeRelay) heldBack(n int, why string, run func()) {
 	r.t.Helper()
 	r.requests()
@@ -1498,7 +1499,12 @@ func (r *claudeRelay) heldBack(n int, why string, run func()) {
 		r.t.Errorf("the state changed: %v, was %v", got, before)
 	}
 	r.waiting(n)
-	got := r.log()[lines:]
+	got := r.log()
+	if len(got) > lines {
+		got = got[lines:]
+	} else {
+		got = slices.DeleteFunc(got, func(line string) bool { return !strings.Contains(line, why) })
+	}
 	if len(got) != 1 || !strings.Contains(got[0], why) || !strings.Contains(got[0], "the capture waits") || strings.Contains(got[0], r.configDir) || strings.Contains(got[0], "words") {
 		r.t.Errorf("hook.log = %q, want one line: %s", got, why)
 	}
@@ -1794,7 +1800,7 @@ func TestFoldersThatAreNotKnownHoldTheCaptureBack(t *testing.T) {
 	r.line(shop, "line b")
 	r.heldBack(3, "other repositories are not known", func() { r.event("PostToolUse", shop, "event b") })
 	r.heldBack(4, "repositories-folders.json", func() { r.event("SessionEnd", shop, "") })
-	r.heldBack(5, "repaired or removed", func() { r.event("SessionStart", shop, "") })
+	r.heldBack(5, "remove the file to end this", func() { r.event("SessionStart", shop, "") })
 	if *runs != 0 {
 		t.Errorf("%d memory runs were started", *runs)
 	}
@@ -1964,13 +1970,13 @@ func TestALineOfAnotherRepositoryKeepsItsSettings(t *testing.T) {
 	t.Run("git does not answer there", func(t *testing.T) {
 		r := moved(t, nil)
 		back := gitThat(t, gitHangsIn(blog))
-		for n := range 2 {
+		for range 2 {
 			r.event("PostToolUse", shop, "ls")
 			if got := r.lines(); got != "0:a" {
 				t.Errorf("lines = %q, want what is before the line", got)
 			}
-			if lines := r.log(); len(lines) != n+1 || strings.Count(lines[n], errRepoUntold.Error()) != 1 || strings.Contains(lines[n], blog) {
-				t.Errorf("hook.log = %q, want a line for each hook, without the folder", lines)
+			if lines := r.log(); len(lines) != 1 || strings.Count(lines[0], errRepoUntold.Error()) != 1 || strings.Contains(lines[0], blog) {
+				t.Errorf("hook.log = %q, want a line for the session, without the folder", lines)
 			}
 		}
 		back()
@@ -2771,7 +2777,7 @@ func TestACallWhoseDecisionsCannotBeReadHoldsItsCaptureBack(t *testing.T) {
 	}
 	r.file(file, "[")
 	r.line(plain, "line "+customer)
-	r.heldBack(1, "the decisions about checkouts cannot be read", func() { r.event("PostToolUse", plain, "words "+customer) })
+	r.heldBack(1, "the decisions about checkouts are not all known", func() { r.event("PostToolUse", plain, "words "+customer) })
 	r.file(file, string(before))
 	r.event("PostToolUse", plain, "ls")
 	r.waiting(0)
@@ -2881,8 +2887,8 @@ func TestTheOwnRepositoryIsAskedForUntilThereIsAnAnswer(t *testing.T) {
 				if raw, _ := os.ReadFile(file); string(raw) != "{" {
 					t.Errorf("the copy = %s, want it as it was", raw)
 				}
-				if lines := r.log(); len(lines) != i+1 || !strings.Contains(lines[i], "the copy of its settings cannot be read; the capture waits") || strings.Contains(lines[i], r.configDir) {
-					t.Errorf("hook.log = %q, want one line for each call", lines)
+				if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], "repositories/"+blogSlug+".json cannot be read") || strings.Contains(lines[0], r.configDir) {
+					t.Errorf("hook.log = %q, want one line for the session", lines)
 				}
 			}
 			r.answers(blogSlug, strict, 0)
@@ -2918,20 +2924,32 @@ func TestAnExclusionThatCannotBeToldIsNoReasonNotToAsk(t *testing.T) {
 }
 
 // A git that names no top folder where there is a .git says nothing of the repository: it
-// is not there, or refuses the owner of the folder.
+// is not there, or refuses the owner of the folder. What goes out has the strictest
+// settings then, and not those of a project with the folder's name.
 func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
-	const customer, untold = "CUSTOMER-123", "git does not name the repository of the folder"
+	const customer = "CUSTOMER-123"
 	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	// said checks that the last of n lines says why, without the folder.
+	said := func(t *testing.T, r *claudeRelay, n int, why string) {
+		t.Helper()
+		lines := slices.DeleteFunc(r.log(), func(line string) bool { return !strings.Contains(line, "repository settings") })
+		if len(lines) != n || !strings.Contains(lines[n-1], why) || strings.Contains(lines[n-1], blog) {
+			t.Errorf("hook.log = %q, want %d lines, the last with %q and without the folder", lines, n, why)
+		}
+	}
 	strict := masking(blogSlug, `CUSTOMER-[0-9]+`, nil)
-	broken := fmt.Sprintf(`case "$2" in '%s'*) echo 'fatal: detected dubious ownership' >&2; exit 128;; esac; exec %%s "$@"`, blog)
+	broken := fmt.Sprintf(`case "$2" in '%s'*) echo 'fatal: detected dubious ownership; git config --global --add safe.directory x' >&2; exit 128;; esac; exec %%s "$@"`, blog)
 	t.Run("the hook's own event", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
 		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
 		back := gitThat(t, broken)
 		r.line(blog, "line "+customer)
-		r.heldBack(1, untold, func() { r.event("PostToolUse", blog, "words "+customer) })
+		r.event("PostToolUse", blog, "words "+customer)
+		said(t, r, 1, "git refuses the owner of the folder "+filepath.Base(blog))
 		t.Setenv("PATH", t.TempDir())
-		r.heldBack(2, untold, func() { r.event("PostToolUse", filepath.Join(blog, "sub"), "words "+customer) })
+		r.event("PostToolUse", filepath.Join(blog, "sub"), "words "+customer)
+		said(t, r, 2, "git cannot be started")
+		r.sentMasked("without git", claudeSession, 2, customer)
 		back()
 		r.event("PostToolUse", blog, "ls")
 		r.waiting(0)
@@ -2943,14 +2961,10 @@ func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
 		r.wait("sid-b", blog, map[string]any{"prompt": customer})
 		back := gitThat(t, broken)
 		r.event("PostToolUse", shop, "ls")
-		r.waiting(1)
-		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], untold) || strings.Contains(lines[0], blog) {
-			t.Errorf("hook.log = %q, want one line without the folder", lines)
-		}
-		back()
-		r.event("PostToolUse", shop, "ls")
 		r.waiting(0)
-		r.sentMasked("with git", "sid-b", 1, customer)
+		said(t, r, 1, "git refuses the owner of the folder")
+		back()
+		r.sentMasked("without git", "sid-b", 1, customer)
 	})
 	// Git can go away between two questions, or be too old for the second one.
 	const noOrigin = "git does not say whether the repository has an origin"
@@ -2960,7 +2974,9 @@ func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
 		keep(t, appFor(r.configPath), blogSlug, strict, time.Now())
 		back := gitThat(t, half)
 		r.line(blog, "line "+customer)
-		r.heldBack(1, noOrigin, func() { r.event("PostToolUse", blog, "words "+customer) })
+		r.event("PostToolUse", blog, "words "+customer)
+		said(t, r, 1, noOrigin)
+		r.sentMasked("without its origin", claudeSession, 1, customer)
 		back()
 		r.event("PostToolUse", blog, "ls")
 		r.waiting(0)
@@ -2972,14 +2988,10 @@ func TestAGitThatFailsDoesNotMakeAFolderAProjectOfItsOwn(t *testing.T) {
 		r.wait("sid-b", blog, map[string]any{"prompt": customer})
 		back := gitThat(t, half)
 		r.event("PostToolUse", shop, "ls")
-		r.waiting(1)
-		if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], noOrigin) || strings.Contains(lines[0], blog) {
-			t.Errorf("hook.log = %q, want one line without the folder", lines)
-		}
-		back()
-		r.event("PostToolUse", shop, "ls")
 		r.waiting(0)
-		r.sentMasked("with git", "sid-b", 1, customer)
+		said(t, r, 1, noOrigin)
+		back()
+		r.sentMasked("without its origin", "sid-b", 1, customer)
 	})
 	t.Run("git works, and there is no remote", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
@@ -3049,7 +3061,7 @@ func TestWhatIsKnownOfACheckoutWithoutGit(t *testing.T) {
 		origin string
 		// prepare has hooks with git in the checkout dir, and returns the folder of the event.
 		prepare func(t *testing.T, r *claudeRelay, dir string) string
-		sent    string // "masked" or "as it is", and "" when it waits
+		sent    string // "masked" or "as it is" by the project's copy, and "" by the strictest settings
 	}{
 		"its configuration names the project, with a yes": {blogOrigin, func(t *testing.T, r *claudeRelay, dir string) string {
 			sub := folderIn(t, dir, "sub")
@@ -3125,7 +3137,9 @@ func TestWhatIsKnownOfACheckoutWithoutGit(t *testing.T) {
 				r := newClaudeRelay(t, nil)
 				dir := checkout(t, tc.origin)
 				folder := tc.prepare(t, r, dir)
-				r.wait("sid-b", folder, map[string]any{"prompt": customer})
+				// Of all copies only the strictest settings have what this one masks.
+				keep(t, appFor(r.configPath), "elsewhere", masking("elsewhere", `ELSEWHERE`, nil), time.Now())
+				r.wait("sid-b", folder, map[string]any{"prompt": customer + " ELSEWHERE"})
 				from := shop
 				if own {
 					from = folder
@@ -3134,9 +3148,9 @@ func TestWhatIsKnownOfACheckoutWithoutGit(t *testing.T) {
 				gitThat(t, fmt.Sprintf(`case "$2" in '%s'*) exit 128;; esac; exec %%s "$@"`, dir))
 				r.event("PostToolUse", from, "ls")
 				events, _ := r.eventsOf("sid-b")
+				r.waiting(0)
 				if tc.sent != "" {
-					r.waiting(0)
-					if strings.Count(events, "\n") != 1 || strings.Contains(events, customer) != (tc.sent == "as it is") {
+					if strings.Count(events, "\n") != 1 || !strings.Contains(events, "ELSEWHERE") || strings.Contains(events, customer) != (tc.sent == "as it is") {
 						t.Errorf("sent = %s, want one event, %s", events, tc.sent)
 					}
 					if lines := r.log(); len(lines) != 0 {
@@ -3144,16 +3158,17 @@ func TestWhatIsKnownOfACheckoutWithoutGit(t *testing.T) {
 					}
 					return
 				}
-				if events != "" {
-					t.Errorf("sent = %s, want it to wait", events)
+				if strings.Count(events, "\n") != 1 || strings.Contains(events, "ELSEWHERE") {
+					t.Errorf("sent = %s, want one event by the strictest settings", events)
 				}
 				got := r.requests()
-				if own && len(got) != 0 || slices.ContainsFunc(got, func(s string) bool {
+				if slices.ContainsFunc(got, func(s string) bool {
 					return slices.ContainsFunc([]string{dirSlug(dir), blogSlug, "inner"}, func(slug string) bool { return strings.HasSuffix(s, reposettings.Path(slug)) })
 				}) {
 					t.Errorf("requests = %q, want none for the folder", got)
 				}
-				if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], untold) || strings.Contains(lines[0], dir) || strings.Contains(lines[0], r.configDir) {
+				lines := slices.DeleteFunc(r.log(), func(line string) bool { return !strings.Contains(line, "repository settings") })
+				if len(lines) != 1 || !strings.Contains(lines[0], untold) || strings.Contains(lines[0], dir) || strings.Contains(lines[0], r.configDir) {
 					t.Errorf("hook.log = %q, want one line without a folder", lines)
 				}
 			})

@@ -15,10 +15,11 @@ import (
 // Strictest is the configuration for data of which nothing tells the repository: that of
 // the machine, as Effective has it, with the most care that any copy of the login id asks
 // for. It masks at capture when one does, with the patterns of all, and leaves out content,
-// and links, when one does. A copy counts whether or not its checkout has a yes, and after
+// links and the code sync, when one does, and the files that any keeps out of the code sync. A copy counts whether or not its checkout has a yes, and after
 // its Lifetime, as its values that tighten do. The excluded folders are the machine's own
-// and those of Folders. The error, which names no project, is for a copy, or the folders,
-// that cannot be read: there could be more to ask for.
+// and those of Folders. The error, an
+// Unreadable, is for a copy, or the folders, that cannot be read: there could be more to ask
+// for.
 func (s Store) Strictest(configPath string, id Identity) (session.Config, error) {
 	if err := s.checkDir(); err != nil {
 		return session.Config{}, err
@@ -32,7 +33,7 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 		return session.Config{}, err
 	}
 	var strictest []setting
-	var patterns []string
+	var patterns, globs []string
 	for _, file := range files {
 		slug, is := strings.CutSuffix(file.Name(), ".json")
 		if !is {
@@ -43,7 +44,7 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 			continue // it went away
 		}
 		if err != nil {
-			return session.Config{}, errors.New("a copy of the settings of a repository cannot be read")
+			return session.Config{}, unreadableCopy(slug)
 		}
 		if c.Identity != id || c.LastAnswered.IsZero() {
 			continue
@@ -51,26 +52,37 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 		for _, set := range c.Answer.accepted("") {
 			switch v := set.value.(type) {
 			case bool:
-				if name := set.key.Name; name == "redactAtCapture" && v || (name == "captureContent" || name == "captureLinks") && !v {
+				if name := set.key.Name; name == "redactAtCapture" && v || (name == "captureContent" || name == "captureLinks" || name == "codeSync") && !v {
 					strictest = append(strictest, set)
 				}
 			case []string:
-				if set.key.Name == "redactPatterns" {
+				switch set.key.Name {
+				case "redactPatterns":
 					patterns = append(patterns, v...)
+				case "codeSyncExclude":
+					globs = append(globs, v...)
 				}
 			}
 		}
 	}
 	cfg := session.LoadConfigWith(configPath, func(cfg *session.Config) {
 		layer(strictest)(cfg)
-		for _, p := range patterns {
-			if !slices.Contains(cfg.RedactPatterns, p) {
-				cfg.RedactPatterns = append(slices.Clip(cfg.RedactPatterns), p)
-			}
-		}
+		cfg.RedactPatterns = joined(cfg.RedactPatterns, patterns)
+		cfg.CodeSyncExclude = joined(cfg.CodeSyncExclude, globs)
 	})
 	cfg.ExcludePaths = JoinFolders(cfg.ExcludePaths, folders)
 	return cfg, nil
+}
+
+// joined is own, and after it what it lacks of more.
+func joined(own, more []string) []string {
+	own = slices.Clip(own)
+	for _, entry := range more {
+		if !slices.Contains(own, entry) {
+			own = append(own, entry)
+		}
+	}
+	return own
 }
 
 // read is Read that tells a copy which is not there, fs.ErrNotExist, from one that

@@ -83,7 +83,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return fmt.Errorf("%s session=%s: open remote store: %w", name, sid, err)
 	}
 
-	problems := &problems{}
+	problems := a.relayProblems()
 	svc, excluded := relayService(cfg, configDir, store, problems)
 	a.storeByFolder(svc)
 	svc.Session, svc.Folder = sid, callFolder(ev)
@@ -266,7 +266,7 @@ func relayMayStore(cfg session.Config, configDir string, excluded *catchup.Exclu
 
 // mayStore is relayMayStore for a command that has no hook.log.
 func (a *App) mayStore(cfg session.Config, store session.Store) func(context.Context, session.Doc) error {
-	configDir, problems := filepath.Dir(absPath(a.sess.configPath)), &problems{}
+	configDir, problems := filepath.Dir(absPath(a.sess.configPath)), a.relayProblems()
 	return relayMayStore(cfg, configDir, relayExclusion(cfg, configDir, store, problems), problems)
 }
 
@@ -567,9 +567,21 @@ func worktreePath(ev *agenthook.Event) string {
 type problems struct {
 	mu    sync.Mutex
 	notes []string
+	// once gets what says that data waits for the settings of its repository, in place of
+	// notes: as long as that lasts each hook finds it again.
+	once func(note string)
+}
+
+// relayProblems is the problems of a hook.
+func (a *App) relayProblems() *problems {
+	return &problems{once: func(note string) { a.repoProblem(errors.New(note)) }}
 }
 
 func (p *problems) add(note string) {
+	if p.once != nil && strings.Contains(note, errRepoUntold.Error()) {
+		p.once(note)
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.notes = append(p.notes, note)

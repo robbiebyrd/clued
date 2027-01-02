@@ -240,6 +240,9 @@ allowance, then extract) or off (nothing runs).`,
 		}
 		scope, err := a.settleRun(cmd.Context(), &pf, sessionID)
 		if err != nil {
+			if quiet && sessionID != "" { // a hook started it, and its output goes nowhere (agenthook.DetachSelf)
+				a.hookLogf("memory run session=%s: no note is written: %s", sessionID, a.plainly(err))
+			}
 			return a.sessionFail(err)
 		}
 		engine, err := a.memoryEngine(engineName)

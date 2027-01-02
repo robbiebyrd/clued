@@ -16,7 +16,9 @@ import (
 )
 
 // errDamagedDecisions is a file of the decisions of which not all can be read.
-var errDamagedDecisions = errors.New("the decisions about checkouts cannot all be read")
+var errDamagedDecisions = errors.New("the decisions about checkouts are not all known")
+
+var errDecisionsUnknown = errors.New("the decisions about checkouts are not known")
 
 // Root is the folder of a checkout that a decision is for: the top folder of the
 // repository that dir is in, else dir, absolute and without symlinks. Those stay when
@@ -144,7 +146,7 @@ func (s Store) Decide(ctx context.Context, d Decision, current func() (Identity,
 	if err != nil {
 		return err
 	}
-	return statefile.WriteFile(filepath.Join(s.Dir, allowedName), data)
+	return CannotWrite(DecisionsFile, statefile.WriteFile(filepath.Join(s.Dir, DecisionsFile), data))
 }
 
 // decisions is each decision in the file that decodes alone and is complete: nothing
@@ -154,22 +156,22 @@ func (s Store) decisions() ([]Decision, error) {
 	if err := s.checkDir(); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(s.Dir, allowedName))
+	data, err := os.ReadFile(filepath.Join(s.Dir, DecisionsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, unreadableDecisions(why(err), errDecisionsUnknown)
 	}
 	var entries []json.RawMessage
 	if json.Unmarshal(data, &entries) != nil {
-		return nil, errDamagedDecisions
+		return nil, unreadableDecisions("is damaged", errDamagedDecisions)
 	}
 	var list []Decision
 	for _, entry := range entries {
 		var d Decision
 		if json.Unmarshal(entry, &d) != nil || !d.complete() {
-			err = errDamagedDecisions
+			err = unreadableDecisions("is damaged", errDamagedDecisions)
 			continue
 		}
 		list = append(list, d)

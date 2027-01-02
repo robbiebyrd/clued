@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -276,7 +275,7 @@ func (s Store) changeFolders(ctx context.Context, id Identity, current func() (I
 	if err != nil {
 		return err
 	}
-	return statefile.WriteFile(filepath.Join(s.Dir, foldersName), data)
+	return CannotWrite(FoldersFile, statefile.WriteFile(filepath.Join(s.Dir, FoldersFile), data))
 }
 
 // known is the entries of the file, none without one and in a relative folder. The error
@@ -285,19 +284,16 @@ func (s Store) known() ([]projectFolders, error) {
 	if s.checkDir() != nil {
 		return nil, nil
 	}
-	data, err := os.ReadFile(filepath.Join(s.Dir, foldersName))
+	data, err := os.ReadFile(filepath.Join(s.Dir, FoldersFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		if e, ok := errors.AsType[*fs.PathError](err); ok {
-			err = e.Err
-		}
-		return nil, fmt.Errorf("%s cannot be read (%v): %w", foldersName, err, ErrFoldersUnknown)
+		return nil, unreadableFolders(why(err))
 	}
 	var list []projectFolders
 	if json.Unmarshal(data, &list) != nil || list == nil || !allSound(list) {
-		return nil, fmt.Errorf("%s is damaged: %w", foldersName, ErrFoldersUnknown)
+		return nil, unreadableFolders("is damaged")
 	}
 	return list, nil
 }

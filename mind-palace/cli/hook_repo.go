@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/links"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
@@ -85,6 +86,7 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 	if !linked {
 		return
 	}
+	a.sess.hookSession = ev.Session.ID
 	limit := time.NewTimer(repoRenewTimeout)
 	defer limit.Stop()
 	ctx, cancel := context.WithTimeout(ctx, repoRenewTimeout-repoApplyReserve)
@@ -109,7 +111,7 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 	captures := background && !session.NoCapture()
 	for _, problem := range o.problems {
 		if a.sess.untold && captures {
-			problem = fmt.Errorf("%w; the capture waits until a hook can tell the repository", problem)
+			problem = waiting(problem)
 		}
 		a.repoProblem(problem)
 	}
@@ -121,16 +123,24 @@ func (a *App) beforeListeners(ctx context.Context, ev *agenthook.Event, backgrou
 	}
 	if problem := a.sess.foldersErr; problem != nil {
 		if captures {
-			problem = fmt.Errorf("%w; the capture waits until the file is repaired or removed", problem)
+			problem = waiting(problem)
 		}
 		a.repoProblem(problem)
 	}
 }
 
+// waiting is the problem that makes the capture wait, and until when it does.
+func waiting(problem error) error {
+	if _, ok := errors.AsType[*reposettings.Unreadable](problem); ok {
+		return fmt.Errorf("%w; the capture waits until then", problem)
+	}
+	return fmt.Errorf("%w; the capture waits until a hook can tell the repository", problem)
+}
+
 // lookUpRepo finds the repository of the event and what applies there, for the machine
 // linked as id. It renews the copy of what Clued Cloud sets first: at a session start
-// that the agent waits for, and in the background run when the copy is missing or
-// stale. It may go on after beforeListeners has left, beside the listeners, so it must
+// that the agent waits for, and in the background run when the copy is missing, has no
+// answer or is stale. It may go on after beforeListeners has left, beside the listeners, so it must
 // change nothing of a, and read only what is set before the hook run.
 //
 // The folder can be gone, as a worktree that was removed. In a checkout it has the
@@ -166,8 +176,7 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 	}
 	place, err := a.repoPlace(ctx, dir)
 	if err != nil {
-		o.problems = append(o.problems, err)
-		return o
+		return a.untoldFor(o, err, dir, id)
 	}
 	starts := !background && ev.Kind == agenthook.KindSessionStart
 	renew := starts
@@ -180,10 +189,13 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 	}
 	if renew && !session.NoCapture() {
 		how, _, err := a.renewPlace(ctx, place, id)
+		if background && !errors.Is(err, errLoginChanged) && a.waitsFor(place, id, how) {
+			return a.untoldFor(o, err, dir, id)
+		}
 		if err != nil {
 			o.problems = append(o.problems, err)
 		}
-		if errors.Is(err, errLoginChanged) || background && a.waitsFor(place, id, how) {
+		if errors.Is(err, errLoginChanged) {
 			return o
 		}
 		if how.sent() {
@@ -204,6 +216,22 @@ func (a *App) lookUpRepo(ctx context.Context, id reposettings.Identity, ev *agen
 		o.problems = append(o.problems, err)
 	}
 	o.state = state
+	return o
+}
+
+// untoldFor is o for data whose settings cannot be told because of err. When that lasts it has
+// the strictest settings (reposettings.Lasting), and without them the reason is why these
+// cannot be told, which has to end first. Else it has no state, and the data waits.
+func (a *App) untoldFor(o repoOutcome, err error, dir string, id reposettings.Identity) repoOutcome {
+	if reposettings.Lasts(err) != nil {
+		state, untold := a.strictest(dir, id)
+		if untold != nil {
+			err = untold
+		} else {
+			o.state = state
+		}
+	}
+	o.problems = append(o.problems, err)
 	return o
 }
 
@@ -395,7 +423,7 @@ func (a *App) renewPlace(ctx context.Context, place repoPlace, id reposettings.I
 // errLoginChanged is for a call that began with another login than the machine has now.
 var errLoginChanged = errors.New("the login changed during the call")
 
-var errUnnamed = errors.New("git does not name the repository of the folder")
+var errGitLate = errors.New("git did not answer in time")
 
 var errRepoConfig = errors.New("the repository's mind-palace configuration does not load")
 
@@ -413,11 +441,9 @@ func (a *App) repoPlace(ctx context.Context, dir string) (repoPlace, error) {
 	p := repoPlace{dir: dir, root: root, project: clientcfg.ResolveProject(ctx, dir, repo.Remote.Project)}
 	switch err := p.project.OriginErr; {
 	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return repoPlace{}, errors.New("git did not answer in time")
-	case err != nil && named: // without its text, which can have a path
-		return repoPlace{}, errors.New("git does not say whether the repository has an origin")
+		return repoPlace{}, errGitLate
 	case err != nil:
-		return repoPlace{}, errUnnamed
+		return repoPlace{}, a.gitFailed(ctx, err, dir, named)
 	}
 	if !named && p.project.Source != clientcfg.ProjectFromOrigin {
 		return a.knownPlace(ctx, p)
@@ -443,10 +469,24 @@ func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 	}
 	id, _ := reposettings.IdentityOf(a.ownSessionConfig())
 	if p.project.Source != clientcfg.ProjectFromConfig || !a.repoStore().HasDecision(id, f.top, p.project.Slug) {
-		return repoPlace{}, errUnnamed
+		_, err := gitinfo.LookupOrigin(ctx, p.dir) // of a project from the configuration git was not asked
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return repoPlace{}, errGitLate
+		}
+		return repoPlace{}, a.gitFailed(ctx, err, p.dir, false)
 	}
 	p.root = f.top
 	return p, nil
+}
+
+// gitFailed is why the repository of dir cannot be told, for a failure of git that no later
+// call ends.
+func (a *App) gitFailed(ctx context.Context, err error, dir string, named bool) error {
+	top := dir
+	if f, err := a.lookAtFolder(ctx, dir); err == nil {
+		top = f.top
+	}
+	return reposettings.GitFailed(err, top, named)
 }
 
 // ownExcludes reports whether the excludePaths of own, the machine's configuration
@@ -471,9 +511,16 @@ func ownExcludes(ctx context.Context, own session.Config, dirs ...string) (bool,
 	return false, untold
 }
 
-// repoProblem writes a problem with the settings of a repository to hook.log. err
-// must hold no credential and nothing of an answer.
-func (a *App) repoProblem(err error) { a.hookLogf("repository settings: %v", err) }
+// repoProblem writes a problem with the settings of a repository to hook.log, once as long as
+// it stays the same, in a hook once for a session. err must hold no credential and nothing
+// of an answer.
+func (a *App) repoProblem(err error) {
+	where := "repository settings"
+	if a.sess.hookSession != "" {
+		where += " session=" + a.sess.hookSession
+	}
+	hookLog{path: a.hookLogPath()}.writeOnce(where + ": " + a.plainly(err))
+}
 
 // errRepoUntold means that it cannot be told now under whose settings some data goes
 // out, so that it has to wait.
@@ -634,6 +681,17 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 		known.repos = append(known.repos, r)
 		return r, nil
 	}
+	// For a reason that no later call ends the data does not wait either.
+	lasting := func(why error) (*repoStored, error) {
+		if reposettings.Lasts(why) == nil {
+			return nil, why
+		}
+		r, err := strictest()
+		if err == nil {
+			a.repoProblem(why)
+		}
+		return r, err
+	}
 	dir, readable := value.Folder(cwd)
 	if !readable || !filepath.IsAbs(dir) || redact.Marked(dir) {
 		return strictest()
@@ -659,7 +717,7 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	}
 	place, err := within(ctx, limit, func(ctx context.Context) (repoPlace, error) { return a.repoPlace(ctx, f.dir) })
 	if err != nil {
-		return nil, err
+		return lasting(err)
 	}
 	// The request has a limit of its own, and takes nothing from the time of the looks.
 	asking := time.Now()
@@ -667,7 +725,7 @@ func (a *App) findRepoStored(ctx context.Context, cwd string) (*repoStored, erro
 	took := time.Since(asking)
 	known.took -= took
 	if err != nil {
-		return nil, err
+		return lasting(err)
 	}
 	if limit = left() - (time.Since(began) - took); limit <= 0 {
 		return nil, errUsedUp
@@ -770,9 +828,12 @@ func (a *App) unread(r *repoState, problem error) error {
 	case r.foldersErr != nil:
 		return r.foldersErr
 	case problem != nil && r.applied.State == reposettings.StateUndecided:
-		return errors.New("the decisions about checkouts cannot be read")
+		return problem
 	case !r.has && a.copyThere(r.project.Slug):
-		return errors.New("the copy of its settings cannot be read")
+		if err := a.repoStore().Unreadable(r.project.Slug); err != nil {
+			return err
+		}
+		return errors.New("the copy of its settings came during the call")
 	}
 	return nil
 }
@@ -884,3 +945,17 @@ func within[T any](ctx context.Context, limit time.Duration, look func(context.C
 // have been. Nothing that it knows of the excluded sessions may be written down then
 // either, since it goes by a list that can be too short.
 func (a *App) holdsBack() bool { return a.sess.untold || a.sess.foldersErr != nil }
+
+// goesOutAnyway has the data of a call that holds back go out under the strictest settings,
+// since there is no place for it to wait, because of why. It is false, and the event lost,
+// when these cannot be told, or the login changed since the call began.
+func (a *App) goesOutAnyway(ev *agenthook.Event, why error) bool {
+	id, _ := reposettings.IdentityOf(a.sessionConfig())
+	state, err := a.strictest(callFolder(ev), id)
+	if err != nil || !state.isFor(id) {
+		return false
+	}
+	a.sess.repo, a.sess.cfg, a.sess.untold, a.sess.foldersErr = state, &state.applied.Config, false, nil
+	a.repoProblem(why)
+	return true
+}

@@ -163,6 +163,17 @@ func (w writesOf) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	return w.Store.InsertHookEvent(ctx, ev)
 }
 
+// recordReads counts the reads of a session's record.
+type recordReads struct {
+	session.Store
+	n int
+}
+
+func (r *recordReads) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	r.n++
+	return r.Store.GetSession(ctx, account, id)
+}
+
 // stores gives the service a store for each folder, over the one that it has. written
 // is what reached them of each session, as "<folder> <write>", each once, and asked the
 // folders that a store was asked for. A folder in untold has none.
@@ -258,6 +269,19 @@ func TestAReplayedEventGoesThroughTheStoreOfItsFolder(t *testing.T) {
 		check(t, s, map[string][]string{
 			"s1": all("own", "record", "model", "touch"), "recorded": all("own", "touch"), "unknown": all("own", "record"),
 		})
+	})
+	t.Run("the record of a session that names no folder is read once", func(t *testing.T) {
+		f := newFixture(t)
+		f.storesFor()
+		reads := &recordReads{Store: f.store}
+		f.svc.Store = reads
+		for i := range 5 {
+			f.wait(t, prompt("nowhere", ""), at.Add(time.Duration(i)*time.Second))
+		}
+		f.flush(t)
+		if reads.n != 1 {
+			t.Errorf("%d reads of the record for its folder, want one", reads.n)
+		}
 	})
 	t.Run("one session in two folders", func(t *testing.T) {
 		f := newFixture(t)

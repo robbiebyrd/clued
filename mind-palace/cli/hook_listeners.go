@@ -16,6 +16,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
+	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
@@ -221,7 +222,11 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 		doc["clued_memory"] = "off"
 	}
 	if cfg.Remote() && a.holdsBack() {
-		return a.holdCapture(cfg, ev, doc)
+		err := a.holdCapture(cfg, ev, doc)
+		if err = reposettings.CannotWrite("the write-ahead log", err); reposettings.Lasts(err) == nil || !a.goesOutAnyway(ev, err) {
+			return err
+		}
+		cfg = a.sessionConfig()
 	}
 	if cfg.Remote() {
 		// The memory run does not depend on the server taking the event.
@@ -271,7 +276,7 @@ func (a *App) listenCodexLongTry(ctx context.Context, ev *agenthook.Event) error
 	if a.holdsBack() || !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
 		return nil
 	}
-	p := &problems{}
+	p := a.relayProblems()
 	a.relayCodexLong(ctx, cfg, filepath.Dir(absPath(a.sess.configPath)), p)
 	if msg := p.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
@@ -331,7 +336,7 @@ func (a *App) listenContextWarm(ctx context.Context, ev *agenthook.Event) error 
 	if ev.Kind == agenthook.KindToolPost && (ev.Tool == nil || !warmingTools[ev.Tool.Kind]) {
 		return nil
 	}
-	p := &problems{}
+	p := a.relayProblems()
 	a.relayWarm(ctx, ev, p)
 	if msg := p.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
