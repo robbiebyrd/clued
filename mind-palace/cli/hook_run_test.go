@@ -97,13 +97,14 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		skip     bool
 	}
 	want := map[string]row{
-		"write-guard":   {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit", "shell"}, 10, 2 * time.Second, false},
-		"peer-guard":    {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit"}, 20, time.Second, true},
-		"stop-guard":    {agenthook.Sync, []agenthook.Kind{"agent.stop"}, nil, 10, 2 * time.Second, true},
-		"status-review": {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 10, 3 * time.Second, true},
-		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 4 * time.Second, true},
-		"capture":       {agenthook.Background, nil, nil, 0, 10 * time.Second, true},
-		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
+		"write-guard":    {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit", "shell"}, 10, 2 * time.Second, false},
+		"peer-guard":     {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit"}, 20, time.Second, true},
+		"stop-guard":     {agenthook.Sync, []agenthook.Kind{"agent.stop"}, nil, 10, 2 * time.Second, true},
+		"status-review":  {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 10, 3 * time.Second, true},
+		"cloud-settings": {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 15, 500 * time.Millisecond, true},
+		"prime":          {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 4 * time.Second, true},
+		"capture":        {agenthook.Background, nil, nil, 0, 10 * time.Second, true},
+		"daemon-start":   {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
 			nil, 10, 3 * time.Second, true},
 		"old-markers":    {agenthook.Background, []agenthook.Kind{"session.start"}, nil, 15, 10 * time.Second, true},
@@ -187,8 +188,8 @@ func worstSyncDeadline(reg *agenthook.Registry, agent string) (time.Duration, st
 // Codex kills a hook past its entry timeout (a fixed 10 s), so what a Codex
 // event runs synchronously must fit it; a listener added later that pushes
 // an event over fails here, not in a user's session. A session start takes
-// 9 s (the step before the listeners 2 s, the status review 3 s, prime 4 s), and 9.5 s once the listener that shows those settings (0.5 s)
-// is there. What the entry timeout leaves over the sum must also hold the
+// 9.5 s (the step before the listeners 2 s, the status review 3 s, the listener that tells of
+// the settings 0.5 s, prime 4 s). What the entry timeout leaves over the sum must also hold the
 // launcher, the shim, the binary's start, decoding and the detach of the
 // background run, so nothing more fits into a session start.
 func TestCodexSyncDeadlinesFitTheEntryTimeout(t *testing.T) {
@@ -209,7 +210,7 @@ func TestTheDeadlineCheckSeesAListenerThatPushesAnEventOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The step before the listeners (2 s), status-review (3 s) and prime (4 s) already fill a session start.
+	// The step before the listeners (2 s), status-review (3 s), cloud-settings (0.5 s) and prime (4 s) already fill a session start.
 	err := reg.Add(agenthook.Listener{
 		Name: "slow", Mode: agenthook.Sync, Priority: 30, Timeout: 4 * time.Second,
 		Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
@@ -220,7 +221,7 @@ func TestTheDeadlineCheckSeesAListenerThatPushesAnEventOver(t *testing.T) {
 	}
 	worst, at := worstSyncDeadline(reg, "codex")
 	if worst <= codex.EntryTimeout || at != "session.start" {
-		t.Errorf("worst = %v at %q, want 13s at session.start", worst, at)
+		t.Errorf("worst = %v at %q, want 13.5s at session.start", worst, at)
 	}
 }
 

@@ -107,7 +107,7 @@ type Copy struct {
 	NotFoundUntil time.Time `json:"not_found_until,omitzero"` // after a 404 that left no answer: when to ask again
 	Announced     []Mark    `json:"announced,omitempty"`
 	GuidanceShown string    `json:"guidance_shown,omitempty"` // the GuidanceRevision shown last
-	AskedSession  string    `json:"asked_session,omitempty"`  // the last session that asked about the checkout
+	AskedSession  string    `json:"asked_session,omitempty"`  // the last session in which a prompt asked about the checkout, or named folders that are captured again
 }
 
 // GuidanceRevision is a hash of the guidance alone, and empty without any: what
@@ -436,10 +436,10 @@ func sameValue(a, b json.RawMessage) bool {
 }
 
 // Announce records in the copy for slug what this machine showed of it: the values
-// shown, the guidance by its GuidanceRevision, and asked, the session in which the
-// question about the checkout was put. An empty one leaves what is recorded. Of the
-// first two it records only what the copy still holds, and nothing at all when there is
-// no copy of id.
+// shown, the guidance by its GuidanceRevision, and asked, the session in which a prompt
+// put the question about the checkout or named folders that are captured again. An empty
+// one leaves what is recorded. Of the first two it records only what the copy still
+// holds, and nothing at all when there is no copy of id.
 func (s Store) Announce(ctx context.Context, slug string, id Identity, shown []Mark, guidance, asked string) error {
 	release, err := s.lock(ctx)
 	if err != nil {

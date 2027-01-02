@@ -395,7 +395,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](context-templates.md) that session start renders |
 | `statusLine` | `false` | `CLUED_STATUS_LINE` | `true` makes `mind-palace hook status` Claude Code's status line (`register-hooks` writes it into `settings.json`, since a plugin cannot set one, and keeps running the status line configured before it after the sample); it posts the `LimitsSampled` events behind `get_limits`. `/clued-setup` asks |
 | `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
-| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions; no version of clued reads the key yet |
+| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions; no version of clued shows the notes yet |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -422,9 +422,9 @@ SSE on port 8086).
 `cloudContext: false` keeps the text that Clued Cloud holds for a repository
 out of your sessions: its guidance, which an agent is to follow, and its
 notes, which it reads as facts. It is on by default. `CLUED_CLOUD_CONTEXT`
-overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. No version
-of clued reads the key yet: it is here so that you can set it before the
-release that brings those texts.
+overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. Sessions get
+the guidance; no version of clued shows the notes yet. The notice of a setting that
+lets more leave this machine does not depend on this key.
 
 Whether plans and stories name the session that wrote them is set per
 repository, not here: see
@@ -432,11 +432,50 @@ repository, not here: see
 
 ### Settings that Clued Cloud gives a repository
 
-On a machine that is linked to Clued Cloud, a workspace or a project can tighten
+On a machine that is linked to Clued Cloud, a workspace or a project can set
 `excludePaths`, `redactPatterns` and `captureContent`, among others, for its
 repositories. The hooks fetch these settings and keep a copy beside the config file.
-In this release a value can only make the capture stricter than your own settings.
+A value that makes the capture stricter than your own settings applies at once.
+`excludePaths`, `redactPatterns` and `codeSyncExclude` can only add to your own lists.
 As long as your Clued Cloud does not serve such settings, your own apply alone.
+
+**A value that lets more leave this machine** than your own (code sync on, redaction
+off, content captured, a larger file size) is held back until clued has told you:
+
+```
+clued cloud changed what leaves this machine in this repository: codeSync on (project github.com/acme/shop, machine: off); redactAtCapture off (workspace "Acme", machine: on). CLUED_CODE_SYNC and CLUED_REDACT_AT_CAPTURE override it.
+```
+
+- Claude Code shows you this at a session start. The value applies from the next hook of
+  that session on; the session start itself is still captured with your own value.
+- Codex shows no message of a hook at a session start, so it comes with your first prompt,
+  and the value applies after that.
+- You see it again when a value in it is new or changes, or comes from another source. Your agent
+  gets the line at each session start. Nothing that Clued Cloud sets turns it off.
+- To keep your own value, set the variable that the line names. It wins over the config file and
+  over Clued Cloud:
+
+| Setting | Lets more out when | Variable that overrides it |
+|---|---|---|
+| `redactAtCapture` | off | `CLUED_REDACT_AT_CAPTURE` |
+| `captureContent` | on | `CLUED_CAPTURE_CONTENT` |
+| `captureLinks` | on | `CLUED_CAPTURE_LINKS` |
+| `codeSync` | on | `CLUED_CODE_SYNC` |
+| `codeSyncMaxFileBytes` | larger | `CLUED_CODE_SYNC_MAX_FILE_BYTES` |
+
+**A folder that is captured again.** When Clued Cloud no longer excludes a folder, it stays
+excluded until a line of the same message has named it: `clued cloud no longer excludes
+"/src/shop/fixtures" on this machine; …`. Sessions in it are captured from then on, also
+those that were in it before. To keep them out, add the folder to your own `excludePaths`
+before you start a session; the line then does not come.
+
+**A question about a checkout.** When the project of a folder is not from its git origin but from
+a configuration file or the folder's name, nothing of the settings applies there until you
+decide. The message names the project, whose settings they are and the two commands.
+Claude Code shows it at each session start until then, Codex once a session.
+
+**Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each
+session start and before the prime report; `cloudContext: false` keeps it out.
 
 You may notice it in three ways. A hook that cannot tell a repository's settings now
 keeps its data on this machine until a later hook can. Where waiting would not

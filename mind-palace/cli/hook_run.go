@@ -44,9 +44,9 @@ func (a *App) hookRunCmd() *cobra.Command {
 		Long: `Reads one hook payload on stdin (at most 16 MiB), decodes it with the adapter
 of --agent (claude-code or codex), runs the synchronous listeners that select
 its event in priority order (the write guard, the peer guard, the stop guard,
-the status review and the prime report), merges their answers and prints the
-agent's reply: the denial, the added context (cut to the agent's limit), the
-decision to keep going. Nothing else goes to stdout.
+the status review, the settings of Clued Cloud and the prime report), merges
+their answers and prints the agent's reply: the denial, the added context (cut
+to the agent's limit), the decision to keep going. Nothing else goes to stdout.
 
 Before the listeners run, in remote mode, the configuration is built for the
 repository of the event's working directory: with what Clued Cloud sets for

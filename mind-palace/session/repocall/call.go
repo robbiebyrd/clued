@@ -141,8 +141,8 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 	if err != nil {
 		return p.untoldFor(o, err, dir, id)
 	}
-	starts := !background && ev.Kind == agenthook.KindSessionStart
-	renew := starts
+	starts := ev.Kind == agenthook.KindSessionStart
+	renew := starts && !background
 	if background {
 		// Without an answer each call asks again, a minute after the last request: until there
 		// is one the data goes out by the machine's own configuration.
@@ -169,6 +169,8 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 		}
 	}
 	// After the renewal: a copy that was answered later than Now counts as expired.
+	// The capture of a session start runs beside the listener that tells the user of a value
+	// (Tell), or after it, so it is a call of that start as well.
 	state, err := p.at(ctx, place, id, reposettings.Use{Session: ev.Session.ID, SessionStart: starts, Now: p.host.Now()})
 	// The folders that cannot be read have a word of their own (BeforeListeners).
 	if untold := p.unread(state, err); background && untold != nil && state.foldersErr == nil {

@@ -81,7 +81,8 @@ Business rules live in `service/` (plans and stories), `session/`
 --agent claude-code`: it decodes the payload with the agent's adapter
 (`agenthook/claudecode`, `agenthook/codex`), runs the listeners of
 `App.hookRegistry` in `cli/hook_listeners.go` (sync: `write-guard`,
-`peer-guard`, `stop-guard`, `status-review`, `prime`; background:
+`peer-guard`, `stop-guard`, `status-review`, `cloud-settings` (its rule is `tell.go` in
+`session/repocall`), `prime`; background:
 `daemon-start` (Codex's session start only; the start rules are in
 `session/daemonstart`), `capture`, `context-warm`, `old-markers`, `codex-long-try` (Codex only), which `hooks/event-relay`
 and `hooks/session-start` run with `--background`) and prints the agent's
@@ -121,7 +122,7 @@ read it before you change the adapter, and add what you learn there.
   entry's timeout. The synchronous listeners of one Codex event must add up to
   at most `codex.EntryTimeout` (10 s), or
   `TestCodexSyncDeadlinesFitTheEntryTimeout` (`cli/hook_run_test.go`) fails.
-  `session.start` uses 9 s (the step that finds the repository's settings 2 s, `status-review` 3 s, `prime` 4 s). The launcher, the
+  `session.start` uses 9.5 s (the step that finds the repository's settings 2 s, `status-review` 3 s, `cloud-settings` 0.5 s, `prime` 4 s). The launcher, the
   shim, the decoding and the detached background run need the rest, so leave
   room. Put slow work in a background listener.
 - **A change of an entry** (command, timeout, `async`) changes its trust hash. The

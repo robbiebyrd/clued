@@ -29,7 +29,8 @@ const (
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	primeTimeout         = 4 * time.Second // primeBudget and a second to render
+	cloudSettingsTimeout = 500 * time.Millisecond // of which repocall gives the file system and the writes a part
+	primeTimeout         = 4 * time.Second        // primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
@@ -65,6 +66,12 @@ func (a *App) hookRegistry() *agenthook.Registry {
 			Name: "status-review", Mode: agenthook.Sync, Priority: 10, Timeout: statusReviewTimeout, SkipNoCapture: true,
 			Kinds:  []agenthook.Kind{agenthook.KindSessionStart, agenthook.KindPromptSubmitted},
 			Handle: a.listenStatusReview,
+		},
+		{
+			// Before the report, which gets what is left of the agent's context.
+			Name: "cloud-settings", Mode: agenthook.Sync, Priority: 15, Timeout: cloudSettingsTimeout, SkipNoCapture: true,
+			Kinds:  []agenthook.Kind{agenthook.KindSessionStart, agenthook.KindPromptSubmitted},
+			Handle: a.listenCloudSettings,
 		},
 		{
 			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
