@@ -37,8 +37,9 @@ func CallFolder(ev *agenthook.Event) string {
 
 var errGitLate = errors.New("git did not answer in time")
 
-// ErrConfig is without what the configuration's own error says, which can quote the file.
-var ErrConfig = errors.New("the repository's mind-palace configuration does not load")
+// ErrConfig is without what the configuration's own error says, which can quote the file. The
+// file can have one of the other names of config.DefaultConfigFiles.
+var ErrConfig = errors.New("the repository's mind-palace.config.yaml, or the file in its place, does not load")
 
 // Place finds the repository that dir is in and the slug of its project. It is an
 // error when git did not say whether there is an origin (gitinfo.LookupOrigin), since the

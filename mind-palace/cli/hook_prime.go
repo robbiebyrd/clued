@@ -8,6 +8,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
@@ -79,6 +80,8 @@ func (a *App) preparePrime(ctx context.Context, ev *agenthook.Event) (any, error
 	defer cancel()
 	// The hook input names the session that is starting.
 	collector.SessionID = currentSession(ev.Session.ID)
+	// What this call goes by, which the step before the listeners has found.
+	collector.Cloud = func() *ctxdata.Cloud { return cloudShown(a.proc.Shown()) }
 	// Each store lookup gets a third of the budget, so a store that is down
 	// leaves time for the sections after SESSION and MEMORY. A clued server
 	// gets the remote bound when the budget allows it.

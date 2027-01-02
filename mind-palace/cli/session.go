@@ -23,6 +23,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
@@ -261,6 +262,9 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.Current = a.sessionConfig
+	tools.Cloud = func(root string) *ctxdata.Cloud {
+		return cloudShown(a.proc.ShownFor(context.Background(), root))
+	}
 	tools.MayStore = a.mayStore(cfg, nil) // a snapshot names its folder
 	if id, linked := reposettings.IdentityOf(cfg); linked {
 		tools.Storing = a.storingCalls(id, func() session.Store {

@@ -85,7 +85,7 @@ func GuidanceBlock(a Applied, changed bool) string {
 	var last Text
 	for _, text := range a.Guidance {
 		body := strings.Trim(CleanText(text.Text), "\n")
-		heading := a.Answer.heading(text)
+		heading := a.Answer.Heading(text)
 		if strings.TrimSpace(body) == "" || heading == "" {
 			continue
 		}
@@ -119,8 +119,9 @@ func GuidanceBlock(a Applied, changed bool) string {
 	return first + "\n\n" + strings.Join(parts, "\n\n")
 }
 
-// heading is what a text of a stands under, and empty for an unknown source.
-func (a Answer) heading(text Text) string {
+// Heading is what a text of a stands under, and empty for an unknown source. It quotes the name
+// of a workspace, so that none can pose as something else.
+func (a Answer) Heading(text Text) string {
 	switch text.From {
 	case FromWorkspace:
 		return capital(named(cmp.Or(CleanName(text.Name), a.Workspace)))
@@ -145,20 +146,29 @@ func SetIn(text string) string {
 	return mark + strings.ReplaceAll(CleanText(text), "\n", "\n"+mark)
 }
 
+// Differing is the changes of a whose value is not the machine's own, held back or not, in the
+// order of their keys' names. One whose entries were all skipped changes nothing.
+func Differing(a Applied) []Change {
+	return slices.DeleteFunc(byKey(a.Changes), func(c Change) bool { return reflect.DeepEqual(c.Value, c.Own) })
+}
+
+// Sources is where c is from, each source once.
+func (c Change) Sources() []string {
+	var from []string
+	for _, source := range []string{FromWorkspace, FromProject, FromPolicy} {
+		if slices.Contains(c.From, source) {
+			from = append(from, source)
+		}
+	}
+	return from
+}
+
 // SettingsLine is one line with every setting that Clued Cloud changed here and its
 // source, and empty when it changed none.
 func SettingsLine(a Applied) string {
 	var settings []string
-	for _, c := range byKey(a.Changes) {
-		if reflect.DeepEqual(c.Value, c.Own) {
-			continue // each entry of the answer was skipped
-		}
-		var from []string
-		for _, source := range []string{FromWorkspace, FromProject, FromPolicy} {
-			if slices.Contains(c.From, source) {
-				from = append(from, source)
-			}
-		}
+	for _, c := range Differing(a) {
+		from := c.Sources()
 		if c.Held {
 			from = append(from, "held back")
 		}

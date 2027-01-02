@@ -51,6 +51,7 @@ type settingsServer struct {
 	mu       sync.Mutex
 	answers  map[string]reposettings.Answer
 	requests []string // the paths, as they arrived
+	down     bool     // each request is answered by something in between that has no server
 }
 
 func newSettingsServer(t *testing.T) *settingsServer {
@@ -60,6 +61,10 @@ func newSettingsServer(t *testing.T) *settingsServer {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.requests = append(s.requests, r.URL.Path)
+		if s.down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		for slug, answer := range s.answers {
 			if r.URL.Path == reposettings.Path(slug) && r.Header.Get("Authorization") == "Bearer "+repoToken {
 				result, _ := json.Marshal(answer)
@@ -79,6 +84,13 @@ func (s *settingsServer) set(slug string, settings map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.answers[slug] = repoAnswer(slug, settings)
+}
+
+// goDown leaves every later request without an answer.
+func (s *settingsServer) goDown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down = true
 }
 
 // asked is the paths of the requests for settings since the last call.

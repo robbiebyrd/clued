@@ -297,6 +297,9 @@ type Deps struct {
 	// Links reads the artifacts sessions are linked to, for the links
 	// source; nil switches it off.
 	Links LinkSource
+	// Cloud gives what Clued Cloud sets for the repository, for the cloud
+	// source; nil, or a nil value, switches it off.
+	Cloud func() *ctxdata.Cloud
 	// Graph is the clued server's code graph, which the impact source
 	// asks; nil (local mode) switches it off.
 	Graph ImpactSource

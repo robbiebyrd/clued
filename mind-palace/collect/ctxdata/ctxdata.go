@@ -273,6 +273,35 @@ type Links struct {
 	Stories, Plans []DocSummary
 }
 
+// CloudNote is a note that Clued Cloud holds for everyone who works in the repository. From is
+// workspace or project, Name the line it stands under, and Text has a mark before each line,
+// since other people wrote it.
+type CloudNote struct{ From, Name, Text string }
+
+// CloudChange is a setting that Clued Cloud changed for the repository: its value, where it is
+// from (workspace, project, policy) and the machine's own value, as a message shows them. Held
+// says that it does not apply yet, since the user is only being told of it.
+type CloudChange struct {
+	Key, Value, From, Own string
+	Held                  bool
+}
+
+// Cloud is what Clued Cloud gives the repository on a linked machine; Disabled on any other.
+// Author says who may have written the notes, Workspace is "" in the user's own account, and
+// Line is Changed in one line. FetchedAt is when the server last gave or confirmed it, and
+// Unreached says that it gave no answer since. Capture says what becomes of the data of the
+// sessions here while it does not go out under these settings ("waiting", "under the strictest
+// settings this machine has"; "" when it does), and Reason why and until when.
+type Cloud struct {
+	Meta
+	Notes                   []CloudNote
+	Changed                 []CloudChange
+	Author, Workspace, Line string
+	FetchedAt               time.Time
+	Unreached               bool
+	Capture, Reason         string
+}
+
 // LimitWindow is one usage limit: the share used and when it resets (zero
 // when the sample did not say).
 type LimitWindow struct {

@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
@@ -1460,6 +1461,26 @@ func TestTimestampsHaveExactlyThreeFractionalDigits(t *testing.T) {
 			t.Errorf("search_commands created_at = %v", hits)
 		}
 	})
+}
+
+// Only a folder for which the entrypoint gives something has the notes.
+func TestPrimeContextHasWhatTheCloudGivesTheFolder(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	tools := newTools(memsession.New(), session.Config{})
+	tools.Cloud = func(dir string) *ctxdata.Cloud {
+		if dir != root {
+			return nil
+		}
+		return &ctxdata.Cloud{Author: "by", Notes: []ctxdata.CloudNote{{Name: "N", Text: "  | a note"}}, Capture: "waiting", Reason: "why"}
+	}
+	cs := connectClient(t, tools.Server(), nil)
+	report := text(t, call(t, cs, "prime_context", obj{"cwd": root, "no_store": true}))
+	if !strings.Contains(report, "=== CLOUD NOTES ===\nby\nN:\n  | a note\n\n=== MEMORY ===") || !strings.Contains(report, "\ncapture: waiting, why\n\n=== FILES ===") {
+		t.Errorf("the report = %s", report)
+	}
+	if report = text(t, call(t, cs, "prime_context", obj{"cwd": other, "no_store": true})); strings.Contains(report, "CLOUD NOTES") || strings.Contains(report, "capture:") {
+		t.Errorf("another folder: %s", report)
+	}
 }
 
 func TestPrimeContextReturnsTheReport(t *testing.T) {

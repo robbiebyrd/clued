@@ -33,6 +33,9 @@ type Outcome struct {
 	asked    string
 	askedErr error
 	Problems []error
+	// fate is what the background run of the event will make of the repository's data when it
+	// is not what the state says, found by the run that the agent waits for (becomes).
+	fate fate
 }
 
 // BeforeListeners builds the configuration for the repository of the event, in place
@@ -78,6 +81,9 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 	}
 	p.Untold = o.State == nil
 	captures := background && !p.host.NoCapture()
+	if !p.host.NoCapture() {
+		p.capture = o.becomes()
+	}
 	for _, problem := range o.Problems {
 		if p.Untold && captures {
 			problem = waiting(problem)
@@ -165,8 +171,13 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 	}
 	if renew && !p.host.NoCapture() {
 		how, _, err := p.Renew(ctx, place, id)
-		if background && !errors.Is(err, ErrLoginChanged) && p.waitsFor(place, id, how) {
-			return p.untoldFor(o, err, dir, id)
+		if !errors.Is(err, ErrLoginChanged) && p.waitsFor(place, id, how) {
+			if background {
+				return p.untoldFor(o, err, dir, id)
+			}
+			if !passes(err) {
+				o.fate = p.untoldFor(Outcome{}, err, dir, id).becomes()
+			}
 		}
 		if err != nil {
 			o.Problems = append(o.Problems, err)
@@ -184,9 +195,12 @@ func (p *Process) LookUp(ctx context.Context, id reposettings.Identity, ev *agen
 	// After the renewal: a copy that was answered later than Now counts as expired.
 	state, err := p.at(ctx, place, id, reposettings.Use{Now: p.host.Now()})
 	// The folders that cannot be read have a word of their own (BeforeListeners).
-	if untold := p.unread(state, err); background && untold != nil && state.foldersErr == nil {
-		o.Problems = append(o.Problems, untold)
-		return o
+	if untold := p.unread(state, err); untold != nil && state.foldersErr == nil {
+		if background {
+			o.Problems = append(o.Problems, untold)
+			return o
+		}
+		o.fate = waits(untold)
 	}
 	if err != nil {
 		o.Problems = append(o.Problems, err)

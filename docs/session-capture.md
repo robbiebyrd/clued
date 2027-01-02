@@ -395,7 +395,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](context-templates.md) that session start renders |
 | `statusLine` | `false` | `CLUED_STATUS_LINE` | `true` makes `mind-palace hook status` Claude Code's status line (`register-hooks` writes it into `settings.json`, since a plugin cannot set one, and keeps running the status line configured before it after the sample); it posts the `LimitsSampled` events behind `get_limits`. `/clued-setup` asks |
 | `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
-| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions; no version of clued shows the notes yet |
+| `cloudContext` | `true` | `CLUED_CLOUD_CONTEXT` | `false`, or `CLUED_CLOUD_CONTEXT=off`, keeps the guidance and the notes that Clued Cloud holds for a repository out of your sessions |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -423,7 +423,8 @@ SSE on port 8086).
 out of your sessions: its guidance, which an agent is to follow, and its
 notes, which it reads as facts. It is on by default. `CLUED_CLOUD_CONTEXT`
 overrides the file; it takes a boolean or `on`, `off`, `yes`, `no`. Sessions get
-the guidance; no version of clued shows the notes yet. The notice of a setting that
+the guidance at their start, and the notes as the section `CLOUD NOTES` of the
+[prime report](context.md#the-prime-report). The notice of a setting that
 lets more leave this machine does not depend on this key.
 
 Whether plans and stories name the session that wrote them is set per
@@ -481,7 +482,19 @@ Claude Code shows it at each session start until then, Codex once a session.
 **Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each
 session start and before the prime report; `cloudContext: false` keeps it out.
 
-You may notice it in three ways. A hook that cannot tell a repository's settings now
+**Notes and the settings line.** The prime report has the notes that members of the workspace
+and of the project wrote, as the section `CLOUD NOTES`; `cloudContext: false` keeps them out too.
+Its section `CLUED` names every setting that Clued Cloud changed here, the stricter ones
+too:
+
+```
+cloud settings: codeSync on (project, held back); peerGuard off (project)
+```
+
+`held back` is for a value that you are only now being told of. When the server could not be
+reached, the line ends in when it last answered.
+
+You may notice it in these ways. A hook that cannot tell a repository's settings now
 keeps its data on this machine until a later hook can. Where waiting would not
 help (git is not on the agent's `PATH`, git refuses the folder, or you may not write
 in the config folder) the data goes out under the strictest settings that this machine
@@ -494,7 +507,9 @@ folder, or to remove all three in that order, after which the settings are fetch
 The order matters: with the folder first, a hook in between can send data under the
 strictest settings known instead of waiting. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
-reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a
+report at a session start says it in its section `CLUED`, as `capture: waiting, …` or
+`capture: under the strictest settings this machine has, …`, with the reason. The
+reasons of the hooks are also in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or
 `WAL flush: …`, comes with each hook); `session repo-settings` shows the state of one repository.
 

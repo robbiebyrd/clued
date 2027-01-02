@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
@@ -28,6 +29,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
+	"github.com/robbiebyrd/clued/mind-palace/session/repocall"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 )
 
@@ -88,6 +90,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		MemoryBudget:      cfg.Memory.BudgetTokens,
 		SessionID:         currentSession(""),
 		CodexHooks:        a.codexHooksState,
+		Cloud:             func() *ctxdata.Cloud { return cloudShown(a.proc.ShownFor(ctx, root)) },
 	}
 	if a.sess.configPath != "" {
 		c.ConfigDir = filepath.Dir(absPath(a.sess.configPath))
@@ -123,6 +126,24 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 			f()
 		}
 	}
+}
+
+// cloudShown is s for the context collector, nil on a machine that is not linked.
+func cloudShown(s repocall.Shown, linked bool) *ctxdata.Cloud {
+	if !linked {
+		return nil
+	}
+	c := &ctxdata.Cloud{
+		Author: s.Author, Workspace: s.Workspace, Line: s.Line,
+		FetchedAt: s.FetchedAt, Unreached: s.Unreached, Capture: s.Capture, Reason: s.Reason,
+	}
+	for _, note := range s.Notes {
+		c.Notes = append(c.Notes, ctxdata.CloudNote(note))
+	}
+	for _, change := range s.Changed {
+		c.Changed = append(c.Changed, ctxdata.CloudChange(change))
+	}
+	return c
 }
 
 // currentSession is the current session the context sources read
@@ -405,7 +426,7 @@ func (a *App) primeCmd() *cobra.Command {
 	var noSnapshot bool
 	c := &cobra.Command{
 		Use:   "prime",
-		Short: "The composite report: ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, LINKS, MEMORY, BUILD",
+		Short: "The composite report: ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, LINKS, CLOUD NOTES, MEMORY, BUILD",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()

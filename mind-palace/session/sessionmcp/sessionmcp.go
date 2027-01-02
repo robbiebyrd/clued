@@ -21,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
@@ -114,6 +115,9 @@ type Tools struct {
 	// error, which is the tool's, nothing is stored. nil is the store and the configuration
 	// of every other call.
 	Storing func(ctx context.Context, dir string, remembers bool) (session.Store, session.Config, error)
+	// Cloud, when set, is what Clued Cloud sets for the repository of root, for
+	// prime_context and render_context; nil, or a nil value, leaves it out.
+	Cloud func(root string) *ctxdata.Cloud
 
 	cfg       session.Config
 	accountID string
@@ -650,6 +654,9 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		c.Server = client
 		c.StoreTimeout = prime.RemoteStoreTimeout
 		c.Graph = ImpactGraph(client, root)
+	}
+	if t.Cloud != nil {
+		c.Cloud = func() *ctxdata.Cloud { return t.Cloud(root) }
 	}
 	if !opts.NoStore {
 		src := sessionsource.New(t.getStore, t.account(ctx))

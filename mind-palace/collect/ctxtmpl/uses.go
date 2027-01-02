@@ -108,6 +108,7 @@ var rootTypes = map[string]reflect.Type{
 	"Peers":   reflect.TypeFor[ctxdata.Peers](),
 	"Impact":  reflect.TypeFor[ctxdata.Impact](),
 	"Links":   reflect.TypeFor[ctxdata.Links](),
+	"Cloud":   reflect.TypeFor[ctxdata.Cloud](),
 	varsField: reflect.TypeFor[map[string]string](),
 }
 
