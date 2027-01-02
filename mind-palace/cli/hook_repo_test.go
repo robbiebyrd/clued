@@ -2266,12 +2266,10 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 		waits(r)
 		r.event("PostToolUse", shop, "ls")
 		release()
-		r.waiting(3)
-		if got, n := sent(r), asked(); len(got) != 0 || n != 1 {
-			t.Errorf("sent = %s after %d requests, want nothing after one", got, n)
-		}
-		r.event("PostToolUse", shop, "ls")
 		strictly(t, r)
+		if n := asked(); n != 1 {
+			t.Errorf("%d requests, want one", n)
+		}
 	})
 	t.Run("no answer, and that cannot be kept", func(t *testing.T) {
 		r := newClaudeRelay(t, nil)
@@ -2292,12 +2290,10 @@ func TestARepositoryWithoutACopyIsAskedForBeforeItsDataGoesOut(t *testing.T) {
 		release := holding(t, r)
 		r.step(blog, customer)
 		release()
-		r.waiting(1)
-		if lines := r.log(); r.lines() != "" || len(lines) != 1 || !strings.Contains(lines[0], "the capture waits") {
-			t.Errorf("sent = %q, hook.log = %q; want nothing and one line", r.lines(), lines)
-		}
-		r.event("PostToolUse", blog, "ls")
 		r.waiting(0)
+		if lines := r.log(); r.lines() != "" || strings.Contains(strings.Join(lines, "\n"), "waits") || !strings.Contains(strings.Join(lines, "\n"), "the server's answer could not be kept") {
+			t.Errorf("sent = %q, hook.log = %q; want no content, and why it is not kept", r.lines(), lines)
+		}
 		if events, _ := r.eventsOf(claudeSession); events == "" || strings.Contains(events, customer) {
 			t.Errorf("sent = %s, want it masked", events)
 		}

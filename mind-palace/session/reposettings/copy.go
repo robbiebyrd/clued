@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -44,7 +46,7 @@ var (
 	// ErrAskLater is Renew without a request, since it cannot be made now. A later call can.
 	ErrAskLater = errors.New("the server could not be asked now")
 	// ErrNotKept is Renew with the server's own word on the settings, which could not be
-	// written. They are not on this machine.
+	// written. They are in Store.Unkept alone.
 	ErrNotKept = errors.New("the server's answer could not be kept")
 	// ErrLocked is a lock that was not taken in time.
 	ErrLocked = errors.New("another process is writing the repository settings")
@@ -144,6 +146,36 @@ type Store struct {
 	Now      func() time.Time // nil is time.Now
 	LockWait time.Duration    // 0 is 500 ms
 	Client   string           // the version of this client; empty is remote.Version
+	Unkept   *Unkept          // of this process; nil keeps none
+}
+
+// Unkept is the copies with the server's own word that could not be written, for the process
+// that asked. There each counts as the one on disk, until a later fetch is there.
+type Unkept struct {
+	mu     sync.Mutex
+	copies map[string]Copy // by slug
+}
+
+func (u *Unkept) put(slug string, c Copy) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.copies == nil {
+		u.copies = map[string]Copy{}
+	}
+	u.copies[slug] = c
+}
+
+// all is the copies now.
+func (u *Unkept) all() map[string]Copy {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return maps.Clone(u.copies)
 }
 
 // checkDir is an error when Dir is no absolute path. In a hook the working directory is
@@ -200,7 +232,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 	defer release()
 	last, err := s.lastNumber()
 	if err != nil {
-		return 0, CannotWrite(numberName, err)
+		return 0, cannotWrite(numberName, noFetch, err)
 	}
 	n := last + 1
 	return n, s.writeNumber(n)
@@ -208,7 +240,7 @@ func (s Store) Begin(ctx context.Context) (uint64, error) {
 
 // writeNumber makes n the number of the last fetch; the caller holds the lock.
 func (s Store) writeNumber(n uint64) error {
-	return CannotWrite(numberName, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10))))
+	return cannotWrite(numberName, noFetch, statefile.WriteFile(filepath.Join(s.Dir, numberName), []byte(strconv.FormatUint(n, 10))))
 }
 
 // lastNumber is the number of the last fetch. When its file is missing or holds no
@@ -240,7 +272,8 @@ func (s Store) lastNumber() (uint64, error) {
 // and reports whether it did. It does not when slug is no safe file name, when the
 // server's own word of a fetch with this or a higher number is in the copy, or when
 // current, which it asks under the lock, is no longer started: after a logout or
-// another login. The Copy is the one that is there afterwards.
+// another login. The Copy is the one that is there afterwards. The server's own word that
+// cannot be written, for whatever reason, is in Unkept.
 //
 // The server's own word is Fresh, Gone, NotFound and a Same that confirmed the answer:
 // only these give the copy the number n. Any other outcome writes what it changes and
@@ -251,20 +284,24 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 	if !session.SafeID(slug) {
 		return Copy{}, false, nil
 	}
-	release, err := s.lock(ctx)
-	if err != nil {
-		stored, _ := s.Read(slug)
-		return stored, false, err
+	release, unlocked := s.lock(ctx)
+	if unlocked == nil {
+		defer release()
 	}
-	defer release()
 	stored, unread := s.read(slug)
 	if id, linked := current(); !linked || id != started {
-		return stored, false, nil
+		return stored, false, unlocked
 	}
 	if stored.Fetch >= n {
+		if unlocked != nil {
+			return stored, false, unlocked
+		}
 		return stored, false, s.raiseNumber(stored.Fetch)
 	}
 	next, answered := stored.after(o, started, s.client(), s.now())
+	if unlocked != nil && !answered {
+		return stored, false, unlocked
+	}
 	if !answered && unread != nil && !errors.Is(unread, fs.ErrNotExist) {
 		return stored, false, s.writeFailure(slug, Failure{Identity: started, At: s.now()})
 	}
@@ -272,7 +309,14 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 		next.Fetch = stored.Fetch
 		next.OthersFetch = stored.OthersFetch || stored.Identity != started && stored.Fetch > 0
 	}
-	if err := s.write(slug, next); err != nil {
+	err := unlocked
+	if err == nil {
+		err = s.write(slug, next)
+	}
+	if err != nil {
+		if answered {
+			s.Unkept.put(slug, next)
+		}
 		return stored, false, err
 	}
 	return next, true, nil
@@ -284,7 +328,7 @@ func (s Store) Commit(ctx context.Context, slug string, n uint64, started Identi
 func (s Store) raiseNumber(n uint64) error {
 	last, err := s.lastNumber()
 	if err != nil || last >= n {
-		return CannotWrite(numberName, err)
+		return cannotWrite(numberName, noFetch, err)
 	}
 	return s.writeNumber(n)
 }
@@ -347,7 +391,7 @@ func (s Store) writeFailure(slug string, f Failure) error {
 	if err != nil {
 		return err
 	}
-	return CannotWrite(copiesName+"/"+slug+".failed", statefile.WriteFile(s.failurePath(slug), data))
+	return cannotWrite(copiesName+"/"+slug+".failed", askAgain, statefile.WriteFile(s.failurePath(slug), data))
 }
 
 // FailedLately reports whether a request of the login id for the settings of slug brought
@@ -438,7 +482,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return nil, CannotWrite(lockName, err)
+		return nil, cannotWrite(lockName, noFetch, err)
 	}
 	wait := s.LockWait
 	if wait == 0 {
@@ -446,7 +490,7 @@ func (s Store) lock(ctx context.Context) (release func(), err error) {
 	}
 	release, held, err := statefile.WaitLock(ctx, filepath.Join(s.Dir, lockName), time.Now().Add(wait), nil)
 	if err != nil {
-		return nil, CannotWrite(lockName, fmt.Errorf("locking the repository settings: %w", err))
+		return nil, cannotWrite(lockName, noFetch, fmt.Errorf("locking the repository settings: %w", err))
 	}
 	if held {
 		return nil, ErrLocked
@@ -466,7 +510,7 @@ func (s Store) write(slug string, c Copy) error {
 		err = statefile.WriteFile(path, data)
 	}
 	if err != nil {
-		return CannotWrite(copiesName+"/"+slug+".json", err)
+		return cannotWrite(copiesName+"/"+slug+".json", askAgain, err)
 	}
 	_ = os.Remove(s.failurePath(slug)) // the copy has it
 	return nil

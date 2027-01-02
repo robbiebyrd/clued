@@ -146,7 +146,7 @@ func (s Store) Decide(ctx context.Context, d Decision, current func() (Identity,
 	if err != nil {
 		return err
 	}
-	return CannotWrite(DecisionsFile, statefile.WriteFile(filepath.Join(s.Dir, DecisionsFile), data))
+	return cannotWrite(DecisionsFile, "so the answer about a checkout is not kept until it can", statefile.WriteFile(filepath.Join(s.Dir, DecisionsFile), data))
 }
 
 // decisions is each decision in the file that decodes alone and is complete: nothing

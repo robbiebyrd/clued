@@ -16,7 +16,6 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
 	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
-	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
@@ -222,8 +221,11 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 		doc["clued_memory"] = "off"
 	}
 	if cfg.Remote() && a.holdsBack() {
-		err := a.holdCapture(cfg, ev, doc)
-		if err = reposettings.CannotWrite("the write-ahead log", err); reposettings.Lasts(err) == nil || !a.goesOutAnyway(ev, err) {
+		lost := a.holdCapture(cfg, ev, doc)
+		if lost == nil {
+			return nil
+		}
+		if err := a.nowhereToWait(ev, lost); err != nil {
 			return err
 		}
 		cfg = a.sessionConfig()

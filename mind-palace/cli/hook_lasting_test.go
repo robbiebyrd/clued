@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -224,5 +226,142 @@ func TestACommandStoresForALastingReason(t *testing.T) {
 				t.Errorf("notes = %s, want them masked", notes)
 			}
 		})
+	}
+}
+
+// The answer of the server is used in the call that asked, whether or not it can be kept.
+func TestAnAnswerThatCannotBeKeptIsUsed(t *testing.T) {
+	loosening := repoAnswer(shopSlug, map[string]string{"captureContent": "true"})
+	for name, tc := range map[string]struct {
+		answer reposettings.Answer
+		own    map[string]any
+		sent   string // what the event has of the words, "" for no event
+	}{
+		"a pattern":            {masking(shopSlug, `CUSTOMER-[0-9]+`, nil), nil, "words of "},
+		"no content":           {withoutContent(shopSlug), nil, "no content"},
+		"an excluded folder":   {excludingAnswer(shopSlug, "web"), nil, ""},
+		"nothing that is set":  {repoAnswer(shopSlug, nil), nil, "words of " + customer},
+		"a value that loosens": {loosening, map[string]any{"captureContent": false}, "no content"},
+	} {
+		for _, other := range []bool{false, true} { // the hook's own repository, or that of a line and of a waiting event
+			t.Run(fmt.Sprintf("%s, another repository %v", name, other), func(t *testing.T) {
+				shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+				web := filepath.Join(shop, "web")
+				if err := os.Mkdir(web, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				r := newClaudeRelay(t, nil)
+				if tc.own != nil {
+					withConfig(t, r.configPath, tc.own)
+				}
+				// Nothing of the strictest settings may come in the place of the answer.
+				keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
+				keep(t, appFor(r.configPath), "elsewhere", masking("elsewhere", `words`, nil), time.Now())
+				asked := r.answers(shopSlug, tc.answer, 0)
+				from := web
+				if other {
+					from = blog
+				}
+				r.wait("sid-w", web, map[string]any{"prompt": "words of " + customer})
+				r.line(web, "words of "+customer)
+				writeIn(t, filepath.Join(r.configDir, hookLogName), "")
+				readOnly(t, filepath.Join(r.configDir, "repositories"))
+				r.event("PostToolUse", from, "words of "+customer)
+				if asked() == 0 {
+					t.Fatal("the server was not asked")
+				}
+				if other && tc.sent == "" {
+					// Another repository's new folders end the call, kept answer or not.
+					r.waiting(1)
+					r.event("PostToolUse", from, "again")
+				}
+				events, _ := r.eventsOf("sid-w")
+				if !other {
+					own, _ := r.eventsOf(claudeSession)
+					if tc.sent == "" && own != "" || tc.sent != "" && own == "" {
+						t.Errorf("sent of the hook = %s, want it by the answer", own)
+					}
+					events += own
+				}
+				for what, text := range map[string]string{"events": events, "lines": r.lines()} {
+					if strings.Contains(text, "REDACTED") && name != "a pattern" {
+						t.Errorf("%s = %s, masked by the strictest settings", what, text)
+					}
+					if strings.Contains(text, customer) != strings.Contains(tc.sent, customer) || tc.sent == "" && strings.Contains(text, "words") ||
+						tc.sent == "no content" && strings.Contains(text, "words") || strings.HasPrefix(tc.sent, "words") && !strings.Contains(text, "words of ") {
+						t.Errorf("%s = %s, want %q of it", what, text, tc.sent)
+					}
+				}
+				r.waiting(0)
+				var of []string
+				for _, line := range r.log() {
+					if strings.Contains(line, "the folder repositories beside the clued config file cannot be written") {
+						of = append(of, line)
+					}
+				}
+				r.event("PostToolUse", from, "again")
+				if len(of) != 1 || len(r.log()) != 1 && tc.sent != "" {
+					t.Errorf("hook.log = %q, want one line for the session", r.log())
+				}
+			})
+		}
+	}
+}
+
+func TestACommandUsesAnAnswerThatCannotBeKept(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	startIn(t, shop)
+	r := newClaudeRelay(t, nil)
+	r.answers(shopSlug, masking(shopSlug, `CUSTOMER-[0-9]+`, nil), 0)
+	keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, nil), time.Now())
+	r.worked("s-worked", shop, "")
+	readOnly(t, filepath.Join(r.configDir, "repositories"))
+	if got := r.remember(); got.code != 0 {
+		t.Fatalf("remember = %+v", got)
+	}
+	// A text of several sessions goes by the strictest settings, and the answer is one of them.
+	if got := runSessionConfig(t, r.configPath, "memory", "run", "--session", "s-worked", "--cwd", shop); got.code != 0 {
+		t.Fatalf("memory run = %+v", got)
+	}
+	if notes := r.notes(); !strings.Contains(notes, "called ") || !strings.Contains(notes, "session-summary") || strings.Contains(notes, customer) {
+		t.Errorf("notes = %s, want them masked", notes)
+	}
+}
+
+// A git that something ended has said nothing, and the next one can.
+func TestAGitThatASignalEndedWaits(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	r := newClaudeRelay(t, nil)
+	gitThat(t, fmt.Sprintf(`case "$2" in '%s'*) kill -KILL $$;; esac; exec %%s "$@"`, shop))
+	r.heldBack(1, "git was ended before it answered", func() { r.event("PostToolUse", shop, "words") })
+	// Nor has one that says there is no origin, and is ended when it is asked for the top folder.
+	plain := checkout(t, "")
+	gitThat(t, `case "$*" in *show-toplevel*) kill -KILL $$;; esac; exec %s "$@"`)
+	r.heldBack(2, "git was ended before it answered", func() { r.event("PostToolUse", plain, "words") })
+}
+
+// With no place to wait the event goes out for any reason, also one that can pass.
+func TestAnEventWithNowhereToWaitGoesOut(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	r := newClaudeRelay(t, nil)
+	keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `CUSTOMER-[0-9]+`, nil), time.Now())
+	ev := &agenthook.Event{NativeName: "PostToolUse", Session: agenthook.Session{ID: claudeSession, CWD: shop}}
+	full := fmt.Errorf("the event is lost: %w", &os.PathError{Op: "write", Path: r.configDir + "/events.wal", Err: syscall.ENOSPC})
+	app := appFor(r.configPath)
+	app.sess.untold = true
+	if err := app.nowhereToWait(ev, full); err != nil || app.holdsBack() || !strings.Contains(fmt.Sprint(app.sessionConfig().RedactPatterns), "CUSTOMER") {
+		t.Errorf("a full disk: %v, holds back %v, want the strictest settings", err, app.holdsBack())
+	}
+	if lines := r.log(); len(lines) != 1 || !strings.Contains(lines[0], "the write-ahead log cannot be written (no space left on device)") || strings.Contains(lines[0], r.configDir) {
+		t.Errorf("hook.log = %q, want one line with the reason", lines)
+	}
+	damage(t, r.configPath, "repositories/"+blogSlug+".json")
+	app = appFor(r.configPath)
+	app.sess.untold = true
+	if err := app.nowhereToWait(ev, full); err == nil || !app.holdsBack() || !strings.Contains(err.Error(), blogSlug+".json") || strings.Contains(err.Error(), r.configDir) {
+		t.Errorf("a copy that cannot be read: %v, want the event lost with the reason", err)
+	}
+	if err := app.nowhereToWait(ev, unsafeSession(ev)); err == nil || reposettings.FileError(err) != nil {
+		t.Errorf("an event that is refused: %v, want it refused", err)
 	}
 }

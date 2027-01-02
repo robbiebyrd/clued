@@ -488,8 +488,7 @@ repository of the event: git did not answer in time, the repository's
 `mind-palace.config.yaml` does not load, the 2 s were over, the steps panicked, the
 event names no folder and there is no working directory, its folder is gone and the
 strictest settings cannot be told. So is a background run that was due to ask for the settings
-of a repository without an answer here, and could not ask now or could not write
-the answer, though the folder of the config file can be written, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
+of a repository without an answer here, and could not ask now for a reason that can pass, one in which the copy is there and cannot be read, or has an answer that counts only with a yes for
 the checkout while `repositories-allowed.json` cannot be read, and a call during which the login
 changed (section 8, "When the data waits"). A folder in no repository, a repository without a copy or without the yes it needs, and a server that
 does not answer are no such case. In such a call, and in one in which
@@ -512,28 +511,36 @@ The next call that can tell its repository sends its event and the new lines of 
 session, and then what waits (section 4.2.1). In local mode nothing is held back. A reason that can pass and does not, as a git
 that never answers in time, has the data wait for as long; only `hook.log` says so in this release.
 
-**A lasting reason** is one that no later call ends by itself: git fails in a repository (below), or the folder of the config file
-cannot be written (the copies, their lock, the number of the fetch, the excluded folders or the write-ahead log). The data does not wait for
-that. The event, the lines and files of its session and a waiting event from such a folder go out under the strictest settings (section 8), and a
+**A lasting reason** is one that no later call ends by itself, and there are two: git cannot be run or fails in a repository (below), and the lock of
+the copies or the number of the fetch cannot be written beside the config file, so that nobody can be asked. The second is one only when the file system says that there is
+no permission, that it is read-only, that a part of the path is no folder or a folder is in the place of the file, that the name is too long, or that
+links go in a loop. Any other error of the file system can pass (a full disk, too many open files, an interrupted call, an input or output error), and the data waits. Each call judges
+this anew, and nothing keeps it. The data does not wait for a lasting reason. The event, the lines and files of its session and a waiting event from such a folder go out under the strictest settings (section 8), and a
 command that stores or sends does not refuse. Where the strictest settings cannot be told, as a file cannot be read, the data waits
 all the same, and the line names that file. The one line of the session says why, what ends it, and that until then the strictest settings apply:
 
 | Reason | What ends it |
 |---|---|
-| `git cannot be started` | git on the `PATH` of the agent |
+| `git cannot be started` | git on the `PATH` of the agent, and a user who may run it |
 | `git refuses the owner of the folder <its last element>` | `git config --global --add safe.directory <folder>` |
 | `git does not say whether the repository has an origin`, `git does not name the repository of the folder` | a git that does |
 | `the folder of the clued config file cannot be written`, or the name of one file there | a folder, or a file, that can be written |
 
 With a folder that cannot be written the copies that can be read still count, and one with an answer for the repository applies as
-always; nothing is fetched or kept. An event that would have to wait for another reason, and cannot be put into the write-ahead log,
-goes out under the strictest settings too, and is lost only when these cannot be told or the login changed during the call. When `hook.log`
-cannot be written either, there is no line.
+always; nothing is fetched or kept. An answer of the server that alone cannot be written is no lasting reason: the call that got it goes by it
+(section 8, "When the data waits").
+
+**No place to wait.** The write-ahead log has a rule of its own. When an event has to wait, for whatever reason, and that log cannot be written, for
+whatever reason of the file system, also one that can pass, the event goes out under the strictest settings instead of being lost. The line is then `the write-ahead log cannot be written (<why>),
+and data that has to wait goes out under the strictest settings on this machine instead`. It is lost only when these settings cannot be told or the login
+changed during the call, and the line says so. When `hook.log` cannot be written either, there is no line.
 
 **When git fails.** Only git's own word that there is no remote `origin` makes a repository one without an origin.
-After any other failure in a repository it cannot be told whether there is one. That is a lasting reason (above), but for a git that does not answer in time:
+After any other failure in a repository it cannot be told whether there is one. That is a lasting reason (above) when git is not there or may not be run, and when git itself ended with an exit code. A git that does not answer in time, that a signal ended
+(`git was ended before it answered`) or that could not be started for another reason, as no memory (`git could not be started this time`),
+can work the next time, and the data waits. So these last:
 
-- there is no git on the hook's `PATH`, or git refuses the owner of the folder;
+- there is no git on the hook's `PATH`, or none that the user may run, or git refuses the owner of the folder;
 - git does not accept the `.git`: an empty folder, or the broken link of a worktree or of a submodule;
 - git names the top folder and then fails on the origin, as one that went away in between, or one too old for
   `git remote get-url` (before 2.7). The line is then `git does not say whether the repository has an origin`.
@@ -1498,7 +1505,7 @@ append is an error and a replay does nothing.
   a repository or a `remote.project` of its own. For the others git has 500 ms for
   a folder and a second in all in one call, and an answer is kept for the call, also that there
   was none. For a repository that has no answer of the server the server is asked first
-  (section 8). After a lasting reason (section 2.6), as git that fails in a repository, the strictest settings apply too. The event stays in the log as it is, and the replay goes on with
+  (section 8), and the answer counts in this call also when it cannot be written. After a lasting reason (section 2.6), as git that fails in a repository, the strictest settings apply too. The event stays in the log as it is, and the replay goes on with
   the next one, when that time is over, git or the file system of the folder does not answer, the repository's `mind-palace.config.yaml` does not load, or its copy, the decisions about checkouts or the
   excluded folders cannot be read; for the strictest settings, when any copy cannot be read.
   When another folder turns out to be excluded than this call knew of, or the login changed during the call,
@@ -5375,7 +5382,8 @@ After a request that brought no answer (a 5xx, no answer in time, a broken conne
 settings of that repository again for one minute: no hook, not the one of a session start either, no command and no tool.
 Within the minute each goes on as if it had asked and got no answer in time (the table below). The time is in the copy
 (`checked` with `failed`), and for a copy that cannot be read in `<config dir>/repositories/<slug>.failed`; another
-login does not count it, and neither does a machine on which the copy was removed since.
+login does not count it, and neither does a machine on which the copy was removed since. Where the folder `repositories` cannot be written nothing records
+a request, answered or not: then each background hook in a repository without a present copy asks, and so does each command that stores or sends.
 
 So on a linked machine these contact the server for a repository's settings, and tell it the name of the project (its slug):
 
@@ -5411,8 +5419,10 @@ ends. Without one, the end of the request decides, for the repository of the eve
 | Nothing is asked about this folder (the list above), or the project's slug is no file name | goes out under the machine's own configuration |
 | It cannot be asked now: another process holds the lock of the copies for 500 ms, the time was used up before the request, no request can be sent with the configured server, or whether the machine's own `excludePaths` cover the folder cannot be told | waits for a later call |
 | The server was asked and gave no answer in time, or one that is no answer (a 5xx, a page of something in between) | goes out under the machine's own configuration |
-| The server answered, also with a 401, 403 or 404, and another process held the lock of the copies, so that it could not be written in time | waits for a later call |
-| The lock, the number of the fetch or the answer cannot be written beside the config file | goes out under the strictest settings (below), until it can |
+| The server answered, also with a 401, 403 or 404, and that could not be written, for whatever reason (another process held the lock of the copies, the folder `repositories` cannot be written) | goes out by that answer, as if it had been written: the same settings, folders and yes. It counts for this call alone, and `hook.log` says that it could not be kept |
+| The request took longer than the call waits for it, for another repository than the event's | waits for a later call |
+| The lock or the number of the fetch cannot be written beside the config file, so that no request is sent, for a lasting reason (section 2.6) | goes out under the strictest settings (below), until it can |
+| The same for a reason that can pass, as a full disk | waits for a later call |
 | git fails in the repository, so that nobody can be asked about it (section 2.6, "When git fails") | goes out under the strictest settings, until git works there |
 
 In a checkout that needs a yes and has none (section 2.6, step 4), and so in a folder that is in no repository, nothing of an
@@ -5445,8 +5455,8 @@ it and say `remove the file to end this`, with what is lost:
 4.2.1 has the cases), or not before someone repairs something (section 2.6, "A lasting reason"), a hook takes the machine's own configuration with the excluded folders, and
 on top of it the most care that any copy on this machine asks for: `redactAtCapture` is on when one sets
 it, `captureContent` and `captureLinks` are off when one turns them off, and the `redactPatterns` of
-all are joined. So it is with `codeSync` and `codeSyncExclude`. Environment variables still win. It counts each copy for the present server and login
-that has an answer, however old, and also without the yes of its checkout. Without one the machine's
+all are joined. So it is with `codeSync` and `codeSyncExclude`, and `codeSyncMaxFileBytes` is the smallest of all when that is below the machine's own. Environment variables still win. It counts each copy for the present server and login
+that has an answer, however old, and also without the yes of its checkout, and an answer that this call has and could not write. Without one the machine's
 own configuration is left. When a copy or the excluded folders cannot be read, the data waits. What a repository sets that this
 machine could never fetch does not apply to such data. The policy of the account still does: it is in the
 machine's own configuration (`session config-pull`), and the server applies it to what it takes.

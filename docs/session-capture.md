@@ -440,8 +440,8 @@ As long as your Clued Cloud does not serve such settings, your own apply alone.
 
 You may notice it in three ways. A hook that cannot tell a repository's settings now
 keeps its data on this machine until a later hook can. Where waiting would not
-help (git is not on the agent's `PATH`, git refuses the folder, or the config folder
-cannot be written) the data goes out under the strictest settings that this machine
+help (git is not on the agent's `PATH`, git refuses the folder, or you may not write
+in the config folder) the data goes out under the strictest settings that this machine
 has of any repository. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
 reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a

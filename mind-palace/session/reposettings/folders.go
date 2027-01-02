@@ -275,7 +275,7 @@ func (s Store) changeFolders(ctx context.Context, id Identity, current func() (I
 	if err != nil {
 		return err
 	}
-	return CannotWrite(FoldersFile, statefile.WriteFile(filepath.Join(s.Dir, FoldersFile), data))
+	return cannotWrite(FoldersFile, "so the folders that are excluded here are not excluded in the other repositories until it can", statefile.WriteFile(filepath.Join(s.Dir, FoldersFile), data))
 }
 
 // known is the entries of the file, none without one and in a relative folder. The error

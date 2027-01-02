@@ -268,7 +268,14 @@ func Branch(ctx context.Context, dir string) string {
 // Root returns the top-level directory of the worktree containing dir, or
 // "" outside a repository or when git fails.
 func Root(ctx context.Context, dir string) string {
-	return run(ctx, dir, "rev-parse", "--show-toplevel")
+	root, _ := LookupRoot(ctx, dir)
+	return root
+}
+
+// LookupRoot is Root with git's failure.
+func LookupRoot(ctx context.Context, dir string) (string, error) {
+	out, err := output(ctx, dir, "rev-parse", "--show-toplevel")
+	return strings.TrimSpace(string(out)), err
 }
 
 // Head returns the commit HEAD points at (40 hex characters, or 64 in a

@@ -254,7 +254,7 @@ func (a *App) strictest(dir string, id reposettings.Identity) (*repoState, error
 // repoStore keeps the copies beside the config file. It gets the folder as it is: a
 // relative one, which a hook would look for in the repository, is refused there.
 func (a *App) repoStore() reposettings.Store {
-	return reposettings.Store{Dir: filepath.Dir(a.sess.configPath)}
+	return reposettings.Store{Dir: filepath.Dir(a.sess.configPath), Unkept: &a.sess.unkept}
 }
 
 // repoFor is the settings of the repository that dir is in, from the copy on disk,
@@ -347,7 +347,7 @@ type renewal int
 const (
 	askNothing   renewal = iota // nothing is asked about this folder, now or later
 	askLater                    // the request could not be sent now, and a later call can send it
-	askedNotKept                // the server answered, and that could not be written
+	askedNotKept                // the server answered, and that could not be written (reposettings.Unkept), or can still answer
 	asked                       // what the server said is in the copy, or it gave no answer
 	failedLately                // it gave no answer a moment ago (reposettings.RetryAfter), which counts as now
 )
@@ -358,7 +358,8 @@ func (r renewal) sent() bool { return r == askedNotKept || r == asked || r == fa
 // waitsFor reports whether the data of the repository at place waits after such a renewal:
 // there are settings for it that this machine does not have, or can be, and a later call
 // will know. A login that changed is not for this to judge: nothing of such a call goes
-// out (errLoginChanged). So it is without an answer for the login id in the copy, and where one would
+// out (errLoginChanged). An answer that could not be written is known to this call, which goes
+// on with it. So it is without an answer for the login id in the copy, and where one would
 // apply: in a checkout that needs a yes and has none nothing of it does.
 func (a *App) waitsFor(place repoPlace, id reposettings.Identity, how renewal) bool {
 	if how != askLater && how != askedNotKept {
@@ -470,6 +471,12 @@ func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 	id, _ := reposettings.IdentityOf(a.ownSessionConfig())
 	if p.project.Source != clientcfg.ProjectFromConfig || !a.repoStore().HasDecision(id, f.top, p.project.Slug) {
 		_, err := gitinfo.LookupOrigin(ctx, p.dir) // of a project from the configuration git was not asked
+		if err == nil {
+			var root string
+			if root, err = gitinfo.LookupRoot(ctx, p.dir); root != "" { // it named none a moment ago
+				return repoPlace{}, errors.New("git named the repository of the folder at the second try only")
+			}
+		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return repoPlace{}, errGitLate
 		}
@@ -479,8 +486,7 @@ func (a *App) knownPlace(ctx context.Context, p repoPlace) (repoPlace, error) {
 	return p, nil
 }
 
-// gitFailed is why the repository of dir cannot be told, for a failure of git that no later
-// call ends.
+// gitFailed is why the repository of dir cannot be told, for a git that did not run out of time.
 func (a *App) gitFailed(ctx context.Context, err error, dir string, named bool) error {
 	top := dir
 	if f, err := a.lookAtFolder(ctx, dir); err == nil {
@@ -946,16 +952,25 @@ func within[T any](ctx context.Context, limit time.Duration, look func(context.C
 // either, since it goes by a list that can be too short.
 func (a *App) holdsBack() bool { return a.sess.untold || a.sess.foldersErr != nil }
 
-// goesOutAnyway has the data of a call that holds back go out under the strictest settings,
-// since there is no place for it to wait, because of why. It is false, and the event lost,
-// when these cannot be told, or the login changed since the call began.
-func (a *App) goesOutAnyway(ev *agenthook.Event, why error) bool {
+// nowhereToWait has the data of a call that holds back go out under the strictest settings,
+// when the write-ahead log cannot be written, for whatever reason of the file system: there is no
+// place to wait, and the event would be lost. That is no lasting reason (reposettings.Lasting),
+// and says nothing of the next call. The error says that the event is lost all the same: for
+// another reason, or since these settings cannot be told, or the login changed since the call began.
+func (a *App) nowhereToWait(ev *agenthook.Event, lost error) error {
+	why := reposettings.FileError(lost)
+	if why == nil {
+		return lost
+	}
 	id, _ := reposettings.IdentityOf(a.sessionConfig())
 	state, err := a.strictest(callFolder(ev), id)
-	if err != nil || !state.isFor(id) {
-		return false
+	if err == nil && !state.isFor(id) {
+		err = errLoginChanged
+	}
+	if err != nil {
+		return fmt.Errorf("%s; it cannot go out under the strictest settings either: %s", a.plainly(lost), a.plainly(err))
 	}
 	a.sess.repo, a.sess.cfg, a.sess.untold, a.sess.foldersErr = state, &state.applied.Config, false, nil
-	a.repoProblem(why)
-	return true
+	a.repoProblem(fmt.Errorf("the write-ahead log cannot be written (%v), and data that has to wait goes out under the strictest settings on this machine instead", why))
+	return nil
 }

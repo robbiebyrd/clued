@@ -110,6 +110,8 @@ type sessionState struct {
 	untold bool
 	// hookSession is the session of the hook that this process is, "" for none (repoProblem).
 	hookSession string
+	// unkept is the answers of the server that could not be written (repoStore).
+	unkept reposettings.Unkept
 	// repos is the stores for data of other repositories than the event's (storeFor).
 	repos repoStores
 	// command is the configuration of a process that is no hook, until settle sets cfg.

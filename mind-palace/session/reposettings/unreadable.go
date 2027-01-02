@@ -52,7 +52,7 @@ func (s Store) Unreadable(slug string) error {
 
 // why is err, of a read, without the path in it.
 func why(err error) string {
-	if said := fileError(err); said != nil {
+	if said := FileError(err); said != nil {
 		err = said
 	}
 	return fmt.Sprintf("cannot be read (%v)", err)

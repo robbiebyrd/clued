@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,11 +16,11 @@ import (
 // Strictest is the configuration for data of which nothing tells the repository: that of
 // the machine, as Effective has it, with the most care that any copy of the login id asks
 // for. It masks at capture when one does, with the patterns of all, and leaves out content,
-// links and the code sync, when one does, and the files that any keeps out of the code sync. A copy counts whether or not its checkout has a yes, and after
-// its Lifetime, as its values that tighten do. The excluded folders are the machine's own
-// and those of Folders. The error, an
-// Unreadable, is for a copy, or the folders, that cannot be read: there could be more to ask
-// for.
+// links and the code sync, when one does, and the files that any keeps out of the code sync.
+// The largest file for that is the smallest of all. A copy counts whether or not its checkout
+// has a yes, and after its Lifetime, as its values that tighten do; so does one of Unkept. The
+// excluded folders are the machine's own and those of Folders. The error, an Unreadable, is
+// for a copy, or the folders, that cannot be read: there could be more to ask for.
 func (s Store) Strictest(configPath string, id Identity) (session.Config, error) {
 	if err := s.checkDir(); err != nil {
 		return session.Config{}, err
@@ -32,13 +33,17 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 	if err != nil {
 		return session.Config{}, err
 	}
+	slugs := slices.Collect(maps.Keys(s.Unkept.all()))
+	for _, file := range files {
+		if slug, is := strings.CutSuffix(file.Name(), ".json"); is { // else one that is being written
+			slugs = append(slugs, slug)
+		}
+	}
+	slices.Sort(slugs) // one that could not be written can have an older copy on disk
 	var strictest []setting
 	var patterns, globs []string
-	for _, file := range files {
-		slug, is := strings.CutSuffix(file.Name(), ".json")
-		if !is {
-			continue // one that is being written
-		}
+	var fileBytes int64 // the smallest, 0 for none
+	for _, slug := range slices.Compact(slugs) {
 		c, err := s.read(slug)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // it went away
@@ -55,6 +60,10 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 				if name := set.key.Name; name == "redactAtCapture" && v || (name == "captureContent" || name == "captureLinks" || name == "codeSync") && !v {
 					strictest = append(strictest, set)
 				}
+			case int64:
+				if set.key.Name == "codeSyncMaxFileBytes" && (fileBytes == 0 || v < fileBytes) {
+					fileBytes = v
+				}
 			case []string:
 				switch set.key.Name {
 				case "redactPatterns":
@@ -69,6 +78,13 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 		layer(strictest)(cfg)
 		cfg.RedactPatterns = joined(cfg.RedactPatterns, patterns)
 		cfg.CodeSyncExclude = joined(cfg.CodeSyncExclude, globs)
+		own := cfg.CodeSyncMaxFileBytes
+		if own <= 0 {
+			own = session.DefaultCodeSyncMaxFileBytes
+		}
+		if fileBytes > 0 && fileBytes < own {
+			cfg.CodeSyncMaxFileBytes = fileBytes
+		}
 	})
 	cfg.ExcludePaths = JoinFolders(cfg.ExcludePaths, folders)
 	return cfg, nil
@@ -86,8 +102,16 @@ func joined(own, more []string) []string {
 }
 
 // read is Read that tells a copy which is not there, fs.ErrNotExist, from one that
-// cannot be read.
+// cannot be read. A later one of Unkept comes before both.
 func (s Store) read(slug string) (Copy, error) {
+	c, err := s.readFile(slug)
+	if unkept, has := s.Unkept.all()[slug]; has && (err != nil || unkept.Fetch > c.Fetch) {
+		return unkept, nil
+	}
+	return c, err
+}
+
+func (s Store) readFile(slug string) (Copy, error) {
 	if !session.SafeID(slug) {
 		return Copy{}, fmt.Errorf("the project slug %q is no safe file name", slug)
 	}
