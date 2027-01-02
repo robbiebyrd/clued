@@ -2807,9 +2807,11 @@ listener of `hook run` but the write guard read their input and do nothing. On a
 machine that is linked to a server it also gets `CLUED_RUN_SETTINGS`, with the masking that the
 run that started it goes by (section 8):
 `{"redactAtCapture": bool, "captureContent": bool, "captureLinks": bool, "redactPatterns": ["<regex>"]}`.
-What the agent of that process stores, by a command or a tool, goes by these values, in whatever folder it
-runs, with the excluded folders of the machine. When the variable is there and cannot be read, or lacks one of the four, it
-stores nothing and fails. It holds no credential, and counts only with `CLUED_NO_CAPTURE=1`. A session whose events carry `"clued_memory": "off"`
+It counts for the text that the agent of that process writes itself, by `session memory remember` or the tool `remember`, in
+whatever folder it runs: the three switches are as the variable has them, and its patterns are joined to those of the machine's own
+configuration. It adds patterns and never takes one away. Every other command and tool goes by its own rule there (section 9), which asks
+the server nothing and refuses where an answer is missing. When the variable is there and cannot be read, or lacks one of the four,
+`remember` stores nothing and fails. It holds no credential, and counts only with `CLUED_NO_CAPTURE=1`. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -5313,7 +5315,9 @@ So on a linked machine these contact the server for a repository's settings, and
 - every command and MCP server, also one that only reads, through that detached process. The exceptions are in section 9;
 - every command and tool that stores or sends, when it has no answer for its repository;
 - `session backfill`, which each session start runs, and `session import`: for each repository without an answer that a
-  transcript, a rollout file or an imported session names.
+  transcript, a rollout file or an imported session names;
+- `session memory run`, which a hook starts at the end of a session and before a compaction, `session digest` and `memory edit --project`:
+  for each repository without an answer that the sessions they go by name (section 9).
 
 The requests go to the server that the machine is linked to, and to nobody else.
 
@@ -5322,9 +5326,9 @@ what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
 asked:
 
 - in local mode;
-- with `CLUED_NO_CAPTURE=1`, a memory engine's own run. What such a run stores goes by the settings of the run that
-  started it (section 5). Without these a command that stores goes by the copy on disk, and where it would need an answer that is not
-  there it stores nothing: it cannot ask now (the table below);
+- with `CLUED_NO_CAPTURE=1`, a memory engine's own run. What its agent remembers goes by the settings of the run that
+  started it (section 5). Anything else that is stored there goes by the copy on disk, and where that would need an answer that is not
+  there nothing is stored: it cannot be asked now (the table below);
 - for a folder that the machine's own `excludePaths` cover (section 11.1, without
   what Clued Cloud adds to them): the event's `cwd` or the top folder of its
   repository, by its name or by where its symlinks lead. The copy on disk still applies there.
@@ -5819,9 +5823,9 @@ a folder in no repository. The message then names the file, and removing it is t
 | Goes by this rule | The folder |
 |---|---|
 | `session import`, `backfill`, `links` with `--add` or `--remove`; `plan review` (not `--dry-run`) | the working directory |
-| `session memory remember`; `memory run` and `edit` without `--project`, `--all` and `--session` | `--cwd`, else the working directory |
-| `session memory run --session` | `--cwd`, which a hook gives with the folder of its event, else the `cwd` of the session's record. The strictest settings (section 8) when the record cannot be read, names no folder or one on the network, or is from another machine |
-| `session digest` (not with `--show` or `--engine none`), `otel-export`, `memory import`; `memory run` and `edit` with `--project`, `memory run --all` | none: the sessions can be of more than one repository, so the strictest settings apply. They ask nothing. When a copy on this machine cannot be read the reason is `a copy of the settings of a repository cannot be read` |
+| `session memory remember`; `memory edit` without `--project` | `--cwd`, else the working directory |
+| `session memory run`, `digest` (not with `--show` or `--engine none`, nor when a stored digest answers), `memory edit --project`, `memory import` | those that their data names (below) |
+| `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason is `a copy of the settings of a repository cannot be read` |
 | `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
 | the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
 | the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1). The reason is the tool's error; for the snapshot it is in the server's log |
@@ -5834,6 +5838,31 @@ copies that are there then, also those that the same load has fetched for anothe
 folder whose settings cannot be told is left out: a zip has it in `failed`, a backfill counts it in `untold`, and with `--codex` has the file in
 `stopped` as `settings-unknown`. The result is then printed with `"ok": false`, the first reason is the
 error on stderr, and the exit code is 10. Run the command again.
+
+**A command that makes a text from sessions, or stores one again,** first collects the folders that its data names on this machine:
+
+| Command | The folders |
+|---|---|
+| `memory run` | `--cwd`, else the working directory, and the `cwd` in the record of each session of the project that needs a note |
+| `memory run --session` | `--cwd`, which a hook gives with the folder of its event, and the `cwd` of the session's record |
+| `memory run --project`, `--all` | the `cwd` in the record of each session that needs a note; for a project that has none of these, the `cwd` of its latest session of this machine, else its key when that is a path |
+| `memory edit --project` | the `cwd` of the project's latest session of this machine, else its key when that is a path |
+| `digest` | the `cwd` in the record of each session of the period |
+| `memory import` | none |
+
+Each is looked at by the rule above, so a repository without an answer is asked for, once in the run, and where the data of one would
+wait the command fails with that reason before an engine or an editor runs. Then:
+
+- When every folder has the same settings for a text (`redactAtCapture`, `captureContent`, `captureLinks` and `redactPatterns`), as
+  those of one repository do, these apply, also `captureContent: false`.
+- When they differ, or a part of the data names no folder (a session of another machine, or whose record names none or one that is gone
+  or on the network, a project without a folder, a record of `memory import`, the stored digest of a day in a range), the strictest
+  settings apply: the patterns of all repositories together. They never empty a text. When they say `captureContent: false`, for one
+  repository or for the machine, the command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is
+  stored or replaced. The message says why, and for `memory run` and `edit` names `--cwd`, for `digest` `--project-path` and `--git-origin`.
+
+The run keeps to the sessions and projects that it looked at. What came since is for the next one. `--delay` is waited before the folders are
+collected.
 
 `session daemon` is a `BadRequest` (exit 2) on a linked machine, where the hooks send the sessions. In local mode none of this
 applies. `session logout` and `config-pull` always go by the machine's own.

@@ -110,9 +110,10 @@ type Tools struct {
 	Current func() session.Config
 	// Storing, when set, is asked before a call stores or sends what sessions hold. It
 	// gives the store for what comes from the folder dir, and the configuration that
-	// holds there. After an error, which is the tool's, nothing is stored. nil is the
-	// store and the configuration of every other call.
-	Storing func(ctx context.Context, dir string) (session.Store, session.Config, error)
+	// holds there. remembers is set for a text that the agent writes itself. After an
+	// error, which is the tool's, nothing is stored. nil is the store and the configuration
+	// of every other call.
+	Storing func(ctx context.Context, dir string, remembers bool) (session.Store, session.Config, error)
 
 	cfg       session.Config
 	accountID string
@@ -267,7 +268,7 @@ func (t *Tools) specs() []toolSpec {
 				}
 				if t.Storing != nil && len(args.Add)+len(args.Remove) > 0 {
 					var err error
-					if q, _, err = t.storing(ctx, q); err != nil {
+					if q, _, err = t.storing(ctx, q, false); err != nil {
 						return nil, err
 					}
 				}
@@ -311,7 +312,7 @@ func (t *Tools) specs() []toolSpec {
 				}
 				cfg := t.config()
 				if t.Storing != nil {
-					if q, cfg, err = t.storing(ctx, q); err != nil {
+					if q, cfg, err = t.storing(ctx, q, true); err != nil {
 						return nil, err
 					}
 				}
@@ -548,12 +549,12 @@ func (t *Tools) config() session.Config {
 
 // storing is q over the store for what the call's repository directory stores, and the
 // configuration there (Storing).
-func (t *Tools) storing(ctx context.Context, q *query.Service) (*query.Service, session.Config, error) {
+func (t *Tools) storing(ctx context.Context, q *query.Service, remembers bool) (*query.Service, session.Config, error) {
 	dir, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return nil, session.Config{}, err
 	}
-	store, cfg, err := t.Storing(ctx, dir)
+	store, cfg, err := t.Storing(ctx, dir, remembers)
 	if err != nil {
 		return nil, session.Config{}, err
 	}
@@ -613,7 +614,7 @@ func (t *Tools) snapshot(ctx context.Context, root string, result prime.Result) 
 		return
 	}
 	if t.Storing != nil {
-		if store, _, err = t.Storing(ctx, root); err != nil {
+		if store, _, err = t.Storing(ctx, root, false); err != nil {
 			log.Printf("clued: context snapshot not stored: %v", err)
 			return
 		}

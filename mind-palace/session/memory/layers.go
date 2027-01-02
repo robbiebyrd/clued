@@ -61,6 +61,11 @@ const (
 // rest of the work falls back to ExtractEngine, as does an engine error.
 // A run holds the project's lock; a concurrent one returns ErrLocked.
 func (s *Service) Run(ctx context.Context, project string, engine digest.Engine, model string) (RunReport, error) {
+	return s.run(ctx, project, nil, engine, model)
+}
+
+// run is Run, for no more than the scope unless that is nil.
+func (s *Service) run(ctx context.Context, project string, scope *Scope, engine digest.Engine, model string) (RunReport, error) {
 	ctx = inRun(ctx)
 	rep := RunReport{Project: project, Engine: engine.Name()}
 	unlock, err := s.lock(project)
@@ -68,7 +73,7 @@ func (s *Service) Run(ctx context.Context, project string, engine digest.Engine,
 		return rep, err
 	}
 	defer unlock()
-	r := &runner{s: s, engine: engine, model: model, rep: &rep}
+	r := &runner{s: s, engine: engine, model: model, rep: &rep, scope: scope}
 	if err := r.notes(ctx, project, ""); err != nil {
 		return rep, err
 	}
@@ -79,6 +84,9 @@ func (s *Service) Run(ctx context.Context, project string, engine digest.Engine,
 		}
 	}
 	for _, p := range projects {
+		if !scope.hasProject(p) {
+			continue
+		}
 		if err := r.layers(ctx, p); err != nil {
 			return rep, err
 		}
@@ -170,6 +178,7 @@ type runner struct {
 	engine digest.Engine
 	model  string
 	rep    *RunReport
+	scope  *Scope // nil for all
 }
 
 func (r *runner) modelFor(e digest.Engine) string {
@@ -222,6 +231,9 @@ func (r *runner) notes(ctx context.Context, project, sessionID string) error {
 		}
 	}
 	for _, id := range ids {
+		if sessionID == "" && !r.scope.hasSession(id) {
+			continue
+		}
 		if project != "" && sessionID == "" {
 			doc, err := r.s.Store.GetSession(ctx, r.s.AccountID, id)
 			if err != nil || projectOf(doc) != project {

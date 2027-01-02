@@ -685,7 +685,13 @@ older sessions or resends after an outage. Spans sent before are skipped
 (the state is under <config dir>/otel).`,
 		Args: cobra.NoArgs,
 	}
-	strictest := func(context.Context) error { return a.settleStrictest() } // the sessions can be of every project
+	strictest := func(context.Context) error { // the sessions can be of every project
+		id, linked := reposettings.IdentityOf(a.ownSessionConfig())
+		if !linked {
+			return nil
+		}
+		return a.settleStrictest(id)
+	}
 	run := a.storingAction(strictest, func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
 		exp := otel.New(cfg)

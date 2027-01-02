@@ -10,6 +10,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,28 +89,12 @@ func (p *projectFlags) resolve(ctx context.Context) (string, error) {
 	return memory.ProjectKey(gitinfo.Origin(ctx, abs), abs), nil
 }
 
-// settleSessions is settle for a command that reads what sessions of the project hold.
-// --project and --all name no folder, so nothing tells their repositories (settleStrictest).
-func (p *projectFlags) settleSessions(ctx context.Context, a *App) error {
-	if p.project == "" && !p.all {
-		return p.settle(ctx, a)
-	}
-	if err := a.settleStrictest(); err != nil {
-		return a.sessionFail(err)
-	}
-	return nil
-}
-
-// settle is App.settle for the directory of --cwd, or the working directory.
-func (p *projectFlags) settle(ctx context.Context, a *App) error {
-	dir := workingDir()
+// folder is that of --cwd, or the working directory.
+func (p *projectFlags) folder() string {
 	if p.cwd != "" {
-		dir = absPath(p.cwd)
+		return absPath(p.cwd)
 	}
-	if err := a.settle(ctx, dir); err != nil {
-		return a.sessionFail(err)
-	}
-	return nil
+	return workingDir()
 }
 
 // memoryDir holds the memory state (run lock, run counts) and prompt
@@ -227,27 +212,12 @@ allowance, then extract) or off (nothing runs).`,
 		if checkpoint && sessionID == "" {
 			return a.sessionBadRequest("--checkpoint needs --session")
 		}
-		switch {
-		case sessionID == "":
-			if err := pf.settleSessions(cmd.Context(), a); err != nil {
-				return err
-			}
-		case pf.cwd == "":
-			if err := a.settleSession(cmd.Context(), sessionID); err != nil {
-				return a.sessionFail(err)
-			}
-		default: // a hook names the folder of its event
-			if err := pf.settle(cmd.Context(), a); err != nil {
-				return err
-			}
-		}
-		cfg := a.sessionConfig()
+		cfg := a.ownSessionConfig() // no repository has settings of its own for the engine
 		if engineName == "" {
 			engineName = cfg.Memory.Engine
 		}
-		engine, err := a.memoryEngine(engineName)
-		if err != nil {
-			return a.sessionBadRequest(err.Error())
+		if !slices.Contains(session.MemoryEngines, engineName) {
+			return a.sessionBadRequest(fmt.Sprintf("unknown memory engine %q: use %s", engineName, strings.Join(session.MemoryEngines, ", ")))
 		}
 		if model == "" && engineName == session.MemoryEngineClaude {
 			model = cfg.Memory.Model
@@ -257,7 +227,7 @@ allowance, then extract) or off (nothing runs).`,
 				a.ok(v)
 			}
 		}
-		if engine == nil {
+		if engineName == session.MemoryEngineOff {
 			report(map[string]any{"engine": "off", "skipped": "memory.engine is off"})
 			return nil
 		}
@@ -267,6 +237,14 @@ allowance, then extract) or off (nothing runs).`,
 			case <-cmd.Context().Done():
 				return nil
 			}
+		}
+		scope, err := a.settleRun(cmd.Context(), &pf, sessionID)
+		if err != nil {
+			return a.sessionFail(err)
+		}
+		engine, err := a.memoryEngine(engineName)
+		if err != nil {
+			return a.sessionBadRequest(err.Error())
 		}
 		return a.withMemory(cmd, engineName, func(ctx context.Context, svc *memory.Service) error {
 			if sessionID != "" {
@@ -294,7 +272,12 @@ allowance, then extract) or off (nothing runs).`,
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
 			}
-			rep, err := svc.Run(ctx, project, engine, model)
+			var rep memory.RunReport
+			if scope != nil {
+				rep, err = svc.RunScope(ctx, *scope, engine, model)
+			} else {
+				rep, err = svc.Run(ctx, project, engine, model)
+			}
 			if errors.Is(err, memory.ErrLocked) {
 				return a.fail(&service.Error{Kind: service.KindConflict, Message: err.Error()})
 			}
@@ -421,8 +404,8 @@ func (a *App) memoryEditCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		if err := pf.settleSessions(cmd.Context(), a); err != nil {
-			return err
+		if err := a.settleEdit(cmd.Context(), &pf); err != nil {
+			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {
@@ -509,8 +492,8 @@ func (a *App) memoryRememberCmd() *cobra.Command {
 			}
 			text = string(raw)
 		}
-		if err := pf.settle(cmd.Context(), a); err != nil {
-			return err
+		if err := a.settleToRemember(cmd.Context(), pf.folder()); err != nil {
+			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()
 		return a.withMemory(cmd, cfg.Memory.Engine, func(ctx context.Context, svc *memory.Service) error {
@@ -629,7 +612,7 @@ func (a *App) memoryImportCmd() *cobra.Command {
 			defer f.Close()
 			r = f
 		}
-		if err := a.settleStrictest(); err != nil { // the records can be of every project
+		if err := a.settleMemoryImport(cmd.Context()); err != nil {
 			return a.sessionFail(err)
 		}
 		cfg := a.sessionConfig()

@@ -360,3 +360,46 @@ func TestNoPrivateSpanIsDigested(t *testing.T) {
 		t.Errorf("%+v, %v", rep, err)
 	}
 }
+
+// What a digest is made from is told before it is made, and the digest keeps to it.
+func TestSourcesOfADigest(t *testing.T) {
+	ctx, st := context.Background(), seed(t)
+	svc := newService(st, day1.AddDate(0, 0, 3))
+	day, _ := Day("2026-10-13")
+	both, _ := Range("2026-10-13", "2026-10-14")
+	sources := func(p Period, opts Options, force bool) (ids string, src Sources) {
+		t.Helper()
+		src, err := svc.Sources(ctx, p, opts, force)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range src.Sessions {
+			id, _ := d.String("session_id")
+			ids += id + " "
+		}
+		return ids, src
+	}
+	// A report reads each session that was seen since the day began and had begun by its end.
+	if ids, src := sources(day, Options{ProjectPath: "beta"}, false); ids != "s2 " || src.Stored != nil || src.Digests {
+		t.Errorf("the day = %q, %+v", ids, src)
+	}
+	if ids, src := sources(both, Options{}, false); ids != "s3 s2 s1 " || src.Digests {
+		t.Errorf("the range = %q, %+v", ids, src)
+	}
+	opts := Options{Only: map[string]bool{"s2": true}}
+	if rep, err := Build(ctx, svc.Query, day, opts); err != nil || len(rep.Sessions) != 1 || rep.Sessions[0].SessionID != "s2" {
+		t.Errorf("report = %+v, %v, want s2 alone", rep.Sessions, err)
+	}
+	if err := svc.store(ctx, Digest{Scope: ScopeDay, From: "2026-10-13", To: "2026-10-13", Text: "a day", CreatedAt: day1}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, src := sources(day, Options{}, false); ids != "" || src.Stored == nil || src.Stored.Text != "a day" {
+		t.Errorf("a stored day = %q, %+v", ids, src)
+	}
+	if ids, src := sources(day, Options{}, true); ids == "" || src.Stored != nil {
+		t.Errorf("a forced day = %q, %+v", ids, src)
+	}
+	if _, src := sources(both, Options{}, true); !src.Digests {
+		t.Error("the range does not tell of the stored day")
+	}
+}

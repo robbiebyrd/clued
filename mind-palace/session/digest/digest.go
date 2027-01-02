@@ -265,6 +265,38 @@ func (s *Service) render(name string, data any) (string, error) {
 	return b.String(), nil
 }
 
+// Sources are what Generate would make the period's digest from, for a caller that has to
+// know it before an engine runs.
+type Sources struct {
+	// Stored is the digest that answers without an engine; the rest is empty then.
+	Stored *Digest
+	// Sessions are the records of the sessions of the period.
+	Sessions []session.Doc
+	// Digests reports whether the stored digest of a day goes into that of a range.
+	Digests bool
+}
+
+// Sources are those of a Generate with the same arguments.
+func (s *Service) Sources(ctx context.Context, p Period, opts Options, force bool) (src Sources, err error) {
+	if !force && !p.To.After(s.now().UTC()) {
+		if src.Stored, err = s.Cached(ctx, p); err != nil || src.Stored != nil {
+			return src, err
+		}
+	}
+	if !p.IsDay() {
+		for _, day := range p.Days() {
+			dp, _ := Day(day)
+			d, err := s.Cached(ctx, dp)
+			if err != nil {
+				return src, err
+			}
+			src.Digests = src.Digests || d != nil
+		}
+	}
+	src.Sessions, err = sessionsOf(ctx, s.Query, p, opts)
+	return src, err
+}
+
 // Generate returns the period's digest: the stored one when the period is
 // over and force is false, else a new one from the engine, stored; with force
 // it replaces every stored one of the period. A range

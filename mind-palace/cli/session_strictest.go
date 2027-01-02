@@ -5,27 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
-	"github.com/robbiebyrd/clued/mind-palace/session/export"
-	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
-// settleStrictest is settle for a command that makes something of sessions of more than one
-// repository, or of one that nothing tells: it goes by the strictest settings of all copies
-// on this machine (reposettings.Strictest), as such data does in a hook. It asks nothing.
-func (a *App) settleStrictest() error {
-	id, linked := reposettings.IdentityOf(a.ownSessionConfig())
-	if !linked {
-		return nil
-	}
-	if told, err := a.settleAsParent(); told {
-		return err
-	}
+// settleStrictest is settle for data of any repository, on a machine linked as id: it goes
+// by the strictest settings of all copies here (reposettings.Strictest), as such data does in a
+// hook. It asks nothing.
+func (a *App) settleStrictest(id reposettings.Identity) error {
 	state, err := a.strictest("", id)
 	if err == nil && !state.isFor(id) {
 		err = errLoginChanged
@@ -37,29 +28,8 @@ func (a *App) settleStrictest() error {
 	return nil
 }
 
-// settleSession is settle for the folder that the record of a session names, and
-// settleStrictest when the record cannot be read, names none, or is from another machine.
-func (a *App) settleSession(ctx context.Context, sessionID string) error {
-	own := a.ownSessionConfig()
-	if _, linked := reposettings.IdentityOf(own); !linked {
-		return nil
-	}
-	folder := ""
-	if store, err := openSessionStore(ctx, own); err == nil {
-		record, err := store.GetSession(ctx, session.AccountIDFor(own), sessionID)
-		if err == nil && export.OfThisMachine(record) {
-			folder, _ = record.String("cwd")
-		}
-		_ = store.Close(ctx)
-	}
-	if !filepath.IsAbs(folder) || redact.OnlyByName(redact.NetworkByName(ctx), folder) {
-		return a.settleStrictest()
-	}
-	return a.settle(ctx, folder)
-}
-
-// runSettings is what the run of an engine is told of the settings that its parent goes by
-// (session.RunSettingsEnv): what says how a text is masked. All of it has to be there.
+// runSettings is what says how a text is stored. The run of an engine is told that of its
+// parent (session.RunSettingsEnv), where all of it has to be there.
 type runSettings struct {
 	RedactAtCapture *bool     `json:"redactAtCapture"`
 	CaptureContent  *bool     `json:"captureContent"`
@@ -67,8 +37,14 @@ type runSettings struct {
 	RedactPatterns  *[]string `json:"redactPatterns"`
 }
 
+// textSettings is what cfg says of how a text is stored.
+func textSettings(cfg session.Config) runSettings {
+	links, patterns := cfg.CaptureLinks == nil || *cfg.CaptureLinks, append([]string{}, cfg.RedactPatterns...)
+	return runSettings{new(cfg.RedactsAtCapture()), new(cfg.CapturesContent()), &links, &patterns}
+}
+
 // engineEnv is the environment that an engine's own run gets beside that of this process:
-// what its agent writes is masked as what this process writes is, wherever the agent runs
+// what its agent remembers is masked as what this process writes is, wherever the agent runs
 // and without a request. settle or one like it has to come first. It is nil where no
 // repository has settings. It holds no credential.
 func (a *App) engineEnv() []string {
@@ -76,33 +52,38 @@ func (a *App) engineEnv() []string {
 	if _, linked := reposettings.IdentityOf(cfg); !linked {
 		return nil
 	}
-	links, patterns := cfg.CaptureLinks == nil || *cfg.CaptureLinks, append([]string{}, cfg.RedactPatterns...)
-	raw, err := json.Marshal(runSettings{new(cfg.RedactsAtCapture()), new(cfg.CapturesContent()), &links, &patterns})
+	raw, err := json.Marshal(textSettings(cfg))
 	if err != nil {
 		raw = nil // the run then refuses to store
 	}
 	return []string{session.RunSettingsEnv + "=" + string(raw)}
 }
 
-// settleAsParent makes the configuration of a process in an engine's own run the machine's
-// with the settings of engineEnv, and reports whether there are any. The error is that of
-// settle: they cannot be read, so it cannot be told how the parent masks.
-func (a *App) settleAsParent() (told bool, err error) {
+// settleToRemember is settle for a text that an agent writes itself. In an engine's own run
+// that goes by the machine's configuration with the settings of engineEnv: the switches as
+// the parent has them, and its patterns beside those of the machine, since no variable may
+// take a pattern away. When they cannot be read it cannot be told how the parent masks.
+func (a *App) settleToRemember(ctx context.Context, dir string) error {
 	text, told := os.LookupEnv(session.RunSettingsEnv)
-	if !told || !session.NoCapture() {
-		return false, nil
+	if _, linked := reposettings.IdentityOf(a.ownSessionConfig()); !told || !linked || !session.NoCapture() {
+		return a.settle(ctx, dir)
 	}
 	cfg, err := a.machineConfig()
 	if err != nil {
-		return true, a.refused(err)
+		return a.refused(err)
 	}
 	var s runSettings
 	if err := json.Unmarshal([]byte(text), &s); err != nil || s.RedactAtCapture == nil || s.CaptureContent == nil || s.CaptureLinks == nil || s.RedactPatterns == nil {
-		return true, a.refused(errors.New("the settings in " + session.RunSettingsEnv + ", of the run that started this one, cannot be read"))
+		return a.refused(errors.New("the settings in " + session.RunSettingsEnv + ", of the run that started this one, cannot be read"))
 	}
-	cfg.RedactAtCapture, cfg.CaptureContent, cfg.CaptureLinks, cfg.RedactPatterns = s.RedactAtCapture, s.CaptureContent, s.CaptureLinks, *s.RedactPatterns
+	cfg.RedactAtCapture, cfg.CaptureContent, cfg.CaptureLinks = s.RedactAtCapture, s.CaptureContent, s.CaptureLinks
+	for _, p := range *s.RedactPatterns {
+		if !slices.Contains(cfg.RedactPatterns, p) {
+			cfg.RedactPatterns = append(slices.Clip(cfg.RedactPatterns), p)
+		}
+	}
 	a.sess.repo, a.sess.cfg = nil, &cfg
-	return true, nil
+	return nil
 }
 
 // settingsUnknown is the reason in stopped for a rollout file of a folder whose settings

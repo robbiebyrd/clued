@@ -239,9 +239,6 @@ func (a *App) settle(ctx context.Context, dir string) error {
 	if !linked {
 		return nil
 	}
-	if told, err := a.settleAsParent(); told {
-		return err
-	}
 	cfg, err := a.machineConfig()
 	if err != nil {
 		return a.refused(err)
@@ -331,8 +328,8 @@ func (a *App) storingAction(settled func(context.Context) error, fn func(ctx con
 }
 
 // storesByFolder gives a command that loads the sessions of many folders the store for each
-// of them (storeFor), nil when settle found no repository: in local mode, on a machine that
-// is not linked, and in an engine's own run. Then all go to the command's own. Data of which
+// of them (storeFor), nil when settle found no repository: in local mode, and on a machine
+// that is not linked. Then all go to the command's own. Data of which
 // nothing tells the repository goes to a strictestStore, the same one for all. refused is
 // why data was left out, the first reason, or nil.
 func (a *App) storesByFolder() (stores tail.StoreFor, refused func() error) {
@@ -417,12 +414,16 @@ func (a *App) loaded(result any, err error, refused func() error) (any, error) {
 // storingCalls is the sessionmcp.Tools.Storing of a server that started with the login
 // began: each call settles the repository of its own folder. opened is the server's store
 // without what capturing wraps around it.
-func (a *App) storingCalls(began reposettings.Identity, opened func() session.Store) func(ctx context.Context, dir string) (session.Store, session.Config, error) {
-	return func(ctx context.Context, dir string) (session.Store, session.Config, error) {
+func (a *App) storingCalls(began reposettings.Identity, opened func() session.Store) func(ctx context.Context, dir string, remembers bool) (session.Store, session.Config, error) {
+	return func(ctx context.Context, dir string, remembers bool) (session.Store, session.Config, error) {
 		call := New()
 		call.Stdout, call.Stderr = a.Stdout, a.Stderr
 		call.sess.configPath, call.sess.refresh = a.sess.configPath, a.sess.refresh
-		if err := call.settle(ctx, dir); err != nil {
+		settle := call.settle
+		if remembers {
+			settle = call.settleToRemember
+		}
+		if err := settle(ctx, dir); err != nil {
 			return nil, session.Config{}, err
 		}
 		cfg := call.sessionConfig()

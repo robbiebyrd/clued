@@ -393,12 +393,14 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 			r := newClaudeRelay(t, nil)
 			r.line(dir, "line "+customer)
 			commands := storing(t, r, dir)
+			r.worked("s-worked", dir, "") // whose folder the digest goes by
+			commands["digest"] = []string{"digest", "--day", time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)}
 			tc.set(t, machine{r, dir, r.configPath})
 			for command, args := range commands {
 				r.requests()
 				got := runSessionConfig(t, r.configPath, args...)
-				if slices.Contains([]string{"digest", "otel-export", "memory import"}, command) {
-					// Sessions of every repository: the strictest settings, which need all copies.
+				if slices.Contains([]string{"otel-export", "memory import"}, command) {
+					// Of every repository: the strictest settings, which need all copies.
 					if refused := strings.Contains(got.stderr, "nothing was stored or sent: a copy of the settings"); refused != (name == "a damaged copy") {
 						t.Errorf("%s = %+v", command, got)
 					}
@@ -407,7 +409,11 @@ func TestACommandThatStoresRefusesWhenItsRepositoryCannotBeTold(t *testing.T) {
 				if got.code != 10 || got.stdout != "" || !strings.Contains(got.stderr, tc.why) || !strings.Contains(got.stderr, "nothing was stored or sent") || strings.Contains(got.stderr, r.configDir) {
 					t.Errorf("%s = %+v, want the reason %q", command, got, tc.why)
 				}
-				if sent := r.requests(); len(sent) != 0 {
+				sent := r.requests()
+				if command == "digest" { // it reads which sessions there are
+					sent = slices.DeleteFunc(sent, func(s string) bool { return strings.HasSuffix(s, "/sessions/find") })
+				}
+				if len(sent) != 0 {
 					t.Errorf("%s sent %q", command, sent)
 				}
 			}

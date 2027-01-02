@@ -133,8 +133,13 @@ is built from its days' digests, generating the missing ones first.
 		}
 		opts.Kinds = splitKinds(include)
 		if !show && engine != "none" {
-			if err := a.settleStrictest(); err != nil { // the sessions are of every repository
+			stored, err := a.settleDigest(cmd.Context(), p, &opts, force)
+			if err != nil {
 				return a.sessionFail(err)
+			}
+			if stored != nil {
+				a.print(a.Stdout, map[string]any{"ok": true, "result": session.JSONTimes(stored)})
+				return nil
 			}
 		}
 		defer a.closeSessionStore()

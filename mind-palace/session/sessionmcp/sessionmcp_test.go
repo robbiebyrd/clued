@@ -2026,8 +2026,9 @@ func TestACallThatStoresAsksWhereItMay(t *testing.T) {
 	tools := newTools(st, session.Config{})
 	var refusal error
 	var dirs []string
-	tools.Storing = func(_ context.Context, dir string) (session.Store, session.Config, error) {
-		dirs = append(dirs, dir)
+	var texts []bool
+	tools.Storing = func(_ context.Context, dir string, remembers bool) (session.Store, session.Config, error) {
+		dirs, texts = append(dirs, dir), append(texts, remembers)
 		return other, session.Config{RedactPatterns: []string{`CUSTOMER-[0-9]+`}}, refusal
 	}
 	cs := connectClient(t, tools.Server(), nil)
@@ -2041,8 +2042,8 @@ func TestACallThatStoresAsksWhereItMay(t *testing.T) {
 		t.Errorf("remember = %v", got)
 	}
 	okJSON[obj](t, call(t, cs, "session_links", obj{"session_id": id, "add": []any{obj{"ref": "ACME-1"}}}))
-	if wd, _ := os.Getwd(); !reflect.DeepEqual(dirs, []string{wd, wd}) {
-		t.Errorf("folders = %q, want that of the call", dirs)
+	if wd, _ := os.Getwd(); !reflect.DeepEqual(dirs, []string{wd, wd}) || !reflect.DeepEqual(texts, []bool{true, false}) {
+		t.Errorf("folders = %q, %v, want that of the call, and that only the first remembers", dirs, texts)
 	}
 	okJSON[obj](t, call(t, cs, "session_links", obj{"session_id": id}))
 	okJSON[[]obj](t, call(t, cs, "find_sessions", obj{}))
