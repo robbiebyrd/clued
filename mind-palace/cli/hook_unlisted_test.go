@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func closed(t *testing.T, r *claudeRelay, mode os.FileMode) (open func()) {
 // read and what ends that, and names no file in it.
 func (r *claudeRelay) namesTheFolder(where, text string) {
 	r.t.Helper()
-	if !strings.Contains(text, "the folder repositories cannot be read") || !strings.Contains(text, "make the folder this user's again") ||
+	if !strings.Contains(text, "the folder repositories cannot be read") || !strings.Contains(text, "make the folder and the files repositories.lock and repositories.seq beside it this user's again, or remove all three") ||
 		strings.Contains(text, ".json") || strings.Contains(text, "remove the file") || strings.Contains(text, r.configDir) {
 		r.t.Errorf("%s = %s\nwant the folder by its name, and what ends it", where, text)
 	}
@@ -97,6 +98,57 @@ func TestAFolderOfCopiesThatCannotBeReadMakesTheDataWait(t *testing.T) {
 				t.Errorf("sent = %s, want all three events", events)
 			}
 		})
+	}
+}
+
+// A run as another user leaves the number of its fetch too, and can leave the lock: with the
+// folder alone nothing could be asked. What the line says to do is enough.
+func TestWhatTheLineSaysEndsAFolderOfAnotherUser(t *testing.T) {
+	for _, files := range [][]string{{"repositories.seq"}, {"repositories.seq", "repositories.lock"}} {
+		for _, removed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v, removed %v", files, removed), func(t *testing.T) {
+				shop := checkout(t, shopOrigin)
+				r := newClaudeRelay(t, nil)
+				keep(t, appFor(r.configPath), blogSlug, masking(blogSlug, `OTHER-[0-9]+`, nil), time.Now())
+				asked := r.answers(shopSlug, masking(shopSlug, `CUSTOMER-[0-9]+`, nil), 0)
+				open := closed(t, r, 0)
+				for _, name := range files {
+					writeIn(t, filepath.Join(r.configDir, name), "1")
+					if err := os.Chmod(filepath.Join(r.configDir, name), 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.event("PostToolUse", shop, "the first of "+customer)
+				r.waiting(1)
+				if lines := r.log(); len(lines) != 1 || asked() != 0 {
+					t.Errorf("hook.log = %q after %d requests, want one line and none", lines, asked())
+				}
+				r.namesTheFolder("hook.log", strings.Join(r.log(), "\n"))
+
+				open()
+				for _, name := range []string{"repositories", "repositories.seq", "repositories.lock"} {
+					path := filepath.Join(r.configDir, name)
+					var err error
+					if removed {
+						err = os.RemoveAll(path)
+					} else if name != "repositories" {
+						err = os.Chmod(path, 0o600)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.event("PostToolUse", shop, "the second of "+customer)
+				r.waiting(0)
+				events, _ := r.eventsOf(claudeSession)
+				if asked() != 1 || !strings.Contains(events, "the first of ") || !strings.Contains(events, "the second of ") || strings.Contains(events, customer) {
+					t.Errorf("sent = %s after %d requests, want both masked by the answer", events, asked())
+				}
+				if lines := r.log(); len(lines) != 1 {
+					t.Errorf("hook.log = %q, want nothing new", lines)
+				}
+			})
+		}
 	}
 }
 

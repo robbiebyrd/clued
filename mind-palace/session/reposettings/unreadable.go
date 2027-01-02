@@ -26,8 +26,9 @@ type Unreadable struct {
 
 func (u *Unreadable) Error() string {
 	if u.File == copiesName {
-		return fmt.Sprintf("%v, because the folder %s %s; make the folder this user's again, or remove it and the copies are fetched again "+
-			"(either usually needs the rights of whoever made it, such as a run as root or a container that mounts the config folder)", u.unknown, u.File, u.how)
+		// A fetch of another user leaves these two files as well, and with them none can start.
+		return fmt.Sprintf("%v, because the folder %s %s; make the folder and the files %s and %s beside it this user's again, or remove all three and the copies are fetched again "+
+			"(either usually needs the rights of whoever made them, such as a run as root or a container that mounts the config folder)", u.unknown, u.File, u.how, lockName, numberName)
 	}
 	return fmt.Sprintf("%v, because %s %s; remove the file to end this, and %s", u.unknown, u.File, u.how, u.after)
 }

@@ -5460,9 +5460,10 @@ it and say `remove the file to end this`, with what is lost:
 
 **The folder `repositories` can be such a thing too**: it is there, and this user cannot list it or read what is in it, as after a run as root or in a container that
 mounts the config folder. Copies that mask or exclude can be in it, so the data of each repository without an answer in hand waits, unless it can be told that there is no copy for it, as does all that goes by the strictest settings, and a command
-refuses, without asking the server. The same three places name the folder, and no file in it: `the folder repositories cannot be read (<why>); make the folder this user's again, or remove it and the copies are fetched
-again`, and that either usually needs the rights of whoever made it. A hook that gets an answer of the server goes by it all the same (the table above). When the folder can be read again, the next
-call sends what waited.
+refuses. The command itself does not ask the server for that repository then; the detached process that a command starts when the copy of its repository is missing (section 9, "The settings of the repository") does. The same three places name the folder, and no file in it:
+`the folder repositories cannot be read (<why>); make the folder and the files repositories.lock and repositories.seq beside it this user's again, or remove all three and the copies are fetched
+again`, and that either usually needs the rights of whoever made them. The folder alone is not enough: a fetch of the other user leaves the two files as well, and while they cannot be read and written this user's hooks cannot ask the server.
+A hook that gets an answer of the server goes by it all the same (the table above). After the three are repaired, the next call sends what waited.
 
 **The strictest settings.** For data of which nothing will ever tell the repository (section
 4.2.1 has the cases), or not before someone repairs something (section 2.6, "A lasting reason"), a hook takes the machine's own configuration with the excluded folders, and

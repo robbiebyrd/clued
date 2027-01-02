@@ -46,11 +46,16 @@ func (s Store) Strictest(configPath string, id Identity) (session.Config, error)
 	var fileBytes int64 // the smallest, 0 for none
 	for _, slug := range slices.Compact(slugs) {
 		c, err := s.read(slug)
-		if err != nil {
-			if err := s.Unreadable(slug); err != nil {
-				return session.Config{}, err
-			}
+		if errors.Is(err, fs.ErrNotExist) {
 			continue // it went away
+		}
+		if err != nil {
+			// What it asks for was not read, also when a second look, for what to name, finds it
+			// renewed.
+			if err = s.Unreadable(slug); err == nil {
+				err = unreadableCopy(slug)
+			}
+			return session.Config{}, err
 		}
 		if c.Identity != id || c.LastAnswered.IsZero() {
 			continue

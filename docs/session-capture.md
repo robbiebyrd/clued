@@ -445,7 +445,9 @@ in the config folder) the data goes out under the strictest settings that this m
 has of any repository. Where what this machine keeps of the settings is there and
 cannot be read (a damaged copy, or a folder `repositories` beside the config file that
 belongs to another user, as after a run as root), the data waits, since stricter
-settings can be in there, and the line says what to do. And a command that stores or sends what sessions hold, such
+settings can be in there, and the line says what to do. For the folder that is to make
+it and the files `repositories.lock` and `repositories.seq` beside it yours again, or to
+remove all three, after which the settings are fetched again. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
 reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or
