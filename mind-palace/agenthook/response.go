@@ -1,6 +1,9 @@
 package agenthook
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // Permission is a listener's decision, ordered by strictness.
 type Permission int
@@ -22,6 +25,11 @@ type Response struct {
 	Halt            bool
 	HaltReason      string
 	UserMessage     string
+	// AfterReply, when set, is for what may be done only once the agent has the answer, such
+	// as recording that its user was told. The dispatcher runs it after it has written the
+	// reply, in what the listener left of its Timeout, and not at all when the reply was not
+	// written, the run was cancelled or that time is over. It is no part of the reply.
+	AfterReply func(context.Context) `json:"-"`
 }
 
 // Answer is one listener's response.

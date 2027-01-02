@@ -29,7 +29,7 @@ const (
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	cloudSettingsTimeout = 500 * time.Millisecond // of which repocall gives the file system and the writes a part
+	cloudSettingsTimeout = 500 * time.Millisecond // for what it tells, and for recording that after the reply
 	primeTimeout         = 4 * time.Second        // primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second

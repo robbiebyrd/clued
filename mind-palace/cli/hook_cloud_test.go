@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -456,5 +457,165 @@ func TestAHangingFileSystemCostsTheListenerItsOwnLimit(t *testing.T) {
 	h.run(session.AgentClaudeCode, "SessionStart", shop, "s2")
 	if lines := repoLog(t, app); len(lines) != 0 {
 		t.Errorf("hook.log = %q, want no listener that did not answer", lines)
+	}
+}
+
+// told is a linked machine with everything that a hook can record: two values that loosen, a
+// guidance and a folder that is captured again. event is the first at which agent shows its user
+// a message, in the checkout shop.
+func told(t *testing.T, agent string) (h *cloudHooks, event, shop string) {
+	t.Helper()
+	h = newCloudHooks(t, nil)
+	shop = checkout(t, shopOrigin)
+	noLonger(t, h.path, shop)
+	h.answer(shopSlug, cloudAnswer(shopSlug))
+	if agent != session.AgentCodex {
+		return h, "SessionStart", shop
+	}
+	h.run(agent, "SessionStart", shop, "s1")
+	return h, "UserPromptSubmit", shop
+}
+
+// recorded is what the machine has of what the user was told: the keys of the announced values,
+// the session of the folders, and the folders that are not free yet. At a session start it is the
+// guidance too.
+func (h *cloudHooks) recorded(event string) string {
+	h.t.Helper()
+	c := h.copyOf(shopSlug)
+	var keys []string
+	for _, m := range c.Announced {
+		keys = append(keys, m.Key)
+	}
+	got := fmt.Sprintf("announced %q, asked %q, kept folders %d", keys, c.AskedSession, len(retired(h.t, appFor(h.path))))
+	if event == "SessionStart" {
+		got += fmt.Sprintf(", guidance %v", c.GuidanceShown != "")
+	}
+	return got
+}
+
+const nothingRecorded = `announced [], asked "", kept folders 1`
+
+func (h *cloudHooks) wantNothingRecorded(event string) {
+	h.t.Helper()
+	want := nothingRecorded
+	if event == "SessionStart" {
+		want += ", guidance false"
+	}
+	if got := h.recorded(event); got != want {
+		h.t.Errorf("recorded: %s\nwant %s", got, want)
+	}
+}
+
+// wantToldAgain checks that the next session tells the user what this one did not get.
+func (h *cloudHooks) wantToldAgain(agent, event, shop string) {
+	h.t.Helper()
+	if _, message := h.run(agent, event, shop, "s2"); !strings.Contains(message, cloudNotice) || !strings.Contains(message, "no longer excludes") {
+		h.t.Errorf("the next session: message %q, want the notice and the folder again", message)
+	}
+}
+
+func eventPayload(event, dir string) string {
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": event, "source": "startup", "prompt": "go on", "cwd": dir, "session_id": "s1", "turn_id": "t1"})
+	return string(raw)
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// runTo is a whole hook of the session s1 with its reply going to out.
+func (h *cloudHooks) runTo(ctx context.Context, out io.Writer, agent, event, dir string) {
+	h.t.Helper()
+	app := New()
+	app.Stdout, app.Stderr, app.Stdin = out, io.Discard, strings.NewReader(eventPayload(event, dir))
+	root := app.Root()
+	root.SetArgs([]string{"hook", "run", "--agent", agent, "--config", h.path})
+	if err := root.ExecuteContext(ctx); err != nil {
+		h.t.Fatal(err)
+	}
+	app.close()
+}
+
+// Codex shows the message with a prompt, Claude Code at the session start.
+var bothAgents = []string{session.AgentClaudeCode, session.AgentCodex}
+
+// An agent that is gone, or has closed the pipe, did not show its user anything.
+func TestNothingIsRecordedBeforeTheReplyIsWritten(t *testing.T) {
+	for _, agent := range bothAgents {
+		t.Run(agent, func(t *testing.T) {
+			h, event, shop := told(t, agent)
+			wrote := false
+			h.runTo(t.Context(), writerFunc(func([]byte) (int, error) { wrote = true; return 0, io.ErrClosedPipe }), agent, event, shop)
+			if !wrote {
+				t.Fatal("no reply was tried")
+			}
+			h.wantNothingRecorded(event)
+			h.wantToldAgain(agent, event, shop)
+		})
+	}
+}
+
+// The agent ends the hook while a later listener still works: Claude Code when its user leaves,
+// Codex at its timeout.
+func TestAListenerAfterItCanNotLoseTheNotice(t *testing.T) {
+	t.Run(session.AgentClaudeCode, func(t *testing.T) {
+		h, event, shop := told(t, session.AgentClaudeCode)
+		ctx, cancel := context.WithCancel(t.Context())
+		prev := primeFill
+		t.Cleanup(func() { primeFill = prev })
+		primeFill = func(int) string { cancel(); return "late" }
+		h.runTo(ctx, io.Discard, session.AgentClaudeCode, event, shop)
+		primeFill = prev
+		if ctx.Err() == nil {
+			t.Fatal("the prime report did not run")
+		}
+		h.wantNothingRecorded(event)
+		h.wantToldAgain(session.AgentClaudeCode, event, shop)
+	})
+	// At a prompt none of ours comes later today, so here one is added.
+	t.Run(session.AgentCodex, func(t *testing.T) {
+		h, event, shop := told(t, session.AgentCodex)
+		ctx, cancel := context.WithCancel(t.Context())
+		app := appFor(h.path)
+		app.Stderr = io.Discard
+		reg := app.hookRegistry()
+		if err := reg.Add(agenthook.Listener{Name: "late", Priority: 30, Timeout: time.Second,
+			Handle: func(ctx context.Context, _ *agenthook.Event) (agenthook.Response, error) {
+				cancel()
+				<-ctx.Done()
+				return agenthook.Response{}, ctx.Err()
+			}}); err != nil {
+			t.Fatal(err)
+		}
+		d := &agenthook.Dispatcher{Registry: reg, Before: app.beforeListeners, Adapters: adapters.Default()}
+		d.Run(ctx, session.AgentCodex, false, strings.NewReader(eventPayload(event, shop)), io.Discard)
+		if ctx.Err() == nil {
+			t.Fatal("the later listener did not run")
+		}
+		h.wantNothingRecorded(event)
+		h.wantToldAgain(session.AgentCodex, event, shop)
+	})
+}
+
+// While the reply is written nothing is recorded yet, and after the run everything is.
+func TestTheRecordFollowsTheReply(t *testing.T) {
+	for agent, want := range map[string]string{
+		session.AgentClaudeCode: `announced ["redactAtCapture" "codeSync"], asked "", kept folders 0, guidance true`,
+		session.AgentCodex:      `announced ["redactAtCapture" "codeSync"], asked "s1", kept folders 0`,
+	} {
+		t.Run(agent, func(t *testing.T) {
+			h, event, shop := told(t, agent)
+			var reply bytes.Buffer
+			h.runTo(t.Context(), writerFunc(func(p []byte) (int, error) {
+				h.wantNothingRecorded(event)
+				return reply.Write(p)
+			}), agent, event, shop)
+			if _, message := hookReply(t, reply.String()); !strings.Contains(message, cloudNotice) {
+				t.Errorf("message = %q", message)
+			}
+			if got := h.recorded(event); got != want {
+				t.Errorf("recorded: %s\nwant %s", got, want)
+			}
+		})
 	}
 }

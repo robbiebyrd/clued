@@ -248,6 +248,7 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 	limit := ad.ContextLimit()
 	used := 0
 	var answers []Answer
+	var after []afterReply
 	listeners := d.Registry.Select(ev, Sync, d.NoCapture)
 	ctxs := make([]context.Context, len(listeners))
 	for i, l := range listeners {
@@ -266,6 +267,7 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 			sep = 2
 		}
 		left := max(limit-used-sep, 0)
+		began := time.Now()
 		o := call(WithContextBudget(ctxs[i], left), l.Timeout, func(c context.Context) (Response, error) {
 			return l.Handle(c, ev)
 		})
@@ -285,6 +287,9 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 			r.Context = Cut(r.Context, left)
 			used += len([]rune(r.Context)) + sep
 		}
+		if r.AfterReply != nil {
+			after = append(after, afterReply{l.Name, l.Timeout - time.Since(began), r.AfterReply})
+		}
 		answers = append(answers, Answer{Listener: l.Name, Response: r})
 	}
 	merged := Merge(answers)
@@ -297,9 +302,38 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 	out, err := ad.Encode(ev, lowered)
 	if err != nil {
 		d.logf("%s: encoding reply: %v", ev.Agent, err)
-		out = ad.NoOpinion(ev)
+		out, after = ad.NoOpinion(ev), nil // which says nothing of the answers
 	}
 	if len(out) > 0 {
-		_, _ = stdout.Write(out)
+		if n, err := stdout.Write(out); err != nil || n < len(out) {
+			d.logf("%s: %s: the reply was not written: %v", ev.Agent, ev.Kind, err)
+			return
+		}
+	}
+	d.runAfterReply(ctx, ev, after)
+}
+
+// afterReply is the AfterReply of one listener's answer, and the time it has.
+type afterReply struct {
+	listener string
+	left     time.Duration
+	run      func(context.Context)
+}
+
+// runAfterReply does what had to wait for the reply, which was written. A cancelled run is one
+// that the agent has given up, so nobody reads that reply.
+func (d *Dispatcher) runAfterReply(ctx context.Context, ev *Event, after []afterReply) {
+	for _, a := range after {
+		if ctx.Err() != nil || a.left <= 0 {
+			d.logf("%s: listener %s: after the reply: not run", ev.Agent, a.listener)
+			continue
+		}
+		o := call(ctx, a.left, func(c context.Context) (Response, error) {
+			a.run(c)
+			return Response{}, nil
+		})
+		if o.fail != "" {
+			d.logf("%s: listener %s: after the reply: %s: %v", ev.Agent, a.listener, o.fail, o.err)
+		}
 	}
 }

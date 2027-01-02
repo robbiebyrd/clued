@@ -56,11 +56,13 @@ func (m *machine) before(agent string, kind agenthook.Kind, dir, id string) (*Pr
 	return p, ev
 }
 
-// tells is what an event of the session id tells, once it is kept.
+// tells is what an event of the session id tells, which is then recorded, as after the reply.
 func (m *machine) tells(agent string, kind agenthook.Kind, dir, id string) Telling {
 	m.t.Helper()
 	p, ev := m.before(agent, kind, dir, id)
-	return p.Keep(m.t.Context(), p.Tell(m.t.Context(), ev, adapters.Default()[agent].Capabilities()))
+	t := p.Tell(m.t.Context(), ev, adapters.Default()[agent].Capabilities())
+	p.Keep(m.t.Context(), t)
+	return t
 }
 
 // copyOf is the copy for slug as it is on disk.
@@ -122,12 +124,19 @@ func TestWhatASessionStartTells(t *testing.T) {
 func TestTheStartThatTellsOfAValueIsCapturedWithoutIt(t *testing.T) {
 	m, shop := newMachine(t, nil), checkout(t, shopOrigin)
 	m.answers[shopSlug] = loosens(shopSlug)
-	m.tells(session.AgentClaudeCode, start, shop, "s1")
-	for _, tc := range []struct {
+	told, ev := m.before(session.AgentClaudeCode, start, shop, "s1")
+	got := told.Tell(t.Context(), ev, adapters.Default()[session.AgentClaudeCode].Capabilities())
+	for i, tc := range []struct {
 		kind    agenthook.Kind
 		id      string
 		applies bool
-	}{{start, "s1", false}, {prompt, "s1", true}, {start, "s2", true}} {
+	}{{start, "s1", false}, {start, "s1", false}, {prompt, "s1", true}, {start, "s2", true}} {
+		if i == 1 { // the first capture ran before the record was written
+			told.Keep(t.Context(), got)
+			if len(m.copyOf(shopSlug).Announced) != 1 {
+				t.Fatal("nothing was recorded")
+			}
+		}
 		p := m.call()
 		p.LoadMachine()
 		p.BeforeListeners(t.Context(), &agenthook.Event{Agent: session.AgentClaudeCode, Kind: tc.kind, Session: agenthook.Session{ID: tc.id, CWD: shop}}, true, (*Process).LookUp)
@@ -371,39 +380,40 @@ func (m *machine) hangs() {
 	m.t.Cleanup(func() { close(release); restore() })
 }
 
-// When the folders cannot be let go, nothing is said of them, and they stay excluded.
-func TestFoldersThatCannotBeFreedAreNotNamed(t *testing.T) {
+// What cannot be recorded was told all the same. The folder stays excluded and the value held,
+// until a start that says so again.
+func TestWhatCannotBeRecordedIsToldAgain(t *testing.T) {
 	m, shop, paths := freed(t, nil, "web")
 	m.answers[shopSlug] = loosens(shopSlug)
 	p, ev := m.before(session.AgentClaudeCode, start, shop, "s1")
 	got := p.Tell(t.Context(), ev, adapters.Default()[session.AgentClaudeCode].Capabilities())
 	release := m.locks()
-	ctx, cancel := context.WithTimeout(t.Context(), 4*keepReserve)
+	const time200 = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), time200)
 	defer cancel()
 	began := time.Now()
-	got = p.Keep(ctx, got)
-	if time.Since(began) > 4*keepReserve || ctx.Err() != nil {
-		t.Errorf("the writes took %v, all of the listener's time", time.Since(began))
+	p.Keep(ctx, got)
+	if took := time.Since(began); took > 2*time200 {
+		t.Errorf("the writes took %v of %v", took, time200)
 	}
 	release()
-	// The user gets the notice all the same. It is not recorded, so the value stays held.
-	wantTold(t, "the start", got, codeSyncNotice+"\n\n"+guidanceOfShop, codeSyncNotice)
+	line := freedLine(paths[0])
+	all, message := codeSyncNotice+"\n\n"+line+"\n\n"+guidanceOfShop, codeSyncNotice+"\n"+line
+	wantTold(t, "the start", got, all, message)
 	if c := m.copyOf(shopSlug); len(c.Announced) != 0 || !slices.Equal(m.excluded(shop), paths) {
 		t.Errorf("marks %+v, excluded %q", c.Announced, m.excluded(shop))
 	}
-	line := freedLine(paths[0])
-	wantTold(t, "the next start", m.tells(session.AgentClaudeCode, start, shop, "s2"),
-		codeSyncNotice+"\n\n"+line+"\n\n"+guidanceOfShop, codeSyncNotice+"\n"+line)
+	wantTold(t, "the next start", m.tells(session.AgentClaudeCode, start, shop, "s2"), all, message)
 }
 
-// Nobody gets the reply of a listener whose time is over, so nothing is recorded then.
+// No write begins once the time is over.
 func TestNothingIsRecordedWhenTheTimeIsOver(t *testing.T) {
 	m, shop, paths := freed(t, nil, "web")
 	m.answers[shopSlug] = loosens(shopSlug)
 	p, ev := m.before(session.AgentClaudeCode, start, shop, "s1")
 	got := p.Tell(t.Context(), ev, adapters.Default()[session.AgentClaudeCode].Capabilities())
-	ctx, cancel := context.WithTimeout(t.Context(), keepReserve/2)
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 	p.Keep(ctx, got)
 	if c := m.copyOf(shopSlug); len(c.Announced) != 0 || c.GuidanceShown != "" || !slices.Equal(m.excluded(shop), paths) {
 		t.Errorf("marks %+v, guidance %q, excluded %q; want nothing recorded", c.Announced, c.GuidanceShown, m.excluded(shop))
@@ -440,7 +450,8 @@ func TestACallWithoutTheSettingsOfItsRepositoryTellsNothing(t *testing.T) {
 					if strictest := p.Repo != nil && p.Repo.strictest; strictest != tc.strictest {
 						t.Fatalf("strictest = %v, want %v", strictest, tc.strictest)
 					}
-					got := p.Keep(t.Context(), p.Tell(t.Context(), ev, adapters.Default()[agent].Capabilities()))
+					got := p.Tell(t.Context(), ev, adapters.Default()[agent].Capabilities())
+					p.Keep(t.Context(), got)
 					wantTold(t, agent+" "+string(kind), got, "", "")
 				}
 			}
@@ -479,18 +490,18 @@ func TestAnAnswerInHandIsToldAsAKeptOne(t *testing.T) {
 	}
 }
 
-// Nothing of a login that is over is told or recorded.
-func TestNothingIsToldOfALoginThatIsOver(t *testing.T) {
+// Nothing is recorded of a login that ended since it was told.
+func TestNothingIsRecordedOfALoginThatIsOver(t *testing.T) {
 	m, shop, _ := freed(t, nil, "web")
 	m.answers[shopSlug] = loosens(shopSlug)
 	p, ev := m.before(session.AgentClaudeCode, start, shop, "s1")
 	got := p.Tell(t.Context(), ev, adapters.Default()[session.AgentClaudeCode].Capabilities())
 	if got.Notice == "" || got.Freed == "" || got.Guidance == "" {
-		t.Fatalf("told = %+v, want something to drop", got)
+		t.Fatalf("told = %+v, want something to record", got)
 	}
 	files := m.files()
 	m.swapLogin()
-	wantTold(t, "the start", p.Keep(t.Context(), got), "", "")
+	p.Keep(t.Context(), got)
 	if m.files() != files {
 		t.Error("something was recorded")
 	}

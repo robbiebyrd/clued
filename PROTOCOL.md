@@ -1021,8 +1021,10 @@ it away, and `cloudContext` only the guidance. When the user is told depends on 
 - A value that loosens applies once it is recorded as announced, and a named folder is captured again once it is free, so both are recorded by the call that gives
   the text to the user and by no other. A retired folder that something else still excludes, such as the machine's own
   `excludePaths`, is let go at a session start without a word, for either agent: nothing changes for it.
-- The records are in the copy (`announced`, `guidance_shown`, `asked_session`) and in `repositories-folders.json`. What cannot be recorded within the
-  listener's time, or at all, is a line in `hook.log`. The notice is then shown all the same, the value stays held back, and the message comes again. Folders that cannot be let go are not named, and stay excluded.
+- The hook run writes its reply to the agent first, with the answers of all listeners, and only then records and frees what that reply told.
+  When the reply cannot be written, or the run ends before that, nothing is recorded, and the message comes again.
+- The records are in the copy (`announced`, `guidance_shown`, `asked_session`) and in `repositories-folders.json`. They have what the
+  listener left of its 0.5 s. What cannot be recorded in that time, or at all, is a line in `hook.log`: the value stays held back, the folder stays excluded although it was named, and the message comes again.
 - Whether something else excludes a folder is asked of the file system for 150 ms in all. A folder that is not judged by then is named.
 - It adds, says and records nothing in local mode, in a call that cannot tell its repository, and in one that goes by the strictest settings for a
   lasting reason (both above).

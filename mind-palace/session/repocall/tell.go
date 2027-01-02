@@ -12,18 +12,13 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
-const (
-	// judgeTimeout is what the file system gets, for all folders together, to say whether
-	// something still excludes what Clued Cloud no longer does. A folder that is not judged by
-	// then is named.
-	judgeTimeout = 150 * time.Millisecond * timescale.Factor
-	// keepReserve is the end of a listener's time in which Keep waits for no write: the
-	// reply has to leave with what was recorded as told.
-	keepReserve = 50 * time.Millisecond * timescale.Factor
-)
+// judgeTimeout is what the file system gets, for all folders together, to say whether
+// something still excludes what Clued Cloud no longer does. A folder that is not judged by
+// then is named.
+const judgeTimeout = 150 * time.Millisecond * timescale.Factor
 
 // Telling is what one hook event tells of the settings that Clued Cloud gives its repository,
-// and what this machine records of that (Keep). A value that loosens applies once it is
+// and what this machine records of that once the reply was written (Keep). A value that loosens applies once it is
 // recorded as shown, and a folder is captured again once it is freed, so both are only for what
 // the user gets with this very reply.
 type Telling struct {
@@ -157,72 +152,41 @@ func (p *Process) freed(ctx context.Context, toUser bool) (string, []reposetting
 	return text, free
 }
 
-// Keep records what t tells, and returns what of it is told. It comes right before the reply,
-// in the time of the listener, which ctx has: when that is nearly over no write begins, and
-// none is waited for. A value or a guidance that was not recorded is told again, and the value
-// does not apply until then. Of folders that cannot be let go nothing is said. When it is not
-// known in time whether they were, they are named, as they can be captured then. Nothing is
-// told of a login that is over.
-func (p *Process) Keep(ctx context.Context, t Telling) Telling {
+// Keep records what t told. It is for after the reply to the agent was written, and for no
+// other time: what is recorded counts as shown to the user from the next call on. When a hook
+// ends before it, or a write fails, it is told again and no value applies, so nothing leaves
+// the machine that the user was not told of. The text does not depend on it: a folder that
+// could not be let go was called captured from now on, and stays excluded until a later
+// session says so again.
+//
+// No write begins after the end of ctx, or for a login that is over. One that hangs is left by
+// the caller; each puts one whole file in place, or does not.
+func (p *Process) Keep(ctx context.Context, t Telling) {
 	if len(t.Free) == 0 && len(t.Shown) == 0 && t.Revision == "" && t.Asked == "" {
-		return t
+		return
 	}
 	r, store := p.Repo, p.Copies()
 	current := func() (reposettings.Identity, bool) { return reposettings.IdentityOf(p.host.Own()) }
 	if now, linked := current(); !linked || now != r.ID {
-		return Telling{}
+		return
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-keepReserve))
-		defer cancel()
+	write := func(do func() error) {
+		err := errNoTime
+		if ctx.Err() == nil {
+			err = do()
+		}
+		if err != nil {
+			p.Problem(err)
+		}
 	}
 	if len(t.Free) > 0 {
-		free := t.Free
-		if err := p.write(ctx, func(ctx context.Context) error { return store.FreeFolders(ctx, r.ID, free, current) }); err != nil {
-			t.Freed, t.Free = "", nil
-			if t.Question == "" {
-				t.Asked = "" // the next prompt can name them
-			}
-		}
+		write(func() error { return store.FreeFolders(ctx, r.ID, t.Free, current) })
 	}
 	if len(t.Shown) > 0 || t.Revision != "" || t.Asked != "" {
-		_ = p.write(ctx, func(ctx context.Context) error {
-			return store.Announce(ctx, r.Project.Slug, r.ID, t.Shown, t.Revision, t.Asked)
-		})
+		write(func() error { return store.Announce(ctx, r.Project.Slug, r.ID, t.Shown, t.Revision, t.Asked) })
 	}
-	return t
 }
 
-// errNoTime is write without one. It has no time in it, so that hook.log has the line once.
+// errNoTime is a write that Keep did not begin. It has no time in it, so that hook.log has the
+// line once.
 var errNoTime = errors.New("there was no time to record what was told of them")
-
-// write is do, which is not begun after the end of ctx and is left alone at it. The error, which
-// is in hook.log, says that nothing was written; a write that was left can still come.
-func (p *Process) write(ctx context.Context, do func(context.Context) error) error {
-	err := errNoTime
-	if ctx.Err() == nil {
-		done := make(chan error, 1)
-		go func() {
-			defer func() {
-				if recover() != nil { // its value can hold what was told
-					done <- errors.New("panic")
-				}
-			}()
-			done <- do(ctx)
-		}()
-		select {
-		case err = <-done:
-		case <-ctx.Done():
-			select {
-			case err = <-done:
-			case <-time.After(keepReserve / 5): // a wait for the lock ends with ctx
-				return nil
-			}
-		}
-	}
-	if err != nil {
-		p.Problem(err)
-	}
-	return err
-}
