@@ -2020,7 +2020,13 @@ A hook can run between a file and its line, and the session can move with that l
 applies at once: a tool result named after a call waits for the line with the result until ten minutes after the file was written,
 since a call that was broken off never has one, and any other file that no line names, also a
 meta file without a transcript, until 30 seconds after. Then a session that stayed has it go by the repository of the event, and
-one that did not under the strictest settings. Only a later hook of the same session sends a file that waited.
+one that did not under the strictest settings.
+
+Only a hook of the same session sends a file that waited. So at the session's last hook (`SessionEnd`) these waits are over: a file
+that no line names goes at once by the rule just given, and where it cannot be told whether the session stayed under the strictest
+settings. A file whose line is there, and not stored yet, still waits with that line. That run also waits up to 2 seconds for
+another one of the session that is still sending. A session that dies without an end, or whose last run has too little time, keeps
+its waiting files until a hook of the same session runs again, as after a resume.
 
 The line of a file is written after the file, so only
 the session's transcript and those of subagents that were written since the oldest of the new files are read for it. The others

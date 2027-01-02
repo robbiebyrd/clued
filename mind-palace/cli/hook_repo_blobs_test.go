@@ -359,3 +359,53 @@ func TestAFileThatIsLateDoesNotGoByTheLinesOfTheCall(t *testing.T) {
 		})
 	}
 }
+
+// What waited for a line when the session ended goes out with its last hook, and not before.
+func TestTheLastHookOfASessionSendsTheFilesThatWaited(t *testing.T) {
+	const words = "the words of a file"
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	relay := func(t *testing.T, more map[string]any) *claudeRelay {
+		r := newClaudeRelay(t, more)
+		keep(t, appFor(r.configPath), blogSlug, repoAnswer(blogSlug, map[string]string{"captureContent": "false"}), time.Now())
+		keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+		return r
+	}
+	files := func(r *claudeRelay) {
+		for _, name := range []string{"hook-output-1.txt", "toolu_01ABCdef.txt"} {
+			r.file(filepath.Join(filepath.Dir(r.transcript), claudeSession, "tool-results", name), words)
+		}
+	}
+	t.Run("a session that stayed", func(t *testing.T) {
+		r := relay(t, nil)
+		r.line(shop, "first")
+		files(r)
+		for _, name := range []string{"SessionStart", "PostToolUse", "Stop"} {
+			r.event(name, shop, "ls")
+			r.wantBlobs("at a " + name)
+		}
+		r.event("SessionEnd", shop, "")
+		r.wantBlobs("at its end", "hook-output-1.txt", "toolu_01ABCdef.txt")
+	})
+	t.Run("one that moved", func(t *testing.T) {
+		r := relay(t, nil)
+		seen := r.spied(words)
+		r.line(blog, "elsewhere")
+		r.line(shop, "back")
+		files(r)
+		r.event("SessionEnd", shop, "")
+		if seen() {
+			t.Error("the content reached the server, though one of its repositories stores none")
+		}
+	})
+	t.Run("one that was in an excluded folder", func(t *testing.T) {
+		r := relay(t, excluding(blog))
+		seen := r.spied(words)
+		r.line(blog, "elsewhere")
+		r.line(shop, "back")
+		files(r)
+		r.event("SessionEnd", shop, "")
+		if seen() || len(r.blobs()) != 0 {
+			t.Errorf("the server has the blobs %q, want none", r.blobs())
+		}
+	})
+}

@@ -99,7 +99,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
-			Exclusion: excluded, StoreFor: svc.StoreFor, Over: a.nothingMore,
+			Exclusion: excluded, StoreFor: svc.StoreFor, Over: a.nothingMore, Last: ev.Kind == agenthook.KindSessionEnd,
 		}
 		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
 		// Such a line is passed for good, so this is the only word on it.

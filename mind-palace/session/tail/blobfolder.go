@@ -28,6 +28,9 @@ type Folders struct {
 	// Moved says that lines of the session, in this pass or in one before, were of folders
 	// with more than one store. A pass sets it before it reports what it stored (Progress).
 	Moved *bool
+	// Last says that no later pass comes for the session, so that no line is waited for any
+	// more. A line that is there and not stored still holds its file back.
+	Last bool
 }
 
 // errLineFirst is why a blob waits for a line that is not stored. It is no failure: a
@@ -69,7 +72,13 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 	if m.folders == nil {
 		return m.store, nil
 	}
+	strictest := func() (session.Store, error) { return m.folders.Stores(m.ctx, "") }
+	// At the end what cannot be told now never will be, but when the time is over.
+	over := m.folders.Last && m.ctx.Err() == nil
 	of, err := m.linesOf(key, path)
+	if err != nil && over {
+		return strictest()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +92,7 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 			return nil, err
 		}
 		if store != nil && to != store {
-			return m.folders.Stores(m.ctx, "") // nothing says whose it is
+			return strictest() // nothing says whose it is
 		}
 		store = to
 	}
@@ -96,17 +105,20 @@ func (m *mirror) blobStore(key, path string, mtime int64) (session.Store, error)
 	if of.due || of.unread {
 		wait = dueFor
 	}
-	if m.cutOff || time.Since(time.Unix(0, mtime)) < wait {
+	switch {
+	case over && m.cutOff:
+		return strictest()
+	case !over && (m.cutOff || time.Since(time.Unix(0, mtime)) < wait):
 		return nil, errLineFirst
 	}
 	stayed, err := m.stayed(mtime)
 	switch {
-	case err != nil:
+	case err != nil && !over:
 		return nil, err
-	case stayed && !of.unread && (store == nil || store == m.store):
+	case err == nil && stayed && !of.unread && (store == nil || store == m.store):
 		return m.store, nil
 	}
-	return m.folders.Stores(m.ctx, "")
+	return strictest()
 }
 
 // How long after a file was written a line that names it can come: one that no line names

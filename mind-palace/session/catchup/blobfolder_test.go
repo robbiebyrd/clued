@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
 
 func (w *writesOf) UpsertBlob(ctx context.Context, b session.Blob) error {
@@ -27,6 +28,7 @@ type blobRun struct {
 	t      *testing.T
 	untold map[string]error
 	over   error
+	last   bool // the run is of the session's last hook
 	fails  bool // the uploads of blobs
 	at     string
 	store  *countingStore
@@ -51,7 +53,7 @@ func (b *blobRun) run() (blobs []string, err error) {
 		}
 		return each(ctx, cwd)
 	}
-	p.Over = func() error { return b.over }
+	p.Over, p.Last = func() error { return b.over }, b.last
 	_, err = Run(context.Background(), own, p, b.stateDir)
 	slices.Sort(blobs)
 	return blobs, err
@@ -561,5 +563,85 @@ func TestAMoveThatCannotBeToldIsOne(t *testing.T) {
 			}
 			return sub
 		})
+	})
+}
+
+// No later hook of the session sends what waited.
+func TestAtTheEndOfASessionItsFilesWaitNoMore(t *testing.T) {
+	const stays, moved = `"uuid":"x"`, "a session that moved"
+	before := map[string]string{"a session that stays": says("/own", stays), moved: says("/b", stays) + says("/own", stays)}
+	for where, lines := range before {
+		t.Run(where, func(t *testing.T) {
+			b := newBlobRun(t)
+			write(t, b.transcript, lines+says("/own", calls("toolu_own"))+ends("toolu_done", "/own", "/own"))
+			for _, name := range []string{"image-1.png", "toolu_none.txt", "toolu_own.txt"} {
+				b.resultOf(name, 0)
+			}
+			b.file(filepath.Join(b.sessionDir, "subagents", "agent-a1.meta.json"), 0)
+			b.want("in the middle")
+			b.resultOf("toolu_done.txt", 0)
+			b.last = true
+			to := map[bool]string{true: "", false: "own"}[where == moved]
+			b.want("at the end", to+" image-1.png", to+" toolu_none.txt", to+" toolu_own.txt", to+" agent-a1.meta.json", "own toolu_done.txt")
+			b.want("once more")
+		})
+	}
+	t.Run("a call elsewhere that was broken off", func(t *testing.T) {
+		b := newBlobRun(t)
+		b.last = true
+		write(t, b.transcript, says("/b", calls("toolu_b"))+says("/own", stays))
+		b.resultOf("toolu_b.txt", 0)
+		b.want("at the end", " toolu_b.txt")
+	})
+	t.Run("a line that is not stored", func(t *testing.T) {
+		b := newBlobRun(t)
+		b.last = true
+		write(t, b.transcript, says("/own", stays)+strings.TrimSuffix(says("/b", resultIn("res.txt")), "\n"))
+		b.resultOf("res.txt", 0)
+		b.want("the file waits with its line")
+	})
+	t.Run("lines that wait", func(t *testing.T) {
+		b := newBlobRun(t)
+		b.last, b.untold["/b"] = true, errors.New("not told")
+		write(t, b.transcript, says("/own", stays))
+		write(t, filepath.Join(b.sessionDir, "subagents", "agent-a1.jsonl"), says("/b", resultIn("res.txt")))
+		b.resultOf("res.txt", 0)
+		b.resultOf("image-1.png", 0)
+		if got, err := b.run(); !slices.Equal(got, []string{" image-1.png"}) || err == nil {
+			t.Errorf("blobs = %q, %v; want the one that no line names by the strictest settings", got, err)
+		}
+	})
+	t.Run("a folder that cannot be listed", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("the folder can be read whatever its mode")
+		}
+		b := newBlobRun(t)
+		b.last = true
+		dir := filepath.Join(b.sessionDir, "subagents")
+		write(t, filepath.Join(dir, "agent-a1.jsonl"), says("/own", stays))
+		write(t, b.transcript, says("/own", stays))
+		b.resultOf("image-1.png", 0)
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		if got, _ := b.run(); !slices.Equal(got, []string{" image-1.png"}) {
+			t.Errorf("blobs = %q, want it by the strictest settings", got)
+		}
+	})
+	t.Run("another run has the lock", func(t *testing.T) {
+		b := newBlobRun(t)
+		b.last = true
+		write(t, b.transcript, says("/own", stays))
+		b.resultOf("image-1.png", 0)
+		if err := os.MkdirAll(b.stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lock, held, err := statefile.Acquire(filepath.Join(b.stateDir, b.sid+".lock"))
+		if held || err != nil {
+			t.Fatal(held, err)
+		}
+		time.AfterFunc(200*time.Millisecond, lock.Release)
+		b.want("the end waits for it", "own image-1.png")
 	})
 }

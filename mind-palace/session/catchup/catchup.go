@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
+	"github.com/robbiebyrd/clued/mind-palace/timescale"
 )
 
 // Paths locates one session's files. Transcript must be an absolute path
@@ -46,6 +47,9 @@ type Paths struct {
 	// Over, when set, says why nothing more may go out in this run, or nil. It is asked
 	// before the lines and the files are stored, since some need no StoreFor.
 	Over func() error
+	// Last says that the session's last hook runs this: no later run sends a file that waits
+	// for a line to name it, so none waits longer (tail.Folders.Last).
+	Last bool
 	// Exclusion, when set, is asked before anything is sent.
 	Exclusion *Exclusion
 }
@@ -61,6 +65,13 @@ type Report struct {
 	Reset     bool // the transcript shrank below the saved offset, so it was re-read from the start
 }
 
+// lastWait is how long the last run of a session waits for another one that has the lock,
+// and lockPoll how often it looks.
+const (
+	lastWait = 2 * time.Second * timescale.Factor
+	lockPoll = 20 * time.Millisecond
+)
+
 // ErrOutsideProjects is returned when the transcript path is not an absolute
 // path under ProjectsDir.
 var ErrOutsideProjects = errors.New("transcript path is outside the projects directory")
@@ -72,7 +83,8 @@ var ErrBadSessionID = errors.New("session id is not a single path element")
 // Run pushes the session's delta to the store and records how far it got in
 // <stateDir>/<SessionID>.json. A run that finds <SessionID>.lock held by
 // another run (younger than a minute) returns Report{Skipped: true} and nil;
-// the next hook catches up. A transcript that does not exist yet contributes
+// the next hook catches up. The last one of a session (Paths.Last) waits for it
+// first, up to lastWait. A transcript that does not exist yet contributes
 // nothing. When a store call fails or ctx ends, the state saved covers what
 // succeeded, so the next run resumes from there, and the error is returned with
 // the report. The state is also saved on the way: once the transcript is
@@ -108,6 +120,11 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 		return rep, err
 	}
 	lock, held, err := statefile.Acquire(filepath.Join(stateDir, sid+".lock"))
+	// The last hook often comes while the one before it still sends.
+	for until := time.Now().Add(lastWait); p.Last && held && err == nil && ctx.Err() == nil && time.Now().Before(until); {
+		time.Sleep(lockPoll)
+		lock, held, err = statefile.Acquire(filepath.Join(stateDir, sid+".lock"))
+	}
 	if err != nil {
 		return rep, err
 	}
@@ -248,7 +265,7 @@ func pushArtifacts(ctx context.Context, store session.Store, p Paths, route *tai
 	st, before := s.st, s.st.Artifacts
 	var folders *tail.Folders
 	if p.StoreFor != nil {
-		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved}
+		folders = &tail.Folders{Stores: p.StoreFor, Main: route, Sent: st.Offset, Moved: &st.Moved, Last: p.Last}
 	}
 	st.Artifacts = maps.Clone(before)
 	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, folders, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
