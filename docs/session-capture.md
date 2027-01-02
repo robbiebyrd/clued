@@ -489,8 +489,10 @@ has of any repository. Where what this machine keeps of the settings is there an
 cannot be read (a damaged copy, or a folder `repositories` beside the config file that
 belongs to another user, as after a run as root), the data waits, since stricter
 settings can be in there, and the line says what to do. For the folder that is to make
-it and the files `repositories.lock` and `repositories.seq` beside it yours again, or to
-remove all three, after which the settings are fetched again. And a command that stores or sends what sessions hold, such
+the files `repositories.lock` and `repositories.seq` beside it yours again and then the
+folder, or to remove all three in that order, after which the settings are fetched again.
+The order matters: with the folder first, a hook in between can send data under the
+strictest settings known instead of waiting. And a command that stores or sends what sessions hold, such
 as `session import`, fails with `nothing was stored or sent` and the reason. The
 reasons of the hooks are in `~/.claude/plugins/data/clued/hook.log`, one line for a
 session, with what ends the problem (an older kind of line, `catch-up: …` or

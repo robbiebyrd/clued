@@ -77,7 +77,7 @@ func cannotWrite(name, follows string, err error) error {
 		return err
 	}
 	what := name
-	if errors.Is(why, fs.ErrPermission) || errors.Is(why, syscall.EROFS) {
+	if (errors.Is(why, fs.ErrPermission) || errors.Is(why, syscall.EROFS)) && !inTheWay(name, err) {
 		if what = "the folder of the clued config file"; path.Dir(name) != "." {
 			what = "the folder " + path.Dir(name) + " beside the clued config file"
 		}
@@ -86,6 +86,24 @@ func cannotWrite(name, follows string, err error) error {
 		return &Lasting{fmt.Sprintf("%s cannot be written (%v), %s", what, why, follows), err}
 	}
 	return &passing{fmt.Sprintf("%s cannot be written now (%v)", what, why), err}
+}
+
+// inTheWay reports whether the file name, which is there, is what err was about, and not the
+// folder that lets no file be made in it. A file is written beside itself and then put in its
+// place, so at the second step the folder can be written.
+func inTheWay(name string, err error) bool {
+	if errors.Is(err, syscall.EROFS) {
+		return false
+	}
+	if _, ok := errors.AsType[*os.LinkError](err); ok {
+		return true
+	}
+	file, ok := errors.AsType[*fs.PathError](err)
+	if !ok || filepath.Base(file.Path) != path.Base(name) {
+		return false
+	}
+	_, gone := os.Lstat(file.Path)
+	return gone == nil
 }
 
 // lastingWrites are the errors that no later call ends by itself. A full disk, too many open

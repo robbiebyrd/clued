@@ -37,12 +37,69 @@ func TestAFolderOfCopiesThatCannotBeReadIsNamed(t *testing.T) {
 					continue
 				}
 				text := err.Error()
-				if !strings.Contains(text, "the folder repositories cannot be read (permission denied)") || !strings.Contains(text, "make the folder and the files "+lockName+" and "+numberName+" beside it this user's again, or remove all three") ||
+				if !strings.Contains(text, "the folder repositories cannot be read (permission denied)") || !strings.Contains(text, "make the files "+lockName+" and "+numberName+" beside it this user's again and then the folder, or remove all three in that order") ||
 					strings.Contains(text, ".json") || strings.Contains(text, "remove the file") || strings.Contains(text, s.Dir) {
 					t.Errorf("%s: %s", what, text)
 				}
 			}
 		})
+	}
+}
+
+// The file that is in the way is named, and not the folder, which is this user's.
+func TestAFileOfAnotherUserIsNamed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the mode of a file does not stop a look")
+	}
+	for _, name := range []string{lockName, numberName} {
+		t.Run(name, func(t *testing.T) {
+			s := Store{Dir: t.TempDir()}
+			if _, err := s.Begin(t.Context()); err != nil { // makes both
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(s.Dir, name), 0); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.Begin(t.Context())
+			if want := name + " cannot be written (permission denied), " + noFetch; Lasts(err) == nil || err.Error() != want {
+				t.Errorf("Begin = %v\nwant %s, which lasts", err, want)
+			}
+			// Where the folder is in the way too, that comes first.
+			if err := os.Chmod(s.Dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(s.Dir, 0o700) })
+			if _, err := s.Begin(t.Context()); err == nil || !strings.HasPrefix(err.Error(), "the folder of the clued config file cannot be written") {
+				t.Errorf("Begin = %v, want the folder", err)
+			}
+		})
+	}
+}
+
+// Without the file it is the folder that lets none be made.
+func TestAFolderThatTakesNoFileIsNamed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the mode of a folder does not stop a write")
+	}
+	for name, before := range map[string]func(s Store) error{
+		"no file yet":      func(Store) error { return nil },
+		"both files there": func(s Store) error { _, err := s.Begin(t.Context()); return err },
+		"the number absent": func(s Store) error {
+			_, err := s.Begin(t.Context())
+			return errors.Join(err, os.Remove(filepath.Join(s.Dir, numberName)))
+		},
+	} {
+		s := Store{Dir: t.TempDir()}
+		if err := before(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(s.Dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(s.Dir, 0o700) })
+		if _, err := s.Begin(t.Context()); Lasts(err) == nil || !strings.HasPrefix(err.Error(), "the folder of the clued config file cannot be written (permission denied)") {
+			t.Errorf("%s: Begin = %v, want the folder", name, err)
+		}
 	}
 }
 

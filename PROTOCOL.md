@@ -527,7 +527,7 @@ all the same, and the line names that file. The one line of the session says why
 | `git cannot be started` | git on the `PATH` of the agent, and a user who may run it |
 | `git refuses the owner of the folder <its last element>` | `git config --global --add safe.directory <folder>` |
 | `git does not say whether the repository has an origin`, `git does not name the repository of the folder` | a git that does |
-| `the folder of the clued config file cannot be written`, or the name of one file there | a folder, or a file, that can be written |
+| `the folder of the clued config file cannot be written`; or `repositories.lock cannot be written`, `repositories.seq cannot be written`, when that file is there and is what is in the way | a folder, or that file, that can be written |
 
 With a folder that cannot be written the copies that can be read still count, and one with an answer for the repository applies as
 always; nothing is fetched or kept. An answer of the server that alone cannot be written is no lasting reason: the call that got it goes by it
@@ -5504,8 +5504,9 @@ it and say `remove the file to end this`, with what is lost:
 **The folder `repositories` can be such a thing too**: it is there, and this user cannot list it or read what is in it, as after a run as root or in a container that
 mounts the config folder. Copies that mask or exclude can be in it, so the data of each repository without an answer in hand waits, unless it can be told that there is no copy for it, as does all that goes by the strictest settings, and a command
 refuses. The command itself does not ask the server for that repository then; the detached process that a command starts when the copy of its repository is missing (section 9, "The settings of the repository") does. The same three places name the folder, and no file in it:
-`the folder repositories cannot be read (<why>); make the folder and the files repositories.lock and repositories.seq beside it this user's again, or remove all three and the copies are fetched
+`the folder repositories cannot be read (<why>); make the files repositories.lock and repositories.seq beside it this user's again and then the folder, or remove all three in that order and the copies are fetched
 again`, and that either usually needs the rights of whoever made them. The folder alone is not enough: a fetch of the other user leaves the two files as well, and while they cannot be read and written this user's hooks cannot ask the server.
+The two files come first, since the data waits only as long as the folder cannot be read: with the folder mended and a file not, a hook in between sends the data of a repository without a copy under the strictest settings known (a lasting reason, section 2.6).
 A hook that gets an answer of the server goes by it all the same (the table above). After the three are repaired, the next call sends what waited.
 
 **The strictest settings.** For data of which nothing will ever tell the repository (section
