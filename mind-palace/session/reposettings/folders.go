@@ -20,8 +20,8 @@ import (
 // of it. Nobody writes over it then: what it says of other repositories would be lost.
 var ErrFoldersUnknown = errors.New("the excluded folders of other repositories are not known")
 
-// projectFolders is the folders that the copy for the project Slug adds to excludePaths
-// in the checkout at Root, sorted, each once. A checkout can answer for more than one
+// projectFolders is the folders that the copy for the project Slug excludes in the checkout
+// at Root, sorted, each once, also one that the machine's own excludePaths has. A checkout can answer for more than one
 // project, as with a configuration of its own in a subfolder.
 type projectFolders struct {
 	Identity Identity

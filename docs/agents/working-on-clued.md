@@ -75,7 +75,8 @@ cache and counts each tool as Codex does but never lower.
 Business rules live in `service/` (plans and stories), `session/`
 (capture, with `session/ingest` and `session/catchup` for the relay) and
 `hookguard/` (hook decisions); entrypoints (`cli/`, `server/`,
-`sessionmcp`) only translate. Hooks the binary serves are one command,
+`sessionmcp`) only translate. One exception for now: the rules by which a hook or a command takes a repository's settings are partly in
+`cli/` (`hook_repo.go`, `session_repo.go`, `session_strictest.go`, `session_texts.go`) and move to `session/` next. Hooks the binary serves are one command,
 `mind-palace hook run --agent <agent> [--background]`, registered in
 `hooks/hooks.json` as `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook run
 --agent claude-code`: it decodes the payload with the agent's adapter
@@ -121,7 +122,7 @@ read it before you change the adapter, and add what you learn there.
   entry's timeout. The synchronous listeners of one Codex event must add up to
   at most `codex.EntryTimeout` (10 s), or
   `TestCodexSyncDeadlinesFitTheEntryTimeout` (`cli/hook_run_test.go`) fails.
-  `session.start` uses 9 s (`status-review` 3 s, `prime` 6 s). The launcher, the
+  `session.start` uses 9 s (the step that finds the repository's settings 2 s, `status-review` 3 s, `prime` 4 s). The launcher, the
   shim, the decoding and the detached background run need the rest, so leave
   room. Put slow work in a background listener.
 - **A change of an entry** (command, timeout, `async`) changes its trust hash. The

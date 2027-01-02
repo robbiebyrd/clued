@@ -11,7 +11,12 @@ How it fits together:
 - **Sessions** are stored only on the server. The client runs no daemon: each
   hook invokes `mind-palace hook run --agent claude-code --background`, which stores the event, pushes the
   transcript lines written since the previous hook and replays the local
-  write-ahead log. Enrichment runs on the server.
+  write-ahead log. Enrichment runs on the server. Before that the hook asks the
+  server for the settings of its repository, when its copy is missing or older than ten
+  minutes. While it cannot tell them it holds its data back in the
+  write-ahead log for a later hook ([Settings that Clued Cloud gives a
+  repository](session-capture.md#settings-that-clued-cloud-gives-a-repository)).
+  `mind-palace server run` has no such settings, and its 404 changes nothing.
 - **Plans and stories** keep the repository's files under `docs/plans` and
   `docs/stories` as the primary store; the server is appended as a secondary
   store (`clued-server`) and receives every write through the fan-out. After
@@ -804,7 +809,7 @@ Mode by mode:
 |---|---|---|
 | Storage | MongoDB at `mongoUrl` | The server, over `remotesession` (sessions) and the `clued-server` store (plans and stories) |
 | Resident process | `mind-palace session daemon` on its socket and `127.0.0.1:<port>`, started by `session-start` | None |
-| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook run --agent claude-code --background`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([code-sync.md](code-sync.md)); failures go to `~/.claude/plugins/data/clued/hook.log`; 5 s budget, never fails the hook |
+| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook run --agent claude-code --background`: asks for the repository's settings when its copy is due (and only writes the event to the WAL when it cannot tell them), stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([code-sync.md](code-sync.md)); failures go to `~/.claude/plugins/data/clued/hook.log`; 5 s budget, never fails the hook |
 | Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
 | `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
 | Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage. A project a Clued Cloud workspace shares is server-primary: the files are copies, and a hand edit of a body is sent to the server by the next `mind-palace` command on that document ([Plans and stories from a repository](#plans-and-stories-from-a-repository)) |

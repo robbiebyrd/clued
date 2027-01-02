@@ -460,10 +460,11 @@ Each call works in this order, with and without `--background`:
 4. It builds the configuration: the defaults, the config file, the copy, the
    environment variables, later over earlier. Of a repository without a git
    origin (a slug from `remote.project` or from the folder's name) nothing of
-   the copy applies without a yes to it for that checkout. A value that would let
-   more be captured or sent than the machine's own is held back. More than 24
+   the copy applies without a yes to it for that checkout. In this release no command records such a yes, so nothing of a copy
+   applies in these repositories yet. A value that would let
+   more be captured or sent than the machine's own is held back until this machine has announced it. Nothing announces one in this release, so such a value never applies yet. More than 24
    hours after the server's last answer only the values that tighten and the
-   joined lists apply. The folders that the copy adds to `excludePaths` are kept for
+   joined lists apply. The folders that the copy excludes, also one that the machine's own `excludePaths` has, are kept for
    the other processes, and theirs are in this configuration too. An event from a folder
    that is gone has the configuration of the checkout that the folder was in, and without
    one that is still there the strictest one (section 8, "The strictest settings").
@@ -943,7 +944,8 @@ Otherwise it collects the prime report of section 7 for `cwd` within 3 s
 refuses the connection is given up on at once and reads as the timeout it
 would have been, `store unavailable (timeout)`; an environment key, section
 7.11, is exchanged for a token before the listeners run, in the time of the
-renewal, unless nothing is asked for the folder, section 8), with no snapshot, cuts it to what is
+renewal, but not when nothing is asked for the folder (section 8), git does not tell the repository or its
+`mind-palace.config.yaml` does not load), with no snapshot, cuts it to what is
 left of the agent's 10,000-character context limit (the longest section
 bodies are halved at a line break and end in `… (trimmed)` until it fits)
 and adds it as context (for the source
@@ -2805,7 +2807,7 @@ the cleaned project path.
             "private": false, "edited": false}}
 ```
 
-A record that has text is never replaced by one without. Where content is left out (`captureContent: false`, from the machine's own
+A record with a `memory.id` that has text is never replaced by one without (a digest has none: `session digest --force` replaces that of its period, section 5.2). Where content is left out (`captureContent: false`, from the machine's own
 configuration, also in local mode, or from a repository's settings) a new record is stored with an empty `text`, and one that is there with a text stays
 as it is: nothing is written for it, and no engine runs. A session's checkpoint with text stays too, and the session then gets no note. The
 answer names these records: `session memory run` in `skipped` (`<memory.id> has text and stays, …`, for a note after `<session_id>: `), `memory edit` and `memory import` in
@@ -5384,7 +5386,9 @@ So on a linked machine these contact the server for a repository's settings, and
 - `session memory run`, which a hook starts at the end of a session and before a compaction, `session digest` and `memory edit`:
   for each repository without an answer that the sessions they go by name, and for that of a project whose text they store (section 9).
 
-The requests go to the server that the machine is linked to, and to nobody else.
+The requests go to the server that the machine is linked to, and to nobody else. In a repository without an origin and without a
+`remote.project`, and in a folder in no repository, the slug is made from the folder's name, as it is in the store's routes (section 7.2).
+The detached process and the memory run of a hook have the folder on their command line (`--cwd`), where other users of the machine can see it.
 
 A request, with the exchange of an environment key before it (section 7.11), has
 what is left of the first 1.8 of the 2 seconds before the listeners. Nothing is
@@ -5455,7 +5459,7 @@ another login, and that this one has had none yet, so that the copy says nothing
 **Excluded folders.** A folder that Clued Cloud excludes in one repository is
 excluded in every process of the machine, as an entry of its own `excludePaths` is:
 a session that was in it stores nothing, whichever repository its later events are
-in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
+in. That begins when a hook has run in that checkout with the copy there, since only then the folder is known by its path. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
 
 ```json
 [{"identity": {"server": "https://cloud.example", "credential": "<hash>"}, "root": "/src/shop", "slug": "github.com__acme__shop",
@@ -5473,14 +5477,16 @@ in. `<config dir>/repositories-folders.json`, mode 0600, keeps these folders:
 - `retired` is the folders that it excluded before and does not now, with the time; left
   out when there is none. They are excluded all the same: a session that was in one would
   else be sent, with its lines from there, and nobody was told. One that is excluded again
-  goes back to `folders`. Nothing frees a retired folder in this release.
+  goes back to `folders`. No command and no notice frees a retired folder in this release. Another login ends it, as its entry then counts for nothing.
+  `session logout` leaves this file on disk in this release, with the copies and the decisions: in local mode nothing reads them, and after
+  a login with another credential they count for nothing.
 - A hook writes the file, under the lock of the copies, when the copy for the repository of
   its event gives other folders than the entry has. A copy that the server cleared, one
   that excludes nothing and a checkout without the yes it needs give none, which retires
   those of the entry. A copy or a yes that cannot be read changes nothing, nor
   does a copy about which the server has said nothing yet. A checkout that is not there any
   more keeps its entries. Those of another server or login count for nothing, and a write drops them.
-- In remote mode every hook, command and MCP server reads it with the config file, a hook
+- In remote mode every hook, command and MCP server reads it beside the config file (of a relative `--config`, the one that the command's working directory gives), a hook
   again after it found its repository; one that goes on running reads it again when it has changed. `excludePaths` is then the machine's own entries in their order,
   followed by the folders of all entries, retired or not, sorted, without those that the machine's
   entries hold. The list, and the hash of it that the capture keeps with what it knows of a
@@ -5909,7 +5915,7 @@ a folder in no repository. For a file that cannot be read the message names it a
 | `session otel-export` | none: it stores no text, and goes by the strictest settings (section 8) without asking. When a copy on this machine cannot be read the reason names its file |
 | `session code-sync` (not `--dry-run`) | `--path`, else the working directory |
 | the snapshot of `context prime`, a sample of `hook status` | `--root`; the input's `cwd`. The report and the line are printed all the same, the reason is a note on stderr and the exit code is 0 |
-| the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1). The reason is the tool's error; for the snapshot it is in the server's log |
+| the tools `remember` and `session_links` with `add` or `remove`, and the snapshot of `prime_context` | that of the call (section 6.1), also when `remember` names a `project`: a key does not say whose settings apply, so it fails where that folder cannot be told. The reason is the tool's error; for the snapshot it is in the server's log |
 
 `session import` and `session backfill` also find the settings of each folder that the sessions name, as a hook does for the data of
 another repository. In a backfill of Claude Code's transcripts and of rollout files each line goes by those of its folder, and the session's record by

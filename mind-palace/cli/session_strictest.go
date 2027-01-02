@@ -10,6 +10,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/exclusion"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
@@ -91,11 +92,12 @@ func (a *App) settleToRemember(ctx context.Context, dir string) error {
 const settingsUnknown = "settings-unknown"
 
 // settingsUntold is why a load leaves out data of a folder. A backfill of Codex reports it
-// for the file and goes on with the next one.
+// for the file and goes on with the next one, and one of Claude Code's counts the session as
+// untold, also when its record was stored before.
 type settingsUntold struct{ error }
 
 func (e settingsUntold) Unwrap() []error {
-	return []error{e.error, &codex.Stopped{Reason: settingsUnknown}}
+	return []error{e.error, &codex.Stopped{Reason: settingsUnknown}, exclusion.ErrUntold}
 }
 
 // strictestStore is the store of a load for data of which nothing tells the repository. A

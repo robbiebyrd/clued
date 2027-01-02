@@ -52,6 +52,44 @@ func TestALineIsWrittenUnderTheStrictestSettingsOfThen(t *testing.T) {
 	}
 }
 
+// The settings can stop being known when a session's record is stored and its lines are not.
+func TestALoadCountsASessionWhoseLinesAreRefused(t *testing.T) {
+	here, shop := t.TempDir(), checkout(t, shopOrigin)
+	startIn(t, here)
+	r := newClaudeRelay(t, nil)
+	keep(t, appFor(r.configPath), blogSlug, patterns(blogSlug), time.Now())
+	keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+	app := commandApp(r.configPath)
+	defer app.close()
+	if err := app.settle(t.Context(), here); err != nil {
+		t.Fatal(err)
+	}
+	store, err := app.sessionStore(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.closeSessionStore()
+	stores, refused := app.storesByFolder()
+	var once sync.Once
+	r.srv.answer = func(_ http.ResponseWriter, req *http.Request) bool {
+		if req.Method == http.MethodPut && strings.HasSuffix(req.URL.Path, "/sessions") {
+			once.Do(func() {
+				damage(t, r.configPath, "repositories/"+blogSlug+".json")
+				if _, err := stores(t.Context(), shop); err != nil { // as another session of the load does
+					t.Error(err)
+				}
+			})
+		}
+		return false
+	}
+	projects := t.TempDir()
+	transcript(t, projects, "s-1", lineIn(filepath.Join(t.TempDir(), "gone"), "one "+customer))
+	stats, err := backfill.RunByFolder(t.Context(), store, stores, projects, testAccount, nil, slog.New(slog.DiscardHandler))
+	if err != nil || refused() == nil || stats != (backfill.Stats{Untold: 1}) {
+		t.Errorf("got %+v, %v, refused %v, want the session in Untold", stats, err, refused())
+	}
+}
+
 // One session has its stores already when another, loaded beside it, learns of a copy.
 func TestASessionLearnsWhatAnotherOneHasFetched(t *testing.T) {
 	blog, gone := checkout(t, blogOrigin), filepath.Join(t.TempDir(), "worktree")
