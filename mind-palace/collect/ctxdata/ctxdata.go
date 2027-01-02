@@ -290,8 +290,8 @@ type CloudChange struct {
 // Author says who may have written the notes, Workspace is "" in the user's own account, and
 // Line is Changed in one line. FetchedAt is when the server last gave or confirmed it, and
 // Unreached says that it gave no answer since. Capture says what becomes of the data of the
-// sessions here while it does not go out under these settings ("waiting", "under the strictest
-// settings this machine has"; "" when it does), and Reason why and until when.
+// sessions here when it may not go out under these settings (the constants of repocall.Shown),
+// and "" when it does or nothing is captured; Reason says why, and what ends it.
 type Cloud struct {
 	Meta
 	Notes                   []CloudNote

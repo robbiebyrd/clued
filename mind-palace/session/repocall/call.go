@@ -81,9 +81,7 @@ func (p *Process) BeforeListeners(ctx context.Context, ev *agenthook.Event, back
 	}
 	p.Untold = o.State == nil
 	captures := background && !p.host.NoCapture()
-	if !p.host.NoCapture() {
-		p.capture = o.becomes()
-	}
+	p.capture, p.folder = o.becomes(), CallFolder(ev)
 	for _, problem := range o.Problems {
 		if p.Untold && captures {
 			problem = waiting(problem)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -378,15 +379,8 @@ func TestTheReportSaysWhatBecomesOfTheCapture(t *testing.T) {
 			damage(t, h.path, filepath.FromSlash(damaged))
 		}, captureWaits + "the settings of a repository are not known, because " + damaged + " cannot be read; remove the file to end this, and the copy is fetched again; the capture waits until then"},
 		"a folder of copies that cannot be read": {func(t *testing.T, h *cloudHooks, _ string) {
-			if os.Geteuid() == 0 || runtime.GOOS == "windows" {
-				t.Skip("the mode of a folder does not stop a look")
-			}
 			h.srv.goDown()
-			dir := filepath.Join(filepath.Dir(h.path), "repositories")
-			if err := os.Chmod(dir, 0); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			noLook(t, h.path)
 		}, captureWaits + "the settings of a repository are not known, because the folder repositories cannot be read (permission denied); " +
 			"make the files repositories.lock and repositories.seq beside it this user's again and then the folder, or remove all three in that order and the copies are fetched again " +
 			"(either usually needs the rights of whoever made them, such as a run as root or a container that mounts the config folder); the capture waits until then"},
@@ -463,5 +457,142 @@ func TestLocalModeSaysNothingOfTheCloud(t *testing.T) {
 		if got := h.start(shop, "s1"); cloudLines(t, got) != "" || strings.Contains(got, "CLOUD NOTES") {
 			t.Errorf("%s: the report has something of the cloud:\n%s", name, got)
 		}
+	}
+}
+
+// noLook takes the rights to the folder of the copies away, until the end of the test.
+func noLook(t *testing.T, configPath string) {
+	t.Helper()
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("the mode of a folder does not stop a look")
+	}
+	dir := filepath.Join(filepath.Dir(configPath), "repositories")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// outside is the line about the capture, and the rest of the CLUED section, that
+// `context prime` and prime_context have for the folder dir, which both get from one look.
+func outside(t *testing.T, configPath, dir string) string {
+	t.Helper()
+	r := execStdin(t, "", "context", "prime", "--no-snapshot", "--no-store", "--root", dir, "--config", configPath)
+	if r.code != 0 {
+		t.Fatalf("context prime = %+v", r)
+	}
+	lines := cloudLines(t, r.stdout)
+	c := appFor(configPath).sessionTools().Cloud(dir)
+	if c == nil {
+		t.Fatal("prime_context has nothing of the cloud")
+	}
+	if want := "capture: " + c.Capture + ", " + c.Reason; c.Capture != "" && lines != want || c.Capture == "" && strings.Contains(lines, "capture:") {
+		t.Errorf("context prime has %q, and prime_context %q", lines, want)
+	}
+	return lines
+}
+
+const byTheServer = "capture: depends on the server (a hook here goes by an answer that settles this, and waits without one), "
+
+// No request is made outside a hook, and a hook goes by the answer that it gets.
+func TestTheReportOutsideAHookDoesNotSayTheCaptureWaitsWhileItIsSent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breaks func(t *testing.T, r *claudeRelay)
+		stays  bool // after a hook that got an answer
+		reason string
+	}{
+		"the folder of the copies": {func(t *testing.T, r *claudeRelay) { noLook(t, r.configPath) }, true,
+			"the settings of a repository are not known, because the folder repositories cannot be read (permission denied); " +
+				"make the files repositories.lock and repositories.seq beside it this user's again and then the folder, or remove all three in that order and the copies are fetched again " +
+				"(either usually needs the rights of whoever made them, such as a run as root or a container that mounts the config folder)"},
+		"a damaged copy": {func(t *testing.T, r *claudeRelay) {
+			damage(t, r.configPath, filepath.Join("repositories", shopSlug+".json"))
+		}, false, "the settings of a repository are not known, because repositories/" + shopSlug + ".json cannot be read; remove the file to end this, and the copy is fetched again"},
+	} {
+		for _, down := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, server down %v", name, down), func(t *testing.T) {
+				shop := checkout(t, shopOrigin)
+				r := newClaudeRelay(t, nil)
+				keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+				status, waiting, sent := 0, 0, 1
+				if down {
+					status, waiting, sent = http.StatusBadGateway, 1, 0
+				}
+				r.answers(shopSlug, repoAnswer(shopSlug, nil), status)
+				tc.breaks(t, r)
+				if got := outside(t, r.configPath, shop); got != byTheServer+tc.reason {
+					t.Errorf("before the hook: %q\nwant %q", got, byTheServer+tc.reason)
+				}
+				r.event("PostToolUse", shop, "words")
+				r.waiting(waiting)
+				if events, _ := r.eventsOf(claudeSession); strings.Count(events, "\n") != sent {
+					t.Errorf("sent = %s, want %d events", events, sent)
+				}
+				want := byTheServer + tc.reason
+				if !down && !tc.stays {
+					want = ""
+				}
+				if got := outside(t, r.configPath, shop); got != want {
+					t.Errorf("after the hook: %q\nwant %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestGitThatIsSlowHereIsNotAWaitingCapture(t *testing.T) {
+	shop := checkout(t, shopOrigin)
+	r := newClaudeRelay(t, nil)
+	r.answers(shopSlug, repoAnswer(shopSlug, nil), 0)
+	gitThat(t, `case "$*" in *show-toplevel*) sleep 1 >/dev/null 2>&1;; esac; exec %s "$@"`)
+	const want = "capture: depends on the next hook (it looks again, git has more time there, and it waits when it finds the same), git did not answer in time"
+	if got := outside(t, r.configPath, shop); got != want {
+		t.Errorf("outside a hook: %q\nwant %q", got, want)
+	}
+	r.event("PostToolUse", shop, "words")
+	r.waiting(0)
+	if events, _ := r.eventsOf(claudeSession); strings.Count(events, "\n") != 1 {
+		t.Errorf("sent = %s, want the event", events)
+	}
+}
+
+// Nothing of a folder that the user excluded is captured, whatever cannot be told of it.
+func TestAnExcludedFolderHasNoLineAboutTheCapture(t *testing.T) {
+	for name, breaks := range map[string]func(t *testing.T, h *cloudHooks){
+		"no git":         func(t *testing.T, _ *cloudHooks) { t.Setenv("PATH", t.TempDir()) },
+		"a damaged copy": func(t *testing.T, h *cloudHooks) { damage(t, h.path, filepath.Join("repositories", shopSlug+".json")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			shop := checkout(t, shopOrigin)
+			below := filepath.Join(shop, "cmd")
+			if err := os.Mkdir(below, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			h := newCloudHooks(t, map[string]any{"excludePaths": []string{shop}})
+			h.answer(shopSlug, repoAnswer(shopSlug, nil))
+			keep(t, appFor(h.path), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			breaks(t, h)
+			for _, dir := range []string{shop, below} {
+				if got := cloudLines(t, h.start(dir, "s1")); got != "" { // which looks for the other lines
+					t.Errorf("in a hook: %q, want no line", got)
+				}
+				if got := outside(t, h.path, dir); got != "" {
+					t.Errorf("outside a hook: %q, want no line", got)
+				}
+			}
+		})
+	}
+}
+
+func TestNoCaptureOutsideAHookHasNoLine(t *testing.T) {
+	h := newCloudHooks(t, nil)
+	shop := checkout(t, shopOrigin)
+	t.Setenv("PATH", t.TempDir())
+	if got := outside(t, h.path, shop); !strings.HasPrefix(got, captureStrictest) {
+		t.Errorf("with a capture: %q", got)
+	}
+	t.Setenv(session.NoCaptureEnv, "1")
+	if got := outside(t, h.path, shop); got != "" {
+		t.Errorf("with %s=1: %q, want no line", session.NoCaptureEnv, got)
 	}
 }

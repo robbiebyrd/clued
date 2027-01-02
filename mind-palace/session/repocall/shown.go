@@ -7,14 +7,19 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 )
 
 // What becomes of what a session captures when it does not go out under the settings of its
-// repository (Shown.Capture).
+// repository (Shown.Capture). The last two are for a report outside a hook (ShownFor), where
+// this process cannot know what a hook will do: one asks the server, which this one does not,
+// and looks at another moment and for longer.
 const (
-	CaptureWaits     = "waiting"
-	CaptureStrictest = "under the strictest settings this machine has"
+	CaptureWaits       = "waiting"
+	CaptureStrictest   = "under the strictest settings this machine has"
+	CaptureByTheServer = "depends on the server (a hook here goes by an answer that settles this, and waits without one)"
+	CaptureByTheHook   = "depends on the next hook (it looks again, git has more time there, and it waits when it finds the same)"
 )
 
 // Shown is what a context report shows of the settings that Clued Cloud gives a repository.
@@ -27,9 +32,11 @@ type Shown struct {
 	Workspace string
 	FetchedAt time.Time // when the server last gave or confirmed the answer, zero for never
 	Unreached bool      // it gave none when it was asked last
-	// Capture is CaptureWaits or CaptureStrictest, and "" when the settings of the repository
-	// hold. Reason is why, as hook.log has it; it is empty for a folder that is gone, of which
-	// hook.log has nothing.
+	// Capture is one of the constants above, and "" when the settings of the repository hold or
+	// nothing is captured: in a folder that the configuration excludes, and in the run of an
+	// engine of clued. Reason is why, as hook.log has it, but for CaptureByTheServer and
+	// CaptureByTheHook without the last words, that the capture waits. It is empty for a folder
+	// that is gone, of which hook.log has nothing.
 	Capture, Reason string
 }
 
@@ -45,16 +52,17 @@ type ShownChange struct {
 // Shown is what a report shows in a hook, after BeforeListeners: what this very call goes by, so
 // that a value that its own event tells of is held back in it. It is false on a machine that is
 // not linked.
-func (p *Process) Shown() (Shown, bool) {
-	if _, linked := reposettings.IdentityOf(p.Config()); !linked {
+func (p *Process) Shown(ctx context.Context) (Shown, bool) {
+	cfg := p.Config()
+	if _, linked := reposettings.IdentityOf(cfg); !linked {
 		return Shown{}, false
 	}
-	return p.shown(p.Repo, p.capture), true
+	return p.shown(ctx, p.Repo, p.capture, cfg, p.folder), true
 }
 
-// ShownFor is Shown outside a hook, for a hook that would run in dir now. It asks no server, so
-// it does not know of a request that cannot be made. It changes nothing of p, which can serve
-// several calls at once.
+// ShownFor is Shown outside a hook, for the folder dir. It asks no server, so it does not know of
+// a request that cannot be made, and of the capture it says only what is true of a hook in dir
+// whatever the server does. It changes nothing of p, which can serve several calls at once.
 func (p *Process) ShownFor(ctx context.Context, dir string) (Shown, bool) {
 	id, linked := reposettings.IdentityOf(p.host.Own())
 	if !linked {
@@ -68,16 +76,28 @@ func (p *Process) ShownFor(ctx context.Context, dir string) (Shown, bool) {
 	if err != nil {
 		o = Outcome{Problems: []error{err}}
 	}
-	return p.shown(o.State, o.becomes()), true
+	var cfg session.Config
+	if o.State != nil {
+		cfg = o.State.Applied.Config
+	} else {
+		cfg, _ = p.machineConfig() // as LoadMachine, for a hook that cannot tell the repository
+	}
+	return p.shown(ctx, o.State, o.becomes().outside(o.State != nil), cfg, dir), true
 }
 
 // shown is what a report shows of r, nil when the repository cannot be told, with fate for what
-// is captured.
-func (p *Process) shown(r *State, fate fate) Shown {
-	s := Shown{Capture: fate.capture}
-	if fate.why != nil {
-		// hook.log has its lines on one line too. A name in it can have other breaks.
-		s.Reason = strings.ReplaceAll(reposettings.CleanText(p.Plainly(fate.why)), "\n", " ")
+// is captured in the folder dir by the configuration cfg.
+func (p *Process) shown(ctx context.Context, r *State, fate fate, cfg session.Config, dir string) Shown {
+	var s Shown
+	if fate.capture != "" && !p.host.NoCapture() && !leavesOut(ctx, cfg, dir) {
+		s.Capture = fate.capture
+		if why := fate.why; why != nil {
+			if s.Capture == CaptureWaits {
+				why = waiting(why)
+			}
+			// hook.log has its lines on one line too. A name in it can have other breaks.
+			s.Reason = strings.ReplaceAll(reposettings.CleanText(p.Plainly(why)), "\n", " ")
+		}
 	}
 	if r == nil || r.strictest {
 		return s
@@ -109,14 +129,45 @@ func (p *Process) shown(r *State, fate fate) Shown {
 	return s
 }
 
-// fate is what becomes of what a call captures: Shown.Capture, and why.
+// leavesOut reports whether cfg excludes the folder dir, so that nothing is captured there. When
+// the file system does not say so in time it is false.
+func leavesOut(ctx context.Context, cfg session.Config, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, judgeTimeout)
+	defer cancel()
+	excluded, _ := ownExcludes(ctx, cfg, dir)
+	return excluded
+}
+
+// fate is what becomes of what a call captures: Shown.Capture, and why, without the words of
+// waiting.
 type fate struct {
 	capture string
 	why     error
 }
 
-// waits is the fate of a call whose data waits for err, in the words of hook.log.
-func waits(err error) fate { return fate{CaptureWaits, waiting(err)} }
+// waits is the fate of a call whose data waits for err.
+func waits(err error) fate { return fate{CaptureWaits, err} }
+
+// outside is the fate f, found outside a hook, as far as it is that of a hook too. It is when a
+// reason lasts, when the repository's own configuration does not load, and when git lets nobody
+// ask about the repository and the strictest settings cannot be read. told is whether the
+// repository was told: then a hook asks the server when something cannot be read.
+func (f fate) outside(told bool) fate {
+	if f.capture != CaptureWaits {
+		return f
+	}
+	_, unreadable := errors.AsType[*reposettings.Unreadable](f.why)
+	switch {
+	case unreadable && told:
+		f.capture = CaptureByTheServer
+	case !unreadable && !errors.Is(f.why, ErrConfig):
+		f.capture = CaptureByTheHook
+	}
+	return f
+}
 
 // becomes is the fate after the look o. The run that the agent waits for captures nothing. It
 // says of the background run of its event what the two have in common: what is on this disk, and

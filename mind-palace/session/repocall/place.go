@@ -108,8 +108,8 @@ func (p *Process) gitFailed(ctx context.Context, err error, dir string, named bo
 	return reposettings.GitFailed(err, top, named)
 }
 
-// ownExcludes reports whether the excludePaths of own, the machine's configuration
-// without a repository's settings, cover one of the folders. It is the rule by which
+// ownExcludes reports whether the excludePaths of own, for a request the machine's
+// configuration without a repository's settings, cover one of the folders. It is the rule by which
 // the sessions there are not stored. The error says that none is known to be covered, and
 // that it cannot be told of each.
 func ownExcludes(ctx context.Context, own session.Config, dirs ...string) (bool, error) {

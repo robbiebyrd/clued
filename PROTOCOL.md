@@ -987,17 +987,29 @@ On a linked machine the built-in report also has what Clued Cloud gives the repo
 - In CLUED the line `cloud settings: <key> <value> (<sources>[, held back]); …` with every setting whose value is not the
   machine's own. The report goes by what this very call goes by, so a value that the same event tells of is `held back` in it and not at
   the next session start. `, as of <RFC 3339 time>, server not reached` follows when the last request brought no answer.
-- In CLUED, after it, one line when what this event captures does not go out under the settings of its repository:
+- In CLUED, after it, in a hook, one line when what this event captures does not go out under the settings of its repository:
   `capture: waiting, <reason>` or `capture: under the strictest settings this machine has, <reason>`. The reason is what the background run
   of the event writes to `hook.log` (above), without the time and the session. The run that the agent waits for finds it from what
-  is on the machine and from git. When it only could not get the lock of the copies, which the background run can have at that moment, there is no line.
-  A folder that is gone has no reason.
+  is on the machine and from git. When it only could not ask the server at that moment, as another process had the lock of the copies or the time was
+  used up, there is no line, since the background run can have asked. A folder that is gone has no reason.
+  There is no line either where nothing is captured: in a folder that the configuration of the call excludes, and with `CLUED_NO_CAPTURE=1`.
 - The section CLOUD NOTES, before MEMORY, when there is a note, the server confirmed it in the last 24 hours and `cloudContext` is not off. Its first line is
   `written in clued cloud by members of workspace "<name>"` (or `written in your own account`). Then comes the note of the workspace and that of the project, each
   under `Workspace "<name>":` or `Project <origin>:`, with `  | ` before each of its lines, so that none can pose as the heading of a section.
 
-Outside a hook (`context prime`, `context render`, `prime_context`, `render_context`) these are of the folder that is asked about, as a hook there would find it now.
-They make no request of their own, and git has 1 s. In local mode there is none of them.
+Outside a hook (`context prime`, `context render`, `prime_context`, `render_context`) these are of the folder that is asked about.
+They make no request of their own, and git has 0.8 s. So the line about the capture says only what is true of a hook there whatever the server does:
+
+| What was found | The line |
+|---|---|
+| git cannot be run or fails in the repository (a lasting reason), or the folder is gone | as in a hook, `under the strictest settings this machine has`, or `waiting` when a file that these need cannot be read |
+| The repository's own configuration does not load | as in a hook, `waiting` |
+| The copy, the folder `repositories`, `repositories-folders.json` or a decision that counts cannot be read | `capture: depends on the server (a hook here goes by an answer that settles this, and waits without one), <reason>` |
+| git did not answer in 0.8 s, or anything else that can be over for the next hook | `capture: depends on the next hook (it looks again, git has more time there, and it waits when it finds the same), <reason>` |
+| A lock or a number of the fetch that cannot be written | none, since only a request shows it |
+| Nothing is captured, as above | none |
+
+The reason of the third and the fourth is that of `hook.log`, with what ends it, but without `; the capture waits until …` at its end. In local mode there is none of all this.
 
 **Listener `status-review`** (`SessionStart`, `UserPromptSubmit`). Reads
 `hook_event_name` and `cwd`. On `UserPromptSubmit` only, nothing when the

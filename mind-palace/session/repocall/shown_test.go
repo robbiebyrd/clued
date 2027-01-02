@@ -16,48 +16,54 @@ import (
 
 // The run that the agent waits for has the report, and the background run captures. What the
 // first says of the second is what the second does, and its reason is the last line that the
-// second writes to hook.log.
+// second writes to hook.log. Outside a hook no request is made, and what a hook could get past
+// is no fact there.
 func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 	for name, tc := range map[string]struct {
-		breaks func(t *testing.T, m *machine, shop string) (dir string)
-		want   string // Capture
-		// inHookAlone says that only a request shows the reason, which no report outside a hook makes.
-		inHookAlone bool
+		breaks  func(t *testing.T, m *machine, shop string) (dir string)
+		want    string // Capture in a hook
+		outside string // and outside one
 	}{
-		"nothing":                    {func(_ *testing.T, _ *machine, shop string) string { return shop }, "", false},
-		"the server gives no answer": {func(_ *testing.T, m *machine, shop string) string { m.down = true; return shop }, "", false},
+		"nothing":                    {func(_ *testing.T, _ *machine, shop string) string { return shop }, "", ""},
+		"the server gives no answer": {func(_ *testing.T, m *machine, shop string) string { m.down = true; return shop }, "", ""},
 		"git is not there": {func(t *testing.T, _ *machine, shop string) string {
 			t.Setenv("PATH", t.TempDir())
 			return shop
-		}, CaptureStrictest, false},
+		}, CaptureStrictest, CaptureStrictest},
 		"git is not there, and another copy is damaged": {func(t *testing.T, m *machine, shop string) string {
 			t.Setenv("PATH", t.TempDir())
 			m.damages("repositories/" + blogSlug + ".json")
 			return shop
-		}, CaptureWaits, false},
-		"git was ended": {func(t *testing.T, _ *machine, shop string) string { gitThat(t, gitIsEnded); return shop }, CaptureWaits, false},
+		}, CaptureWaits, CaptureWaits},
+		"git was ended": {func(t *testing.T, _ *machine, shop string) string { gitThat(t, gitIsEnded); return shop }, CaptureWaits, CaptureByTheHook},
 		"the copy is damaged, and the server gives no answer": {func(_ *testing.T, m *machine, shop string) string {
 			m.damages("repositories/" + shopSlug + ".json")
 			m.down = true
 			return shop
-		}, CaptureWaits, false},
+		}, CaptureWaits, CaptureByTheServer},
 		"the excluded folders cannot be read": {func(_ *testing.T, m *machine, shop string) string {
 			m.damages(reposettings.FoldersFile)
 			return shop
-		}, CaptureWaits, false},
+		}, CaptureWaits, CaptureByTheServer},
+		"the decisions cannot be read": {func(t *testing.T, m *machine, _ string) string {
+			dir := checkout(t, "")
+			m.keeps(filepath.Base(dir), masks(filepath.Base(dir), "WORD"))
+			m.damages(reposettings.DecisionsFile)
+			return dir
+		}, CaptureWaits, CaptureByTheServer},
 		"nothing can be fetched": {func(t *testing.T, m *machine, shop string) string {
 			if err := os.Mkdir(filepath.Join(m.folder(), "repositories.seq"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			return shop
-		}, CaptureStrictest, true},
+		}, CaptureStrictest, ""}, // only a request shows it
 		"the repository's configuration": {func(t *testing.T, _ *machine, shop string) string {
 			if err := os.WriteFile(filepath.Join(shop, "mind-palace.config.yaml"), []byte("remote: ["), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return shop
-		}, CaptureWaits, false},
-		"the folder is gone": {func(t *testing.T, _ *machine, _ string) string { return filepath.Join(t.TempDir(), "gone") }, CaptureStrictest, false},
+		}, CaptureWaits, CaptureWaits},
+		"the folder is gone": {func(t *testing.T, _ *machine, _ string) string { return filepath.Join(t.TempDir(), "gone") }, CaptureStrictest, CaptureStrictest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, nil)
@@ -68,7 +74,7 @@ func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 				t.Error("a report outside a hook asks the server, or writes to hook.log")
 			}
 			p, _ := m.before(session.AgentClaudeCode, start, dir, "sid-1")
-			got, linked := p.Shown()
+			got, linked := p.Shown(t.Context())
 			if !linked || got.Capture != tc.want {
 				t.Fatalf("Shown = %+v, %v; want %q", got, linked, tc.want)
 			}
@@ -90,8 +96,18 @@ func TestTheReportSaysWhatTheCaptureDoes(t *testing.T) {
 			if got.Capture != "" && got.Reason != last {
 				t.Errorf("Reason = %q\nwant what hook.log has: %q", got.Reason, last)
 			}
-			if !tc.inHookAlone && (outside.Capture != got.Capture || outside.Reason != got.Reason) {
-				t.Errorf("outside a hook: %q, %q\nin one: %q, %q", outside.Capture, outside.Reason, got.Capture, got.Reason)
+			if outside.Capture != tc.outside {
+				t.Errorf("outside a hook: Capture = %q, want %q", outside.Capture, tc.outside)
+			}
+			reason := got.Reason
+			switch tc.outside {
+			case "":
+				reason = ""
+			case CaptureByTheServer, CaptureByTheHook: // it is no fact that the capture waits
+				reason, _, _ = strings.Cut(reason, "; the capture waits until")
+			}
+			if outside.Reason != reason {
+				t.Errorf("outside a hook: Reason = %q, want %q", outside.Reason, reason)
 			}
 		})
 	}
@@ -102,7 +118,7 @@ func TestTheReportDoesNotGuessAtALock(t *testing.T) {
 	m := newMachine(t, nil)
 	t.Cleanup(m.locks())
 	p, _ := m.before(session.AgentClaudeCode, start, checkout(t, shopOrigin), "s1")
-	if got, _ := p.Shown(); got.Capture != "" || got.Reason != "" {
+	if got, _ := p.Shown(t.Context()); got.Capture != "" || got.Reason != "" {
 		t.Errorf("Shown = %+v, want nothing of the capture", got)
 	}
 }
@@ -113,12 +129,12 @@ func TestNothingIsShownOfACaptureThatIsNone(t *testing.T) {
 	m := newMachine(t, nil)
 	m.noCapture = true
 	p, _ := m.before(session.AgentClaudeCode, start, shop, "s1")
-	if got, _ := p.Shown(); got.Capture != "" {
+	if got, _ := p.Shown(t.Context()); got.Capture != "" {
 		t.Errorf("with %s=1: %+v", session.NoCaptureEnv, got)
 	}
 	m = newMachine(t, map[string]any{"serverUrl": ""})
 	p, _ = m.before(session.AgentClaudeCode, start, shop, "s1")
-	if got, linked := p.Shown(); linked {
+	if got, linked := p.Shown(t.Context()); linked {
 		t.Errorf("in local mode: %+v", got)
 	}
 	if got, linked := p.ShownFor(t.Context(), shop); linked {
@@ -148,7 +164,7 @@ func TestShownHasTheChangesAndTheNotes(t *testing.T) {
 	a.Notes = []reposettings.Text{{From: reposettings.FromWorkspace, Name: "Acme", Text: "one\ntwo"}}
 	m.answers[shopSlug] = a.WithRevision()
 	p, _ := m.before(session.AgentClaudeCode, start, shop, "s1")
-	got, _ := p.Shown()
+	got, _ := p.Shown(t.Context())
 	want := []ShownChange{
 		{Key: "codeSync", Value: "on", From: "workspace", Own: "off", Held: true},
 		{Key: "redactAtCapture", Value: "on", From: "project", Own: "off"},

@@ -96,8 +96,10 @@ type Process struct {
 	// HookSession is the session of the hook that this process is, "" for none (Problem).
 	// BeforeListeners sets it, not cli.
 	HookSession string
-	// capture is what becomes of what this hook's event captures (Shown). BeforeListeners sets it.
+	// capture is what becomes of what this hook's event captures, and folder where that is
+	// (Shown). BeforeListeners sets them.
 	capture fate
+	folder  string
 	// call is when this hook or storing command began, and whose background run it is: what
 	// its own event tells the user does not apply in it. BeforeListeners and Settle set it.
 	call reposettings.Call

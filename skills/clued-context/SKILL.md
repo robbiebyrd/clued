@@ -157,7 +157,7 @@ A probe called with too few arguments prints `[FALLBACK: <probe> <args>]`.
 ## prime sections
 
 1. **ENV**: `cwd`, `project_path`, `git_origin`, `git_branch`, `account_id` and the `host` line.
-2. **CLUED**: the config path, `daemon: healthy|not running (port N)`, the disabled enrichers and the enrichers switched on from config (`none` when empty). On a machine linked to Clued Cloud also `cloud settings: …` (what it changed for this repository) and `capture: …` when what the sessions here capture waits or goes out under the strictest settings, with the reason: tell the user of that one.
+2. **CLUED**: the config path, `daemon: healthy|not running (port N)`, the disabled enrichers and the enrichers switched on from config (`none` when empty). On a machine linked to Clued Cloud also `cloud settings: …` (what it changed for this repository) and `capture: …` when what the sessions here capture waits, goes out under the strictest settings, or can do the first (`depends on …`, outside a hook), with the reason: tell the user of that one.
 3. **FILES**: the heads of README.md, SPEC.md, CHANGELOG.md, AGENTS.md and CLAUDE.md (`<name>: no` when absent) and the `docs/plans` and `docs/stories` file counts.
 4. **BRANCH**: `branch (status summary)` and `pr: #number: title` or `none`.
 5. **LOG:<base>**: the last 15 commits of the base branch, `origin/<default>` when that remote-tracking branch exists, else the local default branch (the header names it; `not a git repo` or `no default branch` otherwise).
