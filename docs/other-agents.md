@@ -265,7 +265,7 @@ on the values apply and the folders are captured again. Ten folders are named
 at most; run it again for the others. When an agent runs it for you, have it show
 you `accepted`: nobody else tells you. Without `--accept` the command shows what
 waits and changes nothing. In a checkout whose project is not from its git
-origin, `--allow` comes first.
+origin the values need your yes, `--allow`, first; the folders do not.
 
 What does not work: **nothing records the other agent's own sessions**. There
 are no hooks, no transcript tailing and no usage or limits for Cursor, Gemini

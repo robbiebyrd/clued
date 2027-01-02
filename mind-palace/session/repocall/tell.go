@@ -108,7 +108,8 @@ func (p *Process) Tell(ctx context.Context, ev *agenthook.Event, agent agenthook
 // accepts is what `session repo-settings --accept` tells in place of a session start, for a
 // user whose agent has no hooks, of the settings of p.Repo: what is new of the loosened values,
 // the folders that are captured again, and the guidance when printed says that the command
-// prints it.
+// prints it and that it applies. In a checkout that needs a yes and has none it is the folders
+// alone.
 func (p *Process) accepts(ctx context.Context, printed bool) Telling {
 	a := p.Repo.Applied
 	t := Telling{ToUser: true, Shown: a.Unannounced()}

@@ -508,7 +508,9 @@ Claude Code shows the question at each session start until you answer, Codex wit
 Codex sessions side by side in one repository ask again at each prompt until you answer, and each names the next ten folders that are captured again.
 
 **An agent without hooks** shows you none of these messages. `session repo-settings --accept` stands in for them: it prints the values
-that let more out and the folders that are captured again, and records that you were told ([other agents](other-agents.md#what-works-without-capture)).
+that let more out and the folders that are captured again, and records that you were told. In a checkout that needs your yes and has none
+it accepts the folders alone, and `not_accepted` says why the values wait and what to run. When it cannot print, nothing is recorded as accepted; with `--allow --accept` the yes
+stands all the same, and the message says so ([other agents](other-agents.md#what-works-without-capture)).
 
 **Guidance.** Your agent also gets the guidance that the admins of the workspace wrote for the repository, at each
 session start and before the prime report; `cloudContext: false` keeps it out.

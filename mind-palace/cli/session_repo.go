@@ -115,7 +115,9 @@ the project, and for the workspace or account that the settings are from
 start of a session. It prints, in accepted, the values that let more leave this
 machine and the folders that are captured again, ten at most, and then records
 that you were told: from the next call on they apply. What could not be printed
-is not recorded.
+is not recorded as accepted; a yes of --allow stands. In a checkout that needs a
+yes and has none the folders are accepted alone, and not_accepted says why the
+values are not.
 
 The exit code is 0 whatever the state is, 2 when a flag makes no sense here, and
 10 when something could not be recorded or printed.`,
@@ -142,6 +144,13 @@ The exit code is 0 whatever the state is, 2 when a flag makes no sense here, and
 			if err := a.write(a.Stdout, map[string]any{"ok": true, "result": session.JSONTimes(res)}); err != nil {
 				if ask.Accept {
 					err = fmt.Errorf("nothing was recorded as accepted, because it could not be printed: %w", err)
+				}
+				if ask.Decide {
+					answer := "yes"
+					if deny {
+						answer = "no"
+					}
+					err = fmt.Errorf("the %s for this checkout is recorded, and stands; %w", answer, err)
 				}
 				return a.sessionFail(err)
 			}

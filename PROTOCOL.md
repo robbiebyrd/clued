@@ -6107,7 +6107,7 @@ directory by default), and what of it applies there:
 |---|---|
 | `project`, `source`, `root` | The slug, what names it (`origin`, `config` for `remote.project`, `directory` for the folder's name), and the top folder of the checkout without symlinks. Left out when they cannot be told |
 | `workspace`, `authority` | Whose settings the copy has: the name of the workspace (none in the user's own account), and `workspace:<id>` or `personal`. Left out without an answer for this login |
-| `allowed` | `origin` (the project is that of the git origin, which needs no yes), or for this checkout, project and authority `yes`, `no` or `undecided` |
+| `allowed` | `origin` (the project is that of the git origin, which needs no yes), or for this checkout, project and authority `yes`, `no` or `undecided`. Left out where it is not `origin` and no answer for this login names an authority, also when a yes is on record |
 | `state` | `local` (local mode), `none` (no answer), `other` (the answer is for another server or login), `undecided` (only a yes for the checkout would make it count, and there is none or a no), `fresh` or `expired` (older than 24 hours) |
 | `last_answered` | When the server last gave or confirmed the answer, `null` for never |
 | `settings` | Each key that the answer sets, in the order of the allow-list: its value (of the three joined lists the machine's own entries and then those of the answer), the machine's own value, and the sources (`workspace`, `project`, `policy`). `applies` says whether the value is in force, `held` that it waits until the user was told of it, and `why`, where there is one, the reason: held, expired, no yes, a no, a policy's value that would let more out, a variable that overrides it, or the same value on the machine itself; also which entries clued cannot use. In the state `undecided` it is what a yes would bring, and nothing applies |
@@ -6129,9 +6129,11 @@ Without another flag it only reads: it writes no file, also not the folders of t
   line for the folders that are captured again: at most ten, and how many are named when the command is run again. Only after the output was written does it record these values as announced (with an empty session and
   no event, and the time), the guidance as shown when it printed one, and the named folders as free, and with them those that something else excludes. They hold from the next call on, and a call that was running goes without them. What is in the other fields is from before that.
   It can go with `--allow`, which is recorded first.
+  In a checkout that needs a yes and has none it accepts no value and no guidance. It names and frees the folders all the same, as a session start does: that needs no yes, since nothing of the copy applies by it. `accepted` then has
+  `not_accepted`: why no value is accepted (no yes is recorded, a no is, or no answer names whose settings they are and why not, or a file cannot be read), and the command that ends that, where one does.
 
 It exits with 0 in every state. `BadRequest` (exit 2) is `--allow` with `--deny`, `--deny` with `--accept`, `--allow`, `--deny` or `--accept` in local mode or on a machine that is not linked, `--allow` or `--deny` where the project is from the git origin,
-and `--accept` in a checkout that needs a yes and has none. `StorageError` (exit 10) is a repository that cannot be told with one of these three flags, no answer that names whose settings they are, an output that cannot be written (with `--accept` nothing is recorded then), and
+and `--accept` in a checkout that needs a yes and has none when there is no folder to free either; the message says what `not_accepted` would. `StorageError` (exit 10) is a repository that cannot be told with one of these three flags, no answer that names whose settings they are, an output that cannot be written (nothing is recorded as accepted then, but a yes or no of `--allow` or `--deny` in the same command stands, and the message says so), and
 a record that cannot be written: what was not recorded does not apply, and the folder stays excluded. The output never holds the token. It does hold the texts of the answer and paths of folders, and what goes to `hook.log` holds none of the three.
 
 `session otlp-env` makes the daemon's OTLP receiver certificate ready under

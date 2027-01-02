@@ -141,8 +141,11 @@ func (p *Process) whyNotAsked(ctx context.Context, place Place, id reposettings.
 	if in, err := exists(filepath.Join(f.top, ".git")); err != nil || in {
 		return "", err
 	}
-	return "the folder is in no git repository, and nobody has allowed the settings of a project there", nil
+	return whyNoRepository, nil
 }
+
+// whyNoRepository is the whyNotAsked that does not hold for a person who decides there (Report).
+const whyNoRepository = "the folder is in no git repository, and nobody has allowed the settings of a project there"
 
 // needsYes reports whether nothing of an answer could apply at place: the project is not
 // from an origin, and there is no yes for it, as far as the decisions can be read.

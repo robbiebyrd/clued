@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,6 +93,9 @@ type Accepted struct {
 	Settings []string `json:"settings"` // the keys of the values that apply then
 	Notice   string   `json:"notice,omitempty"`
 	Freed    string   `json:"freed,omitempty"`
+	// NotAccepted is why no value can be accepted in this checkout, which needs a yes and has
+	// none, and what ends that. A folder is freed all the same: nothing of a copy applies by it.
+	NotAccepted string `json:"not_accepted,omitempty"`
 }
 
 // Refusal is why what an Ask asks for cannot be had in this checkout or on this machine,
@@ -127,7 +131,7 @@ func (p *Process) Report(ctx context.Context, dir string, ask Ask) (Report, Tell
 		return res, Telling{}, nil
 	}
 	if ask.Decide && !ask.Allow && ask.Accept {
-		return res, Telling{}, &Refusal{"with a no for this checkout nothing of the settings applies, so there is nothing to accept"}
+		return res, Telling{}, &Refusal{"--deny and --accept exclude each other: with a no for this checkout no value applies; the folders that it no longer excludes can be accepted after it, with --accept alone"}
 	}
 	problem := func(err error) {
 		if res.Problem == "" {
@@ -237,17 +241,69 @@ func (p *Process) Report(ctx context.Context, dir string, ask Ask) (Report, Tell
 	if !ask.Accept {
 		return res, Telling{}, nil
 	}
-	if res.Allowed != allowedByOrigin && res.Allowed != allowedYes {
-		return res, Telling{}, &Refusal{"nobody has allowed the settings of this project in this checkout, so nothing of them applies and there is nothing to accept; " +
-			"`mind-palace session repo-settings --allow` in this folder allows them"}
-	}
 	p.Repo, p.FoldersErr = state, state.foldersErr
-	told := p.accepts(ctx, len(res.Guidance) > 0)
+	yes := res.Allowed == allowedByOrigin || res.Allowed == allowedYes
+	told := p.accepts(ctx, yes && len(res.Guidance) > 0)
 	res.Accepted = &Accepted{Settings: []string{}, Notice: told.Notice, Freed: told.Freed}
+	if !yes {
+		// The folders of the other repositories say nothing of the values here.
+		here := *state
+		here.foldersErr = nil
+		res.Accepted.NotAccepted = p.notAccepted(res, state, p.unread(&here, err), f.why)
+		if len(told.Free) == 0 {
+			why := "there is nothing to accept: " + res.Accepted.NotAccepted
+			if state.foldersErr != nil {
+				why += "; and no folder can be freed: " + p.Plainly(state.foldersErr)
+			}
+			return res, Telling{}, &Refusal{why}
+		}
+	}
 	for _, mark := range told.Shown {
 		res.Accepted.Settings = append(res.Accepted.Settings, mark.Key)
 	}
 	return res, told, nil
+}
+
+// notAccepted is Accepted.NotAccepted for res, the report of state. untold is the error of
+// unread without the folders, and notAsked of whyNotAsked. It names a command only where that can end the reason.
+func (p *Process) notAccepted(res Report, state *State, untold error, notAsked string) string {
+	const command = "`mind-palace session repo-settings --"
+	from := "your own account"
+	if res.Workspace != "" {
+		from = "the workspace " + strconv.Quote(res.Workspace)
+	}
+	switch {
+	case untold != nil:
+		return p.Plainly(untold)
+	case res.Allowed == allowedNo:
+		return "the settings of this project from " + from + " were refused in this checkout (--deny), so nothing of them applies; " + command + "allow` in this folder takes that back"
+	case res.Authority != "":
+		return "no yes is recorded in this checkout for the settings of this project from " + from + ", so nothing of them applies; " + command + "allow` in this folder allows them"
+	}
+	// No answer names whose settings they are, so there is nothing that a yes could be for.
+	ask := command + "refresh` asks it"
+	switch notAsked {
+	case "":
+	case whyNoRepository:
+		ask = "in this folder, which is in no git repository, only " + command + "allow` asks it"
+	default:
+		return notAsked
+	}
+	const changed = "; once that has changed, "
+	c := state.Copy
+	switch {
+	case !state.Has:
+		return "this machine has no answer of the server about this project; " + ask
+	case c.Identity != state.ID:
+		return "the answer on this machine is for another server or login; " + ask
+	case c.Told(state.ID) && !c.NotFoundUntil.IsZero():
+		return "the server knows no such project" + changed + ask + " again"
+	case c.Told(state.ID):
+		return "the server refused the request for the settings of this project" + changed + ask + " again"
+	case !c.NotFoundUntil.IsZero():
+		return "the server has no settings for repositories" + changed + ask + " again"
+	}
+	return "the server gave no answer about this project; " + ask + " again"
 }
 
 // decide records the yes or no of a person to the settings of authority at place.
@@ -337,10 +393,14 @@ func (p *Process) show(ctx context.Context, res *Report, state *State) {
 	}
 }
 
-// allowed is Report.Allowed at state for the settings of authority, "" when no answer names one.
+// allowed is Report.Allowed at state for the settings of authority. It is "" without one: a yes
+// or a no is for the settings of somebody, and no answer says whose they are.
 func (p *Process) allowed(state *State, authority string) string {
 	if state.Project.Source == clientcfg.ProjectFromOrigin {
 		return allowedByOrigin
+	}
+	if authority == "" {
+		return ""
 	}
 	allowed, decided := p.Copies().Decided(state.ID, state.Root, state.Project.Slug, authority)
 	switch {

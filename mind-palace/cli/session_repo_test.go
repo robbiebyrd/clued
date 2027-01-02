@@ -478,6 +478,201 @@ func TestAcceptNamesAndFreesFolders(t *testing.T) {
 	}
 }
 
+// answersSlug has the server of r answer for the settings of slug as it is told to.
+func answersSlug(r *claudeRelay, slug string) (with func(status int, body string)) {
+	status, body := http.StatusOK, ""
+	r.srv.mu.Lock()
+	defer r.srv.mu.Unlock()
+	r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != reposettings.Path(slug) {
+			return false
+		}
+		r.srv.mu.Lock()
+		defer r.srv.mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return true
+	}
+	return func(s int, b string) {
+		r.srv.mu.Lock()
+		defer r.srv.mu.Unlock()
+		status, body = s, b
+	}
+}
+
+const noSuchProject = `{"ok":false,"error":{"kind":"NotFound","message":"no such project"}}`
+
+// To free a folder nothing of a copy has to apply, so it needs no yes.
+func TestAcceptFreesFoldersWithoutAYes(t *testing.T) {
+	for name, retires := range map[string]func(t *testing.T, r *claudeRelay, bare, slug string){
+		"the server no longer knows the project": func(t *testing.T, r *claudeRelay, bare, slug string) {
+			answersSlug(r, slug)(http.StatusNotFound, noSuchProject)
+			keep(t, appFor(r.configPath), slug, excludingAnswer(slug, "secret"), time.Now().Add(-time.Hour))
+			r.event("PostToolUse", bare, "clears the copy")
+		},
+		"after a no": func(t *testing.T, r *claudeRelay, bare, _ string) {
+			if res := repoSettings(t, r.configPath, bare, "--deny"); res["allowed"] != "no" {
+				t.Fatalf("--deny: %v", res)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bare := checkout(t, "")
+			slug, secret := strings.ToLower(filepath.Base(bare)), folderIn(t, bare, "secret")
+			if err := os.Mkdir(secret, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r := newClaudeRelay(t, nil)
+			answer := excludingAnswer(slug, "secret")
+			keep(t, appFor(r.configPath), slug, answer, time.Now())
+			decide(t, appFor(r.configPath), bare, slug, answer, true)
+			r.event("PostToolUse", bare, "keeps the folder")
+			retires(t, r, bare, slug)
+			if got := retired(t, appFor(r.configPath)); len(got) != 1 {
+				t.Fatalf("retired = %+v, want the folder", got)
+			}
+			inSecret := func(text string) string {
+				r.event("PostToolUse", secret, text)
+				events, _ := r.eventsOf(claudeSession)
+				return events
+			}
+			if events := inSecret("of before"); strings.Contains(events, "of before") {
+				t.Errorf("sent before anybody was told: %s", events)
+			}
+			accepted, _ := repoSettings(t, r.configPath, bare, "--accept")["accepted"].(map[string]any)
+			if freed := fmt.Sprint(accepted["freed"]); !strings.Contains(freed, secret) || fmt.Sprint(accepted["settings"]) != "[]" || accepted["not_accepted"] == nil {
+				t.Errorf("accepted = %v, want the folder, no value, and why", accepted)
+			}
+			if events := inSecret("of afterwards"); !strings.Contains(events, "of afterwards") {
+				t.Errorf("sent = %s, want what came after the line", events)
+			}
+			// Now there is nothing left.
+			unchanged(t, filepath.Dir(r.configPath), func() {
+				if got := runSessionConfig(t, r.configPath, "repo-settings", "--cwd", bare, "--accept"); got.code != 2 || got.stdout != "" {
+					t.Errorf("again: %+v, want a bad request", got)
+				}
+			})
+		})
+	}
+}
+
+// The guidance that waits for a yes is printed, and that is no notice of it.
+func TestAcceptWithoutAYesRecordsNoText(t *testing.T) {
+	srv := newSettingsServer(t)
+	shop, bare := checkout(t, shopOrigin), checkout(t, "")
+	slug := strings.ToLower(filepath.Base(bare))
+	path := repoApp(t, srv.linked(nil)).sess.configPath
+	retire(t, path, shop, "secret")
+	keep(t, appFor(path), slug, cloudAnswer(slug), time.Now())
+	accepted, _ := repoSettings(t, path, bare, "--accept")["accepted"].(map[string]any)
+	if accepted["notice"] != nil || fmt.Sprint(accepted["settings"]) != "[]" || !strings.Contains(fmt.Sprint(accepted["not_accepted"]), "--allow") || len(retired(t, appFor(path))) != 0 {
+		t.Errorf("accepted = %v, want the folder of the other checkout alone", accepted)
+	}
+	if c, _ := appFor(path).proc.Copies().Read(slug); c.GuidanceShown != "" || len(c.Announced) != 0 {
+		t.Errorf("the copy = %+v, want nothing of it as told", c)
+	}
+}
+
+func TestAcceptSaysWhyAValueWaitsAndNamesAWayOutThatWorks(t *testing.T) {
+	command := regexp.MustCompile("`mind-palace session repo-settings (--[a-z]+)`")
+	for name, tc := range map[string]struct {
+		set   func(t *testing.T, r *claudeRelay, dir, slug string)
+		says  []string
+		never []string // what would not be true
+		flag  string   // the way out, "" for none
+	}{
+		"undecided": {func(t *testing.T, r *claudeRelay, _, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now())
+		}, []string{"no yes is recorded", "Acme"}, []string{"refused", "knows no"}, "--allow"},
+		"denied": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now())
+			decide(t, appFor(r.configPath), dir, slug, cloudAnswer(slug), false)
+		}, []string{"refused in this checkout (--deny)", "takes that back"}, []string{"no yes is recorded", "nobody"}, "--allow"},
+		"the server knows no such project any more": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now().Add(-time.Hour))
+			decide(t, appFor(r.configPath), dir, slug, cloudAnswer(slug), true)
+			answersSlug(r, slug)(http.StatusNotFound, noSuchProject)
+			r.event("PostToolUse", dir, "ls")
+		}, []string{"the server knows no such project"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"the server refuses": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now().Add(-time.Hour))
+			decide(t, appFor(r.configPath), dir, slug, cloudAnswer(slug), true)
+			answersSlug(r, slug)(http.StatusForbidden, `{"ok":false,"error":{"kind":"Forbidden","message":"no"}}`)
+			r.event("PostToolUse", dir, "ls")
+		}, []string{"the server refused the request"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"nobody has asked": {func(*testing.T, *claudeRelay, string, string) {}, []string{"this machine has no answer"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"another login's answer": {func(t *testing.T, r *claudeRelay, _, slug string) { damageLogin(t, r.configPath, slug) },
+			[]string{"another server or login"}, []string{"nobody", "no yes", "--allow"}, "--refresh"},
+		"an excluded folder": {func(t *testing.T, r *claudeRelay, dir, _ string) {
+			withConfig(t, r.configPath, map[string]any{"excludePaths": []string{dir}})
+		}, []string{"excludePaths cover this folder"}, []string{"nobody", "no yes", "--allow", "--refresh"}, ""},
+		"folders that cannot be read": {func(t *testing.T, r *claudeRelay, _, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now())
+			damage(t, r.configPath, foldersFile)
+		}, []string{"no yes is recorded", "no folder can be freed", foldersFile}, []string{"refused"}, "--allow"},
+		"decisions that cannot be read": {func(t *testing.T, r *claudeRelay, dir, slug string) {
+			keep(t, appFor(r.configPath), slug, cloudAnswer(slug), time.Now())
+			decide(t, appFor(r.configPath), dir, slug, cloudAnswer(slug), true)
+			damage(t, r.configPath, reposettings.DecisionsFile)
+		}, []string{reposettings.DecisionsFile, "remove the file"}, []string{"nobody", "no yes", "--allow"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bare := checkout(t, "")
+			slug := strings.ToLower(filepath.Base(bare))
+			r := newClaudeRelay(t, nil)
+			tc.set(t, r, bare, slug)
+			got := runSessionConfig(t, r.configPath, "repo-settings", "--cwd", bare, "--accept")
+			if got.code != 2 || got.stdout != "" {
+				t.Fatalf("got %+v, want a bad request", got)
+			}
+			for _, want := range tc.says {
+				if !strings.Contains(got.stderr, want) {
+					t.Errorf("%s\nwant it to say %q", got.stderr, want)
+				}
+			}
+			for _, untrue := range tc.never {
+				if strings.Contains(got.stderr, untrue) {
+					t.Errorf("%s\nis not true with %q", got.stderr, untrue)
+				}
+			}
+			named := command.FindAllStringSubmatch(got.stderr, -1)
+			if tc.flag == "" {
+				if len(named) != 0 {
+					t.Errorf("%s\nnames a command that cannot help", got.stderr)
+				}
+				return
+			}
+			if len(named) != 1 || named[0][1] != tc.flag {
+				t.Fatalf("%s\nnames %q, want %s", got.stderr, named, tc.flag)
+			}
+			// The reason is over, and the command that was named is all it takes, with the yes
+			// that it may have to ask for.
+			raw, _ := json.Marshal(cloudAnswer(slug))
+			answersSlug(r, slug)(http.StatusOK, `{"ok":true,"result":`+string(raw)+`}`)
+			if res := repoSettings(t, r.configPath, bare, tc.flag); res["authority"] != "workspace:w1" {
+				t.Errorf("%s: %v, want the settings", tc.flag, res)
+			}
+			again := runSessionConfig(t, r.configPath, "repo-settings", "--cwd", bare, "--accept")
+			for _, was := range tc.says {
+				if again.code != 0 && strings.Contains(again.stderr, was) {
+					t.Errorf("after %s it still says %q: %s", tc.flag, was, again.stderr)
+				}
+			}
+			if tc.flag == "--allow" && again.code != 0 {
+				t.Errorf("after --allow: %+v", again)
+			}
+		})
+	}
+	// Outside a repository only a person who decides has the server asked.
+	t.Run("no repository", func(t *testing.T) {
+		r, dir := newClaudeRelay(t, nil), t.TempDir()
+		got := runSessionConfig(t, r.configPath, "repo-settings", "--cwd", dir, "--accept")
+		if got.code != 2 || !strings.Contains(got.stderr, "in no git repository") || fmt.Sprint(command.FindAllStringSubmatch(got.stderr, -1)[0][1]) != "--allow" {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
 func TestAcceptFreesNothingItDidNotName(t *testing.T) {
 	srv := newSettingsServer(t)
 	shop := checkout(t, shopOrigin)
@@ -531,6 +726,25 @@ func TestAcceptRecordsNothingWhenItCanNotPrint(t *testing.T) {
 				t.Errorf("with room for %d bytes: %v, %s", room, err, errOut)
 			}
 		})
+	}
+}
+
+// The yes is recorded before, and stands.
+func TestAllowWithAcceptSaysThatTheYesStandsWhenItCanNotPrint(t *testing.T) {
+	srv := newSettingsServer(t)
+	bare := checkout(t, "")
+	slug := strings.ToLower(filepath.Base(bare))
+	path := repoApp(t, srv.linked(nil)).sess.configPath
+	keep(t, appFor(path), slug, cloudAnswer(slug), time.Now())
+	app, errOut := New(), &bytes.Buffer{}
+	app.Stdout, app.Stderr, app.Stdin = &brokenOut{0}, errOut, strings.NewReader("")
+	root := app.Root()
+	root.SetArgs([]string{"session", "--config", path, "repo-settings", "--cwd", bare, "--allow", "--accept"})
+	if err := root.Execute(); err == nil || ExitCode(err) != 10 || !strings.Contains(errOut.String(), "the yes for this checkout is recorded") || !strings.Contains(errOut.String(), "nothing was recorded as accepted") {
+		t.Errorf("%v, %s", err, errOut)
+	}
+	if res := repoSettings(t, path, bare); res["allowed"] != "yes" || settingOf(res, "codeSync")["held"] != true {
+		t.Errorf("afterwards: %v, want the yes, and the value held", res)
 	}
 }
 
