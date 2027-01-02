@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
@@ -204,9 +205,10 @@ func (s Store) Retired(id Identity) ([]RetiredFolder, error) {
 // StillExcludes gives what tells of a folder of Retired whether it is excluded all the
 // same: by own, the machine's own excludePaths, or by a folder that a copy of the login id
 // excludes now. It goes by the rule for the folder of a session, so an entry for a folder
-// above counts, and so does a symlink, for which it asks the file system. Without an answer
-// of that, and for a glob that only a wider glob covers, it says no. The error is that of
-// Folders; what it tells is then of own alone.
+// above counts. An entry for a symlink kept out what the link leads to as well, so that has
+// to be excluded too. Where the file system does not say where a link leads, and for a glob
+// that only a wider glob covers, it says no: a folder that is captured again has to be
+// named. The error is that of Folders; what it tells is then of own alone.
 func (s Store) StillExcludes(ctx context.Context, id Identity, own []string) (func(folder string) bool, error) {
 	list, err := s.known()
 	entries := slices.Clone(own)
@@ -217,6 +219,10 @@ func (s Store) StillExcludes(ctx context.Context, id Identity, own []string) (fu
 	}
 	written, _ := redact.NewPaths(entries)
 	rule := redact.FolderRule(entries)
+	judged := func(path string) bool {
+		excluded, err := rule.Judge(ctx, path)
+		return err == nil && excluded
+	}
 	return func(folder string) bool {
 		read, _ := redact.NewPaths([]string{folder})
 		if rule == nil || len(read) != 1 {
@@ -229,8 +235,8 @@ func (s Store) StillExcludes(ctx context.Context, id Identity, own []string) (fu
 		// a place that can be judged: itself, or what it is below.
 		for glob := read[0]; ; glob = filepath.Dir(glob) {
 			if path, ok := unglob(glob); ok {
-				excluded, err := rule.Judge(ctx, path)
-				return err == nil && excluded
+				real, told := realpath.Of(ctx, path, false)
+				return told && judged(path) && judged(real)
 			}
 			if glob == filepath.Dir(glob) {
 				return false

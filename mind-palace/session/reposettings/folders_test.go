@@ -8,10 +8,14 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/internal/realpath"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/reposettings"
 	"github.com/robbiebyrd/clued/mind-palace/session/statefile"
 )
@@ -506,6 +510,94 @@ func home(t *testing.T) string {
 		t.Skip(err)
 	}
 	return dir
+}
+
+// An entry for a link keeps out also what the link leads to, and one above the link does
+// not. So such a folder is freed without a word only when both stay excluded.
+func TestALinkIsNamedUnlessWhatItLeadsToStaysExcluded(t *testing.T) {
+	type entries = []string
+	for name, tc := range map[string]struct {
+		folder  string  // the retired one; each path is below a new folder
+		own     entries // the machine's
+		others  entries // another copy's
+		session string
+		away    bool // the file system does not say where a link leads
+		named   bool
+	}{
+		"an entry above the link":                 {folder: "shop/fixtures", own: entries{"shop"}, session: "data", named: true},
+		"a glob below the link":                   {folder: "shop/fixtures/*", own: entries{"shop"}, session: "data/x", named: true},
+		"an entry of another copy above the link": {folder: "shop/fixtures", others: entries{"shop"}, session: "data", named: true},
+		"what it leads to is excluded too":        {folder: "shop/fixtures", own: entries{"shop", "data"}, session: "data"},
+		"an entry above what it leads to":         {folder: "shop/fixtures/*", own: entries{"shop"}, others: entries{"dat?"}, session: "data/x"},
+		"only what it leads to is excluded":       {folder: "shop/fixtures", own: entries{"data"}, session: "shop/fixtures"},
+		"a link to a folder that is not there":    {folder: "shop/gone", own: entries{"shop"}, session: "nowhere", named: true},
+		"a link that cannot be resolved":          {folder: "shop/fixtures", own: entries{"shop"}, session: "shop/fixtures", away: true, named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(paths ...string) entries {
+				var all entries
+				for _, path := range paths {
+					all = append(all, filepath.Join(top, filepath.FromSlash(path)))
+				}
+				return all
+			}
+			for _, dir := range at("shop", "data/x") {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for link, target := range map[string]string{"shop/fixtures": "data", "shop/gone": "nowhere"} {
+				if err := os.Symlink(at(target)[0], at(link)[0]); err != nil {
+					t.Skip(err)
+				}
+			}
+			if tc.away {
+				t.Cleanup(realpath.Replace(func(string) (string, error) { return "", syscall.EIO }))
+			}
+
+			s, _ := clock(t)
+			own, folder := at(tc.own...), at(tc.folder)[0]
+			keepFolders(t, s, dana, "/src/shop", folder)
+			keepFolders(t, s, dana, "/src/other", at(tc.others...)...)
+			keepFolders(t, s, dana, "/src/shop") // retired
+			captured := func() bool {
+				t.Helper()
+				kept, err := s.Folders(dana)
+				if err != nil {
+					t.Fatal(err)
+				}
+				excluded, _ := redact.FolderRule(slices.Concat(own, kept)).Judge(t.Context(), at(tc.session)[0])
+				return !excluded
+			}
+			if captured() {
+				t.Fatal("the session is captured before the folder is freed")
+			}
+
+			retired, err := s.Retired(dana)
+			if err != nil {
+				t.Fatal(err)
+			}
+			excludes, err := s.StillExcludes(t.Context(), dana, own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, free := reposettings.FreedNotice(retired, excludes)
+			if named := strings.Contains(text, strconv.Quote(folder)); named != tc.named || !slices.Equal(free, retired) {
+				t.Errorf("FreedNotice = %q, %+v; want the folder named: %v, and freed", text, free, tc.named)
+			}
+			if captured() {
+				t.Error("the session is captured before FreeFolders")
+			}
+			freeFolders(t, s, dana, free...)
+			if captured() && text == "" {
+				t.Error("the session is captured again, and the folder was not named")
+			}
+		})
+	}
 }
 
 // Another login's folders and the retired ones exclude nothing, and the machine's own
