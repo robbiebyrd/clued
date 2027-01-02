@@ -41,7 +41,7 @@ func GitFailed(err error, top string, named bool) error {
 	switch {
 	case err != nil && !errors.As(err, &ended):
 		return &Lasting{"git cannot be started, so the repository of the folder cannot be told; until git is on the PATH of the agent" + until, err}
-	case err != nil && strings.Contains(err.Error(), "safe.directory"):
+	case err != nil && (strings.Contains(err.Error(), "safe.directory") || strings.Contains(err.Error(), "dubious ownership")):
 		return &Lasting{"git refuses the owner of the folder " + folder + ", so its repository cannot be told; until `git config --global --add safe.directory …/" + folder + "` is run, with the whole path" + until, err}
 	case named:
 		return &Lasting{"git does not say whether the repository has an origin; until it does" + until, err}

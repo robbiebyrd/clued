@@ -50,6 +50,7 @@ func TestWhyGitFailed(t *testing.T) {
 	for want, err := range map[string]error{
 		"git cannot be started": Lasts(GitFailed(fmt.Errorf("git: %w", exec.ErrNotFound), "/src/shop", false)),
 		"safe.directory …/shop": GitFailed(ended("fatal: detected dubious ownership in repository at '/src/shop'\n\tgit config --global --add safe.directory /src/shop"), "/src/shop", false),
+		"refuses the owner":     GitFailed(ended("fatal: detected dubious ownership in repository at '/src/shop'"), "/src/shop", false),
 		"does not name":         GitFailed(nil, "/src/shop", false),
 		"has an origin":         GitFailed(ended("usage"), "/src/shop", true),
 	} {
