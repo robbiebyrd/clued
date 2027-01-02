@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +65,7 @@ func (r *claudeRelay) noted(project, id string) {
 func editing(t *testing.T) (ran func() bool) {
 	t.Helper()
 	dir := t.TempDir()
-	editor := writeIn(t, filepath.Join(dir, "editor"), "#!/bin/sh\ntouch '"+dir+"/ran'\nsed 's/that is kept/that is changed/' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n")
+	editor := writeIn(t, filepath.Join(dir, "editor"), "#!/bin/sh\ntouch '"+dir+"/ran'\nsed 's/that is kept/that is changed for "+customer+"/' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n")
 	if err := os.Chmod(editor, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -83,38 +84,54 @@ func withoutContent(slug string) reposettings.Answer {
 	return repoAnswer(slug, map[string]string{"captureContent": "false"})
 }
 
-// A repository whose text is not stored takes no text from the others: a command goes by
-// the one repository of its data, or refuses before an engine or an editor runs.
+const shopKey, blogKey = "github.com/acme/shop", "github.com/acme/blog"
+
+// A repository whose text is not stored takes no text from the others: the text of a
+// project goes by a folder of that project, whatever folder a session of it ended in, or
+// the command refuses before an engine or an editor runs.
 func TestARepositoryWithoutContentEmptiesNoOtherText(t *testing.T) {
-	shop := checkout(t, shopOrigin)
-	record := `{"hook_event_name":"MemorySaved","created_at":"2026-12-30T10:00:00Z","memory":{"id":"n9","kind":"memory-note","project":"/work/alpha","day":"2026-12-30","text":"imported","hash":"h9"}}`
+	shop, blog := checkout(t, shopOrigin), checkout(t, blogOrigin)
+	record := `{"hook_event_name":"MemorySaved","created_at":"2026-12-30T10:00:00Z","memory":{"id":"n9","kind":"memory-note","project":"` + shopKey + `","day":"2026-12-30","text":"imported","hash":"h9"}}`
 	day := time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)
-	for name, tc := range map[string]struct {
+	imports := []string{"memory", "import", writeIn(t, filepath.Join(t.TempDir(), "m.jsonl"), record+"\n")}
+	commands := map[string][]string{
+		"edit --project": {"memory", "edit", "--project", shopKey}, "run --project": {"memory", "run", "--project", shopKey}, "run --all": {"memory", "run", "--all"},
+		"run --session": {"memory", "run", "--session", "s-2"}, "run --session, its hook": {"memory", "run", "--session", "s-2", "--cwd", blog},
+		"digest --day": {"digest", "--day", day, "--force"},
+	}
+	type one struct {
 		args []string
-		// other is the one more session of another machine that the command reads.
-		other, refuses bool
-	}{
-		"edit --project":                         {args: []string{"memory", "edit", "--project", "/work/alpha"}},
-		"edit --project, no session of it":       {args: []string{"memory", "edit", "--project", "github.com/acme/else"}, refuses: true},
-		"run --all":                              {args: []string{"memory", "run", "--all"}},
-		"run --all, another machine":             {args: []string{"memory", "run", "--all"}, other: true, refuses: true},
-		"run --project":                          {args: []string{"memory", "run", "--project", "/work/alpha"}},
-		"run --project, another machine":         {args: []string{"memory", "run", "--project", "/work/alpha"}, other: true, refuses: true},
-		"run --session, another machine":         {args: []string{"memory", "run", "--session", "s-2", "--cwd", shop}, other: true, refuses: true},
-		"import":                                 {args: []string{"memory", "import", writeIn(t, filepath.Join(t.TempDir(), "m.jsonl"), record+"\n")}, refuses: true},
-		"digest --day":                           {args: []string{"digest", "--day", day, "--force"}},
-		"digest --day, another machine":          {args: []string{"digest", "--day", day, "--force"}, other: true, refuses: true},
-		"digest of a range with a stored digest": {args: []string{"digest", "--from", "2026-12-01", "--to", day, "--force"}, refuses: true},
-	} {
+		// first and last are the folders of the sessions of shop, "" for none, and host the
+		// machine of the last.
+		first, last, host string
+		refuses           bool
+		names             string // what the refusal names
+	}
+	cases := map[string]one{
+		"edit, a project without a session":      {args: []string{"memory", "edit", "--project", "github.com/acme/else"}, first: shop, last: shop, refuses: true, names: "github.com/acme/else"},
+		"import":                                 {args: imports, first: shop, last: shop, refuses: true, names: "import"},
+		"digest of a range with a stored digest": {args: []string{"digest", "--from", "2026-12-01", "--to", day, "--force"}, first: shop, last: shop, refuses: true, names: "stored digest"},
+		"run --session --cwd of the project":     {args: []string{"memory", "run", "--session", "s-2", "--cwd", shop}, last: blog},
+	}
+	for name, args := range commands {
+		cases[name] = one{args: args, first: shop, last: shop}
+		cases[name+", ended in another repository"] = one{args: args, first: shop, last: blog}
+		cases[name+", all ended in another repository"] = one{args: args, last: blog, refuses: true, names: shopKey}
+		cases[name+", ended on another machine"] = one{args: args, first: shop, last: shop, host: "another-machine"}
+		cases[name+", all on another machine"] = one{args: args, last: shop, host: "another-machine", refuses: true, names: shopKey}
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			startIn(t, shop)
 			ran := editing(t)
 			r, claude := engineRelay(t)
 			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
-			r.worked("s-1", shop, "")
-			r.noted("/work/alpha", "note-1")
+			if tc.first != "" {
+				r.workedOn(shopOrigin, "s-1", tc.first, "")
+			}
+			r.noted(shopKey, "note-1")
 			r.noted("github.com/acme/else", "note-else")
-			if got := runSessionConfig(t, r.configPath, "memory", "run", "--project", "/work/alpha"); got.code != 0 {
+			if got := runSessionConfig(t, r.configPath, "memory", "run", "--cwd", shop); got.code != 0 {
 				t.Fatalf("got %+v", got)
 			}
 			if strings.Contains(name, "stored digest") {
@@ -124,15 +141,16 @@ func TestARepositoryWithoutContentEmptiesNoOtherText(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			r.noted("/work/alpha", "note-2") // the roll-ups are to be made again
-			if tc.other {
-				r.worked("s-2", shop, "another-machine")
-			}
+			r.noted(shopKey, "note-2") // the roll-ups are to be made again
+			r.workedOn(shopOrigin, "s-2", tc.last, tc.host)
 			keep(t, appFor(r.configPath), blogSlug, withoutContent(blogSlug), time.Now())
+			startIn(t, t.TempDir())
 			before, asked := r.texts(), called(t, claude)
-			if before["memory-day//work/alpha/"+time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly)] == "" {
+			rollup := "memory-day/" + shopKey + "/" + time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly)
+			if before[rollup] == "" {
 				t.Fatalf("records = %q, want a day's", before)
 			}
+			was := r.notes()
 			got := runSessionConfig(t, r.configPath, tc.args...)
 			after := r.texts()
 			for id, text := range after {
@@ -146,22 +164,122 @@ func TestARepositoryWithoutContentEmptiesNoOtherText(t *testing.T) {
 				}
 			}
 			if !tc.refuses {
-				if got.code != 0 {
-					t.Errorf("got %+v, want it done by the settings of the one repository", got)
+				if got.code != 0 || r.notes() == was {
+					t.Errorf("got %+v, want it done", got)
 				}
 				if tc.args[1] == "edit" && !strings.Contains(after["note-1"], "changed") {
 					t.Errorf("records = %q, want the edit", after)
 				}
 				return
 			}
-			if got.code != 10 || !strings.Contains(got.stderr, "nothing was stored or sent") || !strings.Contains(got.stderr, "captureContent") {
+			if got.code != 10 || !strings.Contains(got.stderr, "nothing was stored or sent") || !strings.Contains(got.stderr, "captureContent") || !strings.Contains(got.stderr, tc.names) {
 				t.Errorf("got %+v, want a refusal that says why", got)
 			}
-			if tc.args[1] == "run" && !strings.Contains(got.stderr, "--cwd") {
-				t.Errorf("stderr = %s, want the way out", got.stderr)
+			if way := tc.args[0] == "memory" && tc.args[1] != "import"; strings.Contains(got.stderr, "--cwd") != way {
+				t.Errorf("stderr = %s, want a way out: %v", got.stderr, way)
 			}
-			if called(t, claude) != asked || ran() || len(after) != len(before) {
+			if called(t, claude) != asked || ran() || r.notes() != was {
 				t.Errorf("the engine or the editor ran, or something was stored: %q", after)
+			}
+		})
+	}
+}
+
+// The patterns of a repository mask the text of its project also when the session ended in
+// a folder that they do not apply in.
+func TestThePatternsOfAllRepositoriesMaskEachText(t *testing.T) {
+	shop, plain := checkout(t, shopOrigin), t.TempDir()
+	day := time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)
+	for name, args := range map[string][]string{
+		"edit --project": {"memory", "edit", "--project", shopKey}, "edit": {"memory", "edit", "--cwd", shop},
+		"run --project": {"memory", "run", "--project", shopKey}, "run --all": {"memory", "run", "--all"},
+		"run --session": {"memory", "run", "--session", "s-1"}, "run --session, its hook": {"memory", "run", "--session", "s-1", "--cwd", plain},
+		"digest --day": {"digest", "--day", day},
+	} {
+		for of, masks := range map[string]string{"its own": shopSlug, "another's": blogSlug} {
+			t.Run(name+", "+of, func(t *testing.T) {
+				startIn(t, plain)
+				editing(t)
+				r, claude := engineRelay(t)
+				keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+				keep(t, appFor(r.configPath), masks, patterns(masks), time.Now())
+				r.workedOn(shopOrigin, "s-1", plain, "")
+				r.noted(shopKey, "note-1")
+				got := runSessionConfig(t, r.configPath, args...)
+				notes, prompt := r.notes(), called(t, claude)
+				if got.code != 0 || strings.Contains(notes, customer) || strings.Contains(prompt, customer) {
+					t.Errorf("got %+v, the engine was sent %s, and stored = %s; want all masked", got, prompt, notes)
+				}
+				if edits := args[1] == "edit"; edits && !strings.Contains(notes, "REDACTED") || !edits && !strings.Contains(prompt, "please fix") {
+					t.Errorf("nothing was masked: %s and %s", notes, prompt)
+				}
+			})
+		}
+	}
+}
+
+// A folder that is looked at only for captureContent can bring a copy too, whose patterns
+// count. A folder of another project, which would say nothing, is not asked for.
+func TestACopyOfTheLastLookMasksToo(t *testing.T) {
+	shop, blog, third := checkout(t, shopOrigin), checkout(t, blogOrigin), checkout(t, "git@github.com:acme/third.git")
+	startIn(t, t.TempDir())
+	editing(t)
+	r, _ := engineRelay(t)
+	keep(t, appFor(r.configPath), blogSlug, withoutContent(blogSlug), time.Now())
+	r.workedOn(shopOrigin, "s-1", shop, "")
+	r.workedOn(shopOrigin, "s-2", third, "")
+	r.workedOn(shopOrigin, "s-3", blog, "")
+	r.noted(shopKey, "note-1")
+	ofThird := r.answers("github.com__acme__third", repoAnswer("github.com__acme__third", nil), 0)
+	first := r.srv.answer
+	ofShop := r.answers(shopSlug, patterns(shopSlug), 0)
+	second := r.srv.answer
+	r.srv.answer = func(w http.ResponseWriter, req *http.Request) bool { return first(w, req) || second(w, req) }
+	got := runSessionConfig(t, r.configPath, "memory", "edit", "--project", shopKey)
+	if text := r.texts()["note-1"]; got.code != 0 || !strings.Contains(text, "changed") || strings.Contains(text, customer) {
+		t.Errorf("got %+v and %q, want the edit, masked", got, text)
+	}
+	if ofShop() != 1 || ofThird() != 0 {
+		t.Errorf("asked %d times for the project and %d for the other one", ofShop(), ofThird())
+	}
+}
+
+// One process stores by one value of captureContent.
+func TestProjectsThatComeOutDifferentlyAreRefused(t *testing.T) {
+	shop, blog, clone := checkout(t, shopOrigin), checkout(t, blogOrigin), checkout(t, blogOrigin)
+	writeIn(t, filepath.Join(clone, "mind-palace.config.yaml"), "remote:\n  project: other\n") // no yes: the machine's own settings
+	day := time.Now().UTC().Add(-2 * time.Hour).Format(time.DateOnly)
+	for name, tc := range map[string]struct {
+		args   []string
+		folder string // of a session of blog
+		origin string // of the other session, in second
+		second string
+		names  []string
+	}{
+		"run --all, two projects":     {[]string{"memory", "run", "--all"}, blog, shopOrigin, shop, []string{shopKey, blogKey, "--cwd"}},
+		"digest, two projects":        {[]string{"digest", "--day", day}, blog, shopOrigin, shop, []string{shopKey, blogKey, "--git-origin"}},
+		"run --project, two folders":  {[]string{"memory", "run", "--project", blogKey}, blog, blogOrigin, clone, []string{blogKey}},
+		"edit --project, two folders": {[]string{"memory", "edit", "--project", blogKey}, blog, blogOrigin, clone, []string{blogKey}},
+		"run --session, two folders":  {[]string{"memory", "run", "--session", "s-1", "--cwd", clone}, blog, blogOrigin, clone, []string{blogKey}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startIn(t, t.TempDir())
+			ran := editing(t)
+			r, claude := engineRelay(t)
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			keep(t, appFor(r.configPath), blogSlug, withoutContent(blogSlug), time.Now())
+			r.workedOn(blogOrigin, "s-1", tc.folder, "")
+			r.workedOn(tc.origin, "s-2", tc.second, "")
+			r.noted(blogKey, "note-1")
+			was := r.notes()
+			got := runSessionConfig(t, r.configPath, tc.args...)
+			if got.code != 10 || called(t, claude) != "" || ran() || r.notes() != was {
+				t.Errorf("got %+v and %s, want a refusal before anything ran", got, r.notes())
+			}
+			for _, want := range tc.names {
+				if !strings.Contains(got.stderr, want) {
+					t.Errorf("stderr = %s, want %q in it", got.stderr, want)
+				}
 			}
 		})
 	}
@@ -225,20 +343,27 @@ func TestAMemoryRunGoesByItsFolderAndThatOfTheRecord(t *testing.T) {
 	}
 }
 
-// Its own rule for its own text.
+// Its own rule for its own text, and that of the shop beside it for the shop's.
 func TestARunForARepositoryWithoutContentStoresItsNoteWithoutText(t *testing.T) {
-	blog := checkout(t, blogOrigin)
+	blog, shop := checkout(t, blogOrigin), checkout(t, shopOrigin)
 	for name, args := range map[string][]string{
-		"its folder": {"memory", "run", "--session", "s-1", "--cwd", blog}, "its sessions": {"memory", "run", "--all"},
+		"its folder": {"memory", "run", "--session", "s-1", "--cwd", blog}, "its sessions": {"memory", "run", "--project", blogKey},
+		"the shop's folder": {"memory", "run", "--session", "s-2", "--cwd", shop}, "the shop": {"memory", "run", "--cwd", shop},
 	} {
 		t.Run(name, func(t *testing.T) {
 			startIn(t, blog)
 			r, _ := engineRelay(t)
 			keep(t, appFor(r.configPath), blogSlug, withoutContent(blogSlug), time.Now())
-			r.worked("s-1", blog, "")
+			keep(t, appFor(r.configPath), shopSlug, repoAnswer(shopSlug, nil), time.Now())
+			r.workedOn(blogOrigin, "s-1", blog, "")
+			r.workedOn(shopOrigin, "s-2", shop, "")
+			id, keeps := "s-1", strings.HasPrefix(name, "the shop")
+			if keeps {
+				id = "s-2"
+			}
 			got := runSessionConfig(t, r.configPath, args...)
-			if text, there := r.texts()["session-summary/s-1"]; got.code != 0 || !there || text != "" {
-				t.Errorf("got %+v and %q, want a note without text", got, r.texts())
+			if text, there := r.texts()["session-summary/"+id]; got.code != 0 || !there || (text != "") != keeps {
+				t.Errorf("got %+v and %q, want a note with text: %v", got, r.texts(), keeps)
 			}
 		})
 	}

@@ -142,7 +142,7 @@ func (s *Service) legacySections(ctx context.Context, project string, mode Bundl
 	}
 	var ids []string
 	for _, d := range found {
-		if projectOf(d) == project {
+		if ProjectOf(d) == project {
 			id, _ := d.String("session_id")
 			ids = append(ids, id)
 		}

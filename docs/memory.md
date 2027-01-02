@@ -105,14 +105,19 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
   written from the digests of its days, so renew or forget the days first, then
   the range.
 - On a machine that is linked to a server, the settings that Clued Cloud gives a
-  repository count for its notes too. A run, a digest or an edit whose sessions
-  are all of one repository goes by the settings of that one. When they are of
-  several, or clued cannot tell of which (a session of another machine, a folder
-  that is gone, a file for `memory import`), the `redactPatterns` of all
-  repositories on this machine apply together. If one of these stores no content
-  (`captureContent: false`), the command refuses instead and changes nothing,
-  since it would empty the text. Then run it for one repository: `memory run` and
-  `memory edit` with `--cwd`, `digest` with `--project-path` or `--git-origin`.
+  repository count for its notes too. `memory run`, `memory edit`,
+  `memory import` and `digest` always mask by the `redactPatterns` of all
+  repositories on this machine together, also when the text is of one of them.
+  If one of these repositories stores no content (`captureContent: false`), its
+  own notes are stored without text, and those of another project keep theirs.
+  For that clued needs a folder of the project on this machine: a checkout that
+  one of its sessions ended in, or the one that you name. Where it finds none,
+  or where the projects of one run differ, the command refuses and changes
+  nothing, since it could empty a text. Then run `memory run` or `memory edit`
+  for one project, with `--cwd` and a checkout of it; for a digest of projects
+  that differ, name one with `--project-path` or `--git-origin`. On such a
+  machine `memory import` always refuses, and so does a digest of several days
+  when one of them has a stored digest.
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
   tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the stored text of the notes, the roll-ups and the

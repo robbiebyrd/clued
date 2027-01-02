@@ -102,7 +102,7 @@ func (s *Service) RunSession(ctx context.Context, sessionID string, engine diges
 	if err != nil {
 		return RunReport{Engine: engine.Name()}, err
 	}
-	project := projectOf(doc)
+	project := ProjectOf(doc)
 	rep := RunReport{Project: project, Engine: engine.Name()}
 	unlock, err := s.lock(project)
 	if err != nil {
@@ -145,7 +145,9 @@ func (s *Service) summary() *summary.Service {
 	return &sum
 }
 
-func projectOf(doc session.Doc) string {
+// ProjectOf is the key of the project that the record of a session is of. The folder that
+// the session ended in can be of another one.
+func ProjectOf(doc session.Doc) string {
 	origin, _ := doc.String("git_origin")
 	path, _ := doc.String("project_path")
 	if path == "" {
@@ -236,7 +238,7 @@ func (r *runner) notes(ctx context.Context, project, sessionID string) error {
 		}
 		if project != "" && sessionID == "" {
 			doc, err := r.s.Store.GetSession(ctx, r.s.AccountID, id)
-			if err != nil || projectOf(doc) != project {
+			if err != nil || ProjectOf(doc) != project {
 				continue
 			}
 		}

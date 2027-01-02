@@ -185,8 +185,15 @@ func fakeClaude(t *testing.T) string {
 	return dir
 }
 
-// worked puts a session with two prompts that name the customer on the server.
+// worked is workedOn for a session of the project /work/alpha, which has no origin.
 func (r *claudeRelay) worked(id, cwd, host string) {
+	r.t.Helper()
+	r.workedOn("", id, cwd, host)
+}
+
+// workedOn puts a session with prompts that name the customer on the server, later than
+// those that are there. Its project is that of the origin, wherever cwd is.
+func (r *claudeRelay) workedOn(origin, id, cwd, host string) {
 	r.t.Helper()
 	ctx, start := context.Background(), time.Now().Add(-2*time.Hour)
 	must := func(err error) {
@@ -195,7 +202,9 @@ func (r *claudeRelay) worked(id, cwd, host string) {
 			r.t.Fatal(err)
 		}
 	}
-	s := session.Session{SessionID: id, AccountID: testAccount, ProjectPath: "/work/alpha", Cwd: cwd, LastSeen: start.Add(time.Minute)}
+	there, err := r.backing.FindSessions(ctx, session.SessionQuery{AccountID: testAccount})
+	must(err)
+	s := session.Session{SessionID: id, AccountID: testAccount, ProjectPath: "/work/alpha", GitOrigin: origin, Cwd: cwd, LastSeen: start.Add(time.Duration(len(there)+1) * time.Minute)}
 	if host != "" {
 		s.Host = &session.HostInfo{Hostname: host}
 	}

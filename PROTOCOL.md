@@ -5316,8 +5316,8 @@ So on a linked machine these contact the server for a repository's settings, and
 - every command and tool that stores or sends, when it has no answer for its repository;
 - `session backfill`, which each session start runs, and `session import`: for each repository without an answer that a
   transcript, a rollout file or an imported session names;
-- `session memory run`, which a hook starts at the end of a session and before a compaction, `session digest` and `memory edit --project`:
-  for each repository without an answer that the sessions they go by name (section 9).
+- `session memory run`, which a hook starts at the end of a session and before a compaction, `session digest` and `memory edit`:
+  for each repository without an answer that the sessions they go by name, and for that of a project whose text they store (section 9).
 
 The requests go to the server that the machine is linked to, and to nobody else.
 
@@ -5845,21 +5845,37 @@ error on stderr, and the exit code is 10. Run the command again.
 |---|---|
 | `memory run` | `--cwd`, else the working directory, and the `cwd` in the record of each session of the project that needs a note |
 | `memory run --session` | `--cwd`, which a hook gives with the folder of its event, and the `cwd` of the session's record |
-| `memory run --project`, `--all` | the `cwd` in the record of each session that needs a note; for a project that has none of these, the `cwd` of its latest session of this machine, else its key when that is a path |
-| `memory edit --project` | the `cwd` of the project's latest session of this machine, else its key when that is a path |
+| `memory run --project`, `--all` | `--cwd` when it is given, and the `cwd` in the record of each session that needs a note; for a project that has none of these, the `cwd` of its latest session of this machine |
+| `memory edit` | `--cwd`, else the working directory |
+| `memory edit --project` | `--cwd` when it is given, and the `cwd` of the project's latest session of this machine |
 | `digest` | the `cwd` in the record of each session of the period |
 | `memory import` | none |
 
 Each is looked at by the rule above, so a repository without an answer is asked for, once in the run, and where the data of one would
 wait the command fails with that reason before an engine or an editor runs. Then:
 
-- When every folder has the same settings for a text (`redactAtCapture`, `captureContent`, `captureLinks` and `redactPatterns`), as
-  those of one repository do, these apply, also `captureContent: false`.
-- When they differ, or a part of the data names no folder (a session of another machine, or whose record names none or one that is gone
-  or on the network, a project without a folder, a record of `memory import`, the stored digest of a day in a range), the strictest
-  settings apply: the patterns of all repositories together. They never empty a text. When they say `captureContent: false`, for one
-  repository or for the machine, the command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is
-  stored or replaced. The message says why, and for `memory run` and `edit` names `--cwd`, for `digest` `--project-path` and `--git-origin`.
+- **Masking** is always that of the strictest settings (section 8), of the copies that are there after the looks: the
+  `redactPatterns` of all repositories on this machine together with the machine's own, and the stricter `redactAtCapture` and
+  `captureLinks`. That is so also when all of the data is of one repository.
+- **Content.** Where the strictest settings keep content, the text is stored. Where they say `captureContent: false`, for one
+  repository or for the machine, it goes by the project that the text is of: the memory key (`memory.project`) of the note or the
+  roll-up, and for a digest that of each session in it. What counts is the `captureContent` that applies in a folder of that
+  project, one whose own key, made as that of `--cwd`, is the project's. The `cwd` of a record is where the session's last event was and can be in another
+  project; it then says nothing about this one. When the folder that the command itself is for (`--cwd`, or the working
+  directory where that is the folder) is not of the project, the folders of the project that any of its sessions of this machine
+  names are looked at too. With `false` the text is stored empty, as that repository's own rule, and else as it is.
+
+The command fails with `StorageError`, exit 10, before an engine or an editor runs, and nothing is stored or replaced, when the strictest settings say
+`captureContent: false` and
+
+| What | The way out that the message names |
+|---|---|
+| no folder is of the project: its sessions are of other machines, or ended elsewhere or in a folder that is gone or on the network | for `memory run` and `edit`, `--cwd` with a checkout of it; none for `digest` |
+| two such folders differ | for `memory run`, `--session` with `--cwd`; for `memory edit`, `--cwd`; none for `digest` |
+| two projects of one run come out differently, as a process stores by one value | for `memory run`, one project at a time with `--cwd`; for `digest`, `--project-path` or `--git-origin` |
+| the data names no project that could be told: `memory import`, a digest of a range that a stored digest of a day goes into | none |
+
+The message names the project, or the two.
 
 The run keeps to the sessions and projects that it looked at. What came since is for the next one. `--delay` is waited before the folders are
 collected.

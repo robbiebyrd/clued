@@ -38,7 +38,7 @@ func (s *Service) Scope(ctx context.Context, project string) (Scope, error) {
 		if err != nil {
 			return scope, err
 		}
-		if p := projectOf(doc); project == "" || p == project {
+		if p := ProjectOf(doc); project == "" || p == project {
 			scope.Sessions, covered = append(scope.Sessions, doc), append(covered, p)
 		}
 	}
@@ -68,7 +68,7 @@ func (c *Scope) hasSession(id string) bool {
 
 func (c *Scope) hasProject(project string) bool {
 	return c == nil || slices.Contains(c.Projects, project) ||
-		slices.ContainsFunc(c.Sessions, func(d session.Doc) bool { return projectOf(d) == project })
+		slices.ContainsFunc(c.Sessions, func(d session.Doc) bool { return ProjectOf(d) == project })
 }
 
 // SessionsOf are the records of the project's sessions, the latest first.
@@ -83,7 +83,7 @@ func (s *Service) SessionsOf(ctx context.Context, project string) ([]session.Doc
 			return nil, err
 		}
 		for _, d := range found {
-			if projectOf(d) == project {
+			if ProjectOf(d) == project {
 				out = append(out, d)
 			}
 		}
