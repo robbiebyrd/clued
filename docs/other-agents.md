@@ -263,7 +263,8 @@ mind-palace session repo-settings --accept
 It prints both in `accepted` and records that you were told. From the next call
 on the values apply and the folders are captured again. Ten folders are named
 at most; run it again for the others. When an agent runs it for you, have it show
-you `accepted`: nobody else tells you. Without `--accept` the command changes
+you `accepted`: nobody else tells you. An agent that runs `--accept` by itself has
+accepted for you. Without `--accept` the command changes
 nothing. It shows the values that wait, but a folder only once a hook, a command
 that stores something or `--refresh` has run in the repository since Clued Cloud
 let it go: to see all that waits first, run it with `--refresh`. In a checkout whose project is not from its git

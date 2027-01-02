@@ -7060,10 +7060,18 @@ What a machine keeps of the settings that Clued Cloud gives repositories (sectio
 |---|---|---|
 | `repositories/<slug>.json` | The copy for one project: the answer with its texts, the login it is for, the number of the request, when the server last answered and was last asked, and what the user was told of it (`announced`, `guidance_shown`, `asked_session`) | A 401, 403 or 404 of the server empties it, and the answer to another login replaces it. Removed by hand it is fetched again |
 | `repositories/<slug>.failed` | The login and the time of a request that brought no answer, when the copy is there and cannot be read | With the next copy that is written |
-| `repositories.seq` | The number of the last request, as text. An answer counts only when no later one was written | Removed by hand, it goes on from the highest number of the copies, and a request that runs meanwhile writes nothing. Its call goes by the answer all the same, and the next one asks again |
+| `repositories.seq` | The number of the last request, as text. An answer counts only when no later one was written | Removed by hand, it goes on from the highest number of the copies, and a request that runs meanwhile writes nothing (with the exception that section 9 has at `session logout`). Its call goes by the answer all the same, and the next one asks again |
 | `repositories.lock` | Nothing; whoever writes one of the others holds it | Never, not at a logout either, which holds it while it removes the others. (On Windows it is there only while it is held) |
 | `repositories-allowed.json` | Each yes or no for a checkout: `[{"identity": {…}, "root", "slug", "authority", "allowed", "at"}]` | An entry only when the same question is answered again. Removed by hand, the decisions must be made again |
 | `repositories-folders.json` | The folders that the copies exclude, by checkout and project, and the retired ones (section 8, "Excluded folders") | An entry with the last of its folders, or with the first write for another login |
 
 `session logout` removes all but the lock, for whichever login they are, with what a write that was cut off left (`<name>.<digits>.tmp`). In the folder `repositories` it takes only files with these endings, and the folder when nothing else is in it.
 In local mode nothing reads any of them.
+
+Every version of clued on the machine reads and writes these files, and two can run side by side, as with two agents that were not updated together. v1.2.122 knows the files, but not the fields that say by which event, in which turn and when the user was told:
+`event`, `turn` and `at` of a value in `announced`, and `told` of a retired folder (sections 2.6 and 8). It ignores them, and drops them when it rewrites a file. So:
+
+- A process of v1.2.122 applies a value that loosens as soon as a newer one has recorded that the user was told, also in the event and the turn that told.
+- After it has rewritten a copy, a newer process does the same, as the record no longer says what told.
+- It goes on excluding a folder that was freed.
+- After it has rewritten `repositories-folders.json`, a freed folder is excluded again for every version, until a session start (with Codex the first prompt) or `session repo-settings --accept` names it again.

@@ -473,6 +473,8 @@ clued cloud changed what leaves this machine in this repository: codeSync on (pr
 
 - Claude Code shows you this at a session start. Codex shows no message of a hook at a
   session start, so there it comes with your first prompt.
+- clued cannot tell whether anybody reads the message. A session that nobody watches, for example
+  `claude -p` or a scheduled run, counts as told: the values apply after it, and the folders that it named are captured again.
 - The value applies from the next turn on, and in other sessions from their next hook on. The session start or
   the prompt that told you is still captured with your own value, the prompt as an event and as a line of the
   transcript, because every hook of that turn goes by your own value. So does what clued sends with them,
